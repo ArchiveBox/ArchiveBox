@@ -552,6 +552,22 @@ class SnapshotQuerySet(PagedQuerySet):
 
     search_partial: bool
 
+    def resume_paused(self, *, when: datetime, modified_at: datetime) -> int:
+        # A scheduled resume can be in the future. Record the edit time separately.
+        return self.filter(status=Snapshot.StatusChoices.PAUSED).update(
+            status=Snapshot.StatusChoices.QUEUED,
+            retry_at=when,
+            modified_at=modified_at,
+        )
+
+    def schedule_for_sealing(self, *, when: datetime) -> int:
+        # Wake only children that aren't already due. The runner must claim
+        # each one before deciding whether to preserve it for a later resume.
+        return self.filter(
+            Q(retry_at__isnull=True) | Q(retry_at__gt=when),
+            status__in=Snapshot.OPEN_STATES,
+        ).update(retry_at=when, modified_at=when)
+
     def with_snapshot_paths(self):
         # Checkpoint names include the full output path, including the crawl
         # owner's username. Load its components together without the crawl body.
@@ -1395,6 +1411,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     owner_id: int | None
 
     if TYPE_CHECKING:
+
         @classmethod
         def settled(cls, *, include_retries=False) -> SnapshotQuerySet: ...
 
@@ -1569,9 +1586,16 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # Publication is tied to the capture attempt, even if the title
         # was edited afterwards. Moving a directory also requires the exact
         # revision and original username that produced the paths.
-        eligible = type(self).settled().filter(
-            pk=self.pk, crawl_id=self.crawl_id, crawl__created_by_id=self.crawl.created_by_id,
-            fs_version=self.fs_version, downloaded_at=self.downloaded_at,
+        eligible = (
+            type(self)
+            .settled()
+            .filter(
+                pk=self.pk,
+                crawl_id=self.crawl_id,
+                crawl__created_by_id=self.crawl.created_by_id,
+                fs_version=self.fs_version,
+                downloaded_at=self.downloaded_at,
+            )
         )
         if unchanged:
             return eligible.filter(modified_at=self.modified_at, crawl__created_by__username=self.created_by.username)
@@ -1914,9 +1938,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             crawl.update_and_requeue(status=crawl_status, retry_at=retry_at)
         return True
 
-    def pause(self, *, save: bool = True) -> bool:
-        return super().pause(save=save)
-
     def resume(self, *, when: datetime | None = None, save: bool = True) -> bool:
         """Compatibility action: queue a fresh capture, rerunning all selected hooks.
 
@@ -1984,40 +2005,27 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         return True
 
     def reconcile_parent_lifecycle(self, *, lock_seconds: int = 60) -> bool | None:
-        """
-        Follow parent Crawl pause/seal state before any Snapshot work runs.
+        """Apply a parent pause or cancellation before running a claimed child."""
+        parents = Crawl.objects.values_list("status", flat=True)
+        parent_status = parents.filter(pk=self.crawl_id).first()
+        if parent_status not in Crawl.INACTIVE_STATES or self.status == self.StatusChoices.SEALED:
+            return None
+        if parent_status == Crawl.StatusChoices.PAUSED and self.is_paused:
+            return None
 
-        Crawl.pause()/cancel() only wake child rows. The runner claims each due
-        Snapshot and lets this method perform the actual child transition, so
-        cancellation stays fast and Snapshot cleanup still runs from the normal
-        lifecycle owner.
-        """
-        parent_status = Crawl.objects.filter(id=self.crawl_id).values_list("status", flat=True).first()
-        if parent_status == Crawl.StatusChoices.SEALED and self.status != self.StatusChoices.SEALED:
-            if not self.claim_processing_lock(lock_seconds=lock_seconds):
-                return False
-            self.refresh_from_db()
-            parent_status = Crawl.objects.filter(id=self.crawl_id).values_list("status", flat=True).first()
-            if parent_status == Crawl.StatusChoices.SEALED and self.status != self.StatusChoices.SEALED:
-                # We just claimed the child for cleanup. Its future retry_at
-                # belongs to us, so there is no active runner to signal.
-                if not self.pause_if_unattempted():
-                    self._finalize_cancel()
+        if not self.claim_processing_lock(lock_seconds=lock_seconds, refresh=True):
+            return False
+        # The parent may have resumed or changed commands while we claimed
+        # the child. Only apply the command that prompted this claim.
+        if parents.filter(pk=self.crawl_id).first() != parent_status or self.status == self.StatusChoices.SEALED:
             return True
-
-        if parent_status == Crawl.StatusChoices.PAUSED and self.status not in (self.StatusChoices.PAUSED, self.StatusChoices.SEALED):
-            if not self.claim_processing_lock(lock_seconds=lock_seconds):
-                return False
-            self.refresh_from_db()
-            parent_status = Crawl.objects.filter(id=self.crawl_id).values_list("status", flat=True).first()
-            if parent_status == Crawl.StatusChoices.PAUSED and self.status not in (
-                self.StatusChoices.PAUSED,
-                self.StatusChoices.SEALED,
-            ):
-                self.pause()
-            return True
-
-        return None
+        if parent_status == Crawl.StatusChoices.SEALED:
+            # The new lease belongs to us, so there is no writer to signal.
+            if not self.pause_if_unattempted():
+                self._finalize_cancel()
+        elif not self.is_paused:
+            self.pause()
+        return True
 
     def finalize_completed_upload_results(self) -> int:
         now = timezone.now()
@@ -2087,9 +2095,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             status__in=(*self.OPEN_STATES, self.StatusChoices.SEALED),
         )
         updates = {}
-        if "RETRY_PLUGINS" in self.config:
+        if "RETRY_PLUGINS" in (self.config or {}):
             owned = owned.filter(config=self.config)
             updates["config"] = {key: value for key, value in self.config.items() if key != "RETRY_PLUGINS"}
+        else:
+            # A first retry can keep both the status and deadline. Guard
+            # against that new request without rejecting unrelated edits.
+            owned = owned.exclude(config__has_key="RETRY_PLUGINS")
         updated = owned.update(status=self.StatusChoices.SEALED, retry_at=None, modified_at=Greatest("modified_at", now), **updates)
         self.refresh_from_db()
         if updated == 1:

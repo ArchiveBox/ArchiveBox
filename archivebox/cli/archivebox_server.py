@@ -320,7 +320,8 @@ def server(
         print()
 
     if daemonize and os.environ.get("ARCHIVEBOX_SERVER_DAEMON_CHILD") != "1":
-        from archivebox.workers.supervisord_util import resolve_env_binary, writable_log_path
+        from archivebox.workers.supervisord_util import resolve_env_binary
+        from django_supervisord_takeover.supervisord_util import writable_log_path
 
         log_path = writable_log_path(CONSTANTS.LOGS_DIR / "server.log")
         daemon_env = os.environ.copy()
@@ -387,20 +388,12 @@ def server(
         active_supervisord_runtime_components,
         format_runtime_components,
         start_server_workers,
-        stop_existing_supervisord_process,
-        is_port_in_use,
+        supervisord,
     )
+    from django_supervisord_takeover.supervisord_util import is_port_in_use
     from archivebox.machine.models import Process
-    from archivebox.core.takeover_util import (
-        RUNTIME_STACK_STARTING,
-        command_owns_runtime_stack,
-        current_command,
-        foreground_runner_owner,
-        runtime_stack_owner,
-        standby_until_runtime_stack_needed,
-        wait_for_foreground_update,
-    )
-    from archivebox.core.shutdown_util import (
+    from archivebox.core.takeover_util import RUNTIME_STACK_STARTING, runtime_stack, foreground_runner, FOREGROUND_UPDATE
+    from django_supervisord_takeover.shutdown_util import (
         configured_stopwaitsecs,
         foreground_parent_watchdog,
         foreground_shutdown_phase,
@@ -424,7 +417,7 @@ def server(
     print()
 
     _print_server_startup_warnings(runtime_config, host, port)
-    command = current_command(Process.TypeChoices.SERVER, data_dir=CONSTANTS.DATA_DIR, url=bind_url, worker_type=RUNTIME_STACK_STARTING)
+    command = runtime_stack().current_command(Process.TypeChoices.SERVER, url=bind_url, worker_type=RUNTIME_STACK_STARTING)
 
     def workers_started() -> None:
         command.worker_type = ""
@@ -441,7 +434,7 @@ def server(
         # connection open so SQLite can reuse its page cache between polls;
         # reconnecting here repeatedly rereads the process table while idle.
         with plugin_operation("command_owns_runtime_stack", operation_config, attributes=operation_attributes):
-            return command_owns_runtime_stack(command, data_dir=CONSTANTS.DATA_DIR)
+            return runtime_stack().owns(command)
 
     try:
         with (
@@ -449,25 +442,24 @@ def server(
             foreground_parent_watchdog(enabled=os.environ.get("ARCHIVEBOX_SERVER_DAEMON_CHILD") != "1"),
         ):
             while True:
-                standby_result = standby_until_runtime_stack_needed(command, data_dir=CONSTANTS.DATA_DIR)
+                standby_result = runtime_stack().standby(command)
                 if command.worker_type != RUNTIME_STACK_STARTING:
                     command.worker_type = RUNTIME_STACK_STARTING
                     command.save(update_fields=["worker_type"])
-                older_owner = runtime_stack_owner(data_dir=CONSTANTS.DATA_DIR, exclude_id=command.id) or foreground_runner_owner(
-                    data_dir=CONSTANTS.DATA_DIR,
-                    exclude_id=command.id,
-                )
+                older_owner = runtime_stack().owner(exclude_id=command.id) or foreground_runner().owner(exclude_id=command.id)
                 takeover_components = active_supervisord_runtime_components()
                 if older_owner and takeover_components:
                     print(
                         "[yellow][*] Taking over "
                         f"{format_runtime_components(takeover_components)} from older existing archivebox process (pid={older_owner.pid}).[/yellow]",
                     )
-                wait_for_foreground_update(data_dir=CONSTANTS.DATA_DIR, timeout=configured_stopwaitsecs(()))
+                runtime_stack().wait_for_foreground_update(
+                    process_type=Process.TypeChoices.UPDATE, worker_type=FOREGROUND_UPDATE, timeout=configured_stopwaitsecs(())
+                )
                 if not still_owns_runtime_stack():
                     continue
                 with plugin_operation("stop_existing_supervisord_process", operation_config, attributes=operation_attributes):
-                    stop_existing_supervisord_process()
+                    supervisord().stop_existing_supervisord_process()
                 if is_port_in_use(host, int(port)):
                     print(f"[red][X] Error: Port {port} is already in use[/red]")
                     print(f"    Another process outside this ArchiveBox runtime is listening on {host}:{port}")

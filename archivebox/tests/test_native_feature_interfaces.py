@@ -301,8 +301,13 @@ def test_folder_and_importer_ui_downloads(live_server, admin_user, browser_runti
             page.get_by_role("link", name="JSONL", exact=True).click()
         path = tmp_path / "folders.jsonl"
         download.value.save_as(path)
-        assert json.loads(path.read_text().splitlines()[0])["id"] == str(folder.pk)
+        # Built-in smart folders can sort before the new folder. Check the
+        # complete export in the order used by the unfiltered changelist.
+        with path.open() as exported:
+            folders = [json.loads(line) for line in exported]
+        assert folder.to_json() in folders
         browser.close()
+    assert folders == [row.to_json() for row in Folder.objects.select_related("parent", "created_by")]
     source = ImporterSource.objects.get(name="UI feed")
     assert source.folder_id == folder.pk
 

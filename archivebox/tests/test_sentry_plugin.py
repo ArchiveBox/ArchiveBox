@@ -148,7 +148,7 @@ def test_sentry_disabled_never_imports_sdk(initialized_archive, dsn, free_tcp_po
             "shell",
             "-c",
             "import sys, asyncio; from django.apps import apps; from django.conf import settings; "
-            "from archivebox.workers.runner import create_bus; "
+            "from archivebox.services import create_bus; "
             "from archivebox.core.asgi import application; "
             "bus = create_bus(config=settings.CONFIG); "
             "assert not bus.middlewares; asyncio.run(bus.destroy()); "

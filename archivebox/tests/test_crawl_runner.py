@@ -208,13 +208,13 @@ def test_snapshot_preflight_keeps_database_on_orm_thread_and_preparation_closes_
         # async_to_sync runs Django's thread-sensitive work on this thread.
         # Resolving the output path must not reconnect from asyncio's file pool.
         connection_created.connect(opened)
-        payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id), prepare=False)
-        assert payload["output_dir"] == str(snapshot.output_dir)
+        payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id), prepare=False)
+        assert payload.output_dir == str(snapshot.output_dir)
         assert not workers
         # The actual preparation checks permissions.
         # Its connection must not leak into the next job on the pool.
-        prepared = async_to_sync(asyncio.to_thread)(payload["_prepare"])
-        assert payload["output_dir"] == prepared["output_dir"]
+        prepared = async_to_sync(asyncio.to_thread)(payload.prepare)
+        assert payload.output_dir == prepared.output_dir
         assert workers and all(db.connection is None for db in workers)
     finally:
         connection_created.disconnect(opened)
@@ -237,11 +237,11 @@ def test_snapshot_payload_keeps_unbounded_content_out_of_hook_environment():
     runner = CrawlRunner(crawl)
     try:
         runner.load_run_state()
-        payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))
-        context = json.loads(payload["config"]["EXTRA_CONTEXT"])
+        payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
+        context = json.loads(payload.config["EXTRA_CONTEXT"])
         assert context == {"snapshot_id": str(snapshot.id)}
-        assert payload["title"] == title
-        assert payload["depth"] == 4
+        assert payload.snapshot.title == title
+        assert payload.snapshot.depth == 4
         snapshot.refresh_from_db()
         assert snapshot.title == title
         assert set(snapshot.tags.values_list("name", flat=True)) == {"tag with spaces", "tag;not-a-command"}
@@ -336,10 +336,10 @@ def test_snapshot_payload_uses_crawl_chrome_dirs_by_default():
     runner.load_run_state()
     crawl_downloads_sentinel = persona.runtime_downloads_dir_for_crawl(crawl) / "keep.txt"
     crawl_downloads_sentinel.write_text("keep")
-    payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))
-    other_payload = async_to_sync(runner.load_snapshot_payload)(str(other_snapshot.id))
-    config = payload["config"]
-    other_config = other_payload["config"]
+    payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
+    other_payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(other_snapshot.id))
+    config = payload.config
+    other_config = other_payload.config
 
     personas_dir = Path(config["PERSONAS_DIR"])
     other_personas_dir = Path(other_config["PERSONAS_DIR"])
@@ -381,10 +381,10 @@ def test_snapshot_payload_uses_snapshot_chrome_dirs_when_snapshot_isolated():
 
     runner = CrawlRunner(crawl)
     runner.load_run_state()
-    payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))
-    other_payload = async_to_sync(runner.load_snapshot_payload)(str(other_snapshot.id))
-    config = payload["config"]
-    other_config = other_payload["config"]
+    payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
+    other_payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(other_snapshot.id))
+    config = payload.config
+    other_config = other_payload.config
 
     personas_dir = Path(config["PERSONAS_DIR"])
     other_personas_dir = Path(other_config["PERSONAS_DIR"])
@@ -413,11 +413,11 @@ def test_ensure_background_runner_does_not_start_duplicate_orchestrator():
     import psutil
     from archivebox.machine.models import Machine, Process
     from archivebox.workers.runner import ensure_background_runner
-    from archivebox.workers.supervisord_util import get_existing_supervisord_process, stop_existing_supervisord_process
+    from archivebox.workers.supervisord_util import supervisord
     from django.utils import timezone
 
-    stop_existing_supervisord_process()
-    assert get_existing_supervisord_process(quiet=True) is None
+    supervisord().stop_existing_supervisord_process()
+    assert supervisord().get_existing_supervisord_process(quiet=True) is None
     os_proc = psutil.Process(os.getpid())
     process = Process.objects.create(
         machine=Machine.current(),
@@ -436,13 +436,13 @@ def test_ensure_background_runner_does_not_start_duplicate_orchestrator():
 @pytest.mark.django_db(transaction=True)
 def test_ensure_background_runner_does_not_spawn_runner_without_supervisord():
     from archivebox.workers.runner import ensure_background_runner
-    from archivebox.workers.supervisord_util import get_existing_supervisord_process, stop_existing_supervisord_process
+    from archivebox.workers.supervisord_util import supervisord
 
-    stop_existing_supervisord_process()
-    assert get_existing_supervisord_process(quiet=True) is None
+    supervisord().stop_existing_supervisord_process()
+    assert supervisord().get_existing_supervisord_process(quiet=True) is None
 
     assert ensure_background_runner() is False
-    assert get_existing_supervisord_process(quiet=True) is None
+    assert supervisord().get_existing_supervisord_process(quiet=True) is None
 
 
 def test_runner_task_context_clears_inherited_abxbus_handler_context(tmp_path):
@@ -1372,6 +1372,7 @@ def test_snapshot_completed_event_bus_defers_finished_crawl_seal():
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
     from archivebox.services.snapshot_service import SnapshotService
+    from archivebox.plugins.discovery import get_plugin_catalog
     from abx_dl.events import SnapshotCompletedEvent, SnapshotEvent
     from django.utils import timezone
 
@@ -1393,7 +1394,7 @@ def test_snapshot_completed_event_bus_defers_finished_crawl_seal():
     async def emit_completed():
         bus = create_bus(name=f"test_snapshot_completed_{crawl.pk}")
         try:
-            SnapshotService(bus, crawl_id=str(crawl.id))
+            SnapshotService(bus, crawl_id=str(crawl.id), catalog=get_plugin_catalog())
             attempt = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))
             completed = SnapshotCompletedEvent(
                 url=snapshot.url,
@@ -1422,6 +1423,7 @@ def test_delayed_snapshot_completion_cannot_seal_new_run():
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
     from archivebox.services.snapshot_service import SnapshotService
+    from archivebox.plugins.discovery import get_plugin_catalog
     from abx_dl.events import SnapshotCompletedEvent, SnapshotEvent
     from django.utils import timezone
 
@@ -1440,7 +1442,7 @@ def test_delayed_snapshot_completion_cannot_seal_new_run():
     async def emit_runs():
         bus = create_bus(name=f"test_delayed_snapshot_completion_{crawl.pk}")
         try:
-            SnapshotService(bus, crawl_id=str(crawl.id))
+            SnapshotService(bus, crawl_id=str(crawl.id), catalog=get_plugin_catalog())
             old_event = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))
             assert await Snapshot.objects.filter(pk=snapshot.pk).aupdate(retry_at=new_retry_at) == 1
             new_event = await run_event_now(bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=output_dir)))

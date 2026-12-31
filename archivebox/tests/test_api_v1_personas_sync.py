@@ -36,8 +36,8 @@ def test_extension_updates_plugin_cookies_on_next_snapshot(client, api_headers, 
     runner = CrawlRunner(crawl, show_progress=False)
 
     def check(snapshot, expected):
-        payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.pk))
-        config = RuntimeConfig(user=GlobalConfig(**payload["config"]), derived=runner.derived_config)
+        payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.pk))
+        config = RuntimeConfig(user=GlobalConfig(**payload.config), derived=runner.derived_config)
         root = persona.runtime_root_for_snapshot(snapshot) if isolation == "snapshot" else persona.runtime_root_for_crawl(crawl)
         for name in ("wget", "ytdlp", "gallerydl"):
             env = async_to_sync(get_plugin_env)(runner.bus, plugin=runner.catalog[name], run_output_dir=snapshot.output_dir, config=config)

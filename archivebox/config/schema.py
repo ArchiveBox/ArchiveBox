@@ -10,27 +10,27 @@ import sys
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, ClassVar, Literal, cast
+from typing import Any, ClassVar, Literal
 from urllib.parse import urlparse
 
-from abx_plugins.plugins.base.utils import build_config_model
+from django_abx_plugins.config import build_config_model
+from django_abxconfig.configset import BaseConfigSet
 from django_url_rules.filters import compile_url_patterns
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter, create_model, field_validator, model_validator
+from pydantic import ConfigDict, Field, PrivateAttr, TypeAdapter, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from archivebox.plugins.discovery import get_plugin_config_resolver, get_search_backends
-from archivebox.plugins.selection import parse_plugin_selection
+from archivebox.plugins.discovery import get_plugin_config_resolver, get_search_backends, plugins
+from django_abx_plugins.selection import parse_plugin_selection
 
 from .allauth import AllauthConfig
 from .common import (
+    _LEGACY_CONFIG_ALIASES,
     _SCOPE_CRAWL_EXECUTION,
     _SCOPE_CRAWL_FROZEN,
     _SCOPE_SERVER,
     PluginSchemaDocuments,
     _environment_config,
-    _explicit_plugin_enabled_keys,
     _is_cookie_file_config_key,
-    _plugin_config_properties,
     _plugin_enabled_config_keys,
     _resolve_cookie_file_paths,
     filter_crawl_env,
@@ -39,7 +39,7 @@ from .common import (
     parse_delete_after,
     rprint,
 )
-from .configset import COMPUTED_CONFIG_KEYS, BaseConfigSet
+from .configset import COMPUTED_CONFIG_KEYS, RUNTIME_REPORTING_CONFIG_KEYS
 from .constants import CONSTANTS
 from .ldap import LDAPConfig
 from .permissions import IN_DOCKER
@@ -549,6 +549,8 @@ class ArchiveBoxBaseConfig(
         populate_by_name=True,
     )
 
+    config_path = CONSTANTS.CONFIG_FILE
+    runtime_reporting_config_keys = RUNTIME_REPORTING_CONFIG_KEYS
     computed_config_keys: ClassVar[tuple[str, ...]] = COMPUTED_CONFIG_KEYS
 
     @classmethod
@@ -746,7 +748,7 @@ class ArchiveBoxBaseConfig(
     def _apply_environment_flags(self, env: Mapping[str, Any]) -> None:
         # Expanding PLUGINS derives defaults. It cannot re-enable a hook
         # explicitly disabled on this machine, including via a SAVE_* alias.
-        for key in _explicit_plugin_enabled_keys(env):
+        for key in plugins.explicit_enabled_keys(env):
             setattr(self, key, _BOOL_ADAPTER.validate_python(env[key]))
 
     def _derive_plugin_enabled_config(self, *, respect_current_enabled: bool) -> None:
@@ -783,39 +785,23 @@ class ArchiveBoxBaseConfig(
                 setattr(self, enabled_key, plugin_name in selected_plugins)
 
 
-def _plugin_config_model(plugin_schemas: PluginSchemaDocuments) -> type[BaseModel]:
-    # Core definitions win over plugin declarations of the same key. Exclude
-    # those declarations before building the plugin model so inheritance can
-    # reuse its remaining fields without rebuilding or overriding core fields.
-    properties = {
-        key: prop for key, prop in _plugin_config_properties(plugin_schemas).items() if key not in ArchiveBoxBaseConfig.model_fields
-    }
+def _build_archivebox_config_model() -> type[ArchiveBoxBaseConfig]:
+    properties = plugins.properties.copy()
+    # Retain aliases from older collection files for environment variables and
+    # source labels too, without changing the plugin's schema in place.
+    for alias, name in _LEGACY_CONFIG_ALIASES.items():
+        if name in properties:
+            prop = properties[name]
+            properties[name] = {**prop, "x-aliases": [alias, *prop.get("x-aliases", ())]}
     # IN_DOCKER supplies a default when the image has no explicit setting.
     # An environment variable always takes precedence over collection config.
     if IN_DOCKER and "CHROME_SANDBOX" in properties:
         properties["CHROME_SANDBOX"] = {**properties["CHROME_SANDBOX"], "default": False}
-    return build_config_model("ArchiveBoxPluginConfig", properties)
-
-
-def _build_archivebox_config_model(plugin_schemas: PluginSchemaDocuments) -> type[ArchiveBoxBaseConfig]:
-    # Inherit the already typed plugin fields instead of asking Pydantic to
-    # reconstruct hundreds of FieldInfo objects from annotations a second time.
-    # Pydantic collects bases in reverse order, so keep core fields first. Keep the core
-    # config explicit too: plugin models enable assignment validation,
-    # whereas runtime config has always validated when it is constructed.
-    return cast(
-        type[ArchiveBoxBaseConfig],
-        create_model(
-            "ArchiveBoxConfig",
-            __base__=(_plugin_config_model(plugin_schemas), ArchiveBoxBaseConfig),
-            __config__=SettingsConfigDict(**{**ArchiveBoxBaseConfig.model_config, "validate_assignment": False}),
-            __module__="archivebox.config.common",
-        ),
-    )
+    return build_config_model("ArchiveBoxConfig", properties, ArchiveBoxBaseConfig)
 
 
 def _system_plugin_names(plugin_schemas: PluginSchemaDocuments) -> frozenset[str]:
-    from archivebox.plugins.discovery import get_plugin_catalog, get_search_backends, plugin_module_path
+    from archivebox.plugins.discovery import get_plugin_catalog, get_search_backends, plugins
 
     catalog = get_plugin_catalog()
     search_backends = {plugin.name for plugin in get_search_backends().values()}
@@ -827,7 +813,7 @@ def _system_plugin_names(plugin_schemas: PluginSchemaDocuments) -> frozenset[str
         if (
             not schema.get("importers")
             and not catalog[name].hooks
-            and any(plugin_module_path(name, module) for module in ("app", "apps", "urls", "services"))
+            and any(plugins.plugin_module_path(name, module) for module in ("app", "apps", "urls", "services"))
         )
         # Search configuration belongs to the collection. A crawl selector
         # must not silently disable its index and authorize a filesystem scan.
@@ -838,4 +824,4 @@ def _system_plugin_names(plugin_schemas: PluginSchemaDocuments) -> frozenset[str
 
 PLUGIN_CONFIG_SCHEMAS = get_plugin_config_resolver().schemas
 SYSTEM_PLUGIN_NAMES = _system_plugin_names(PLUGIN_CONFIG_SCHEMAS)
-ArchiveBoxConfig = _build_archivebox_config_model(PLUGIN_CONFIG_SCHEMAS)
+ArchiveBoxConfig = _build_archivebox_config_model()

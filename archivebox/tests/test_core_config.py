@@ -145,7 +145,7 @@ def test_runtime_config_validation_preserves_source_model_errors():
 
 def test_string_config_values_are_decoded_at_one_boundary():
     from archivebox.config.common import ArchiveBoxConfig
-    from archivebox.config.configset import decode_config_inputs
+    from django_abxconfig.configset import decode_config_inputs
 
     decoded = decode_config_inputs(
         ArchiveBoxConfig,
@@ -210,7 +210,7 @@ def test_unchanged_config_file_reuses_recent_read(tmp_path):
     import sys
     import time
 
-    from archivebox.config.configset import read_ini_config
+    from django_abxconfig.configset import read_ini_config
 
     path = tmp_path / "ArchiveBox.conf"
     path.write_text("[ARCHIVING_CONFIG]\nTIMEOUT = 71\n")

@@ -921,7 +921,7 @@ def test_add_view_selected_persona_wins_over_stale_config_override(client, admin
     runner = CrawlRunner(crawl, selected_plugins=["title"], show_progress=False)
     snapshot_ids = runner.load_run_state()
     snapshot = crawl.snapshot_set.get(id=snapshot_ids[0], url="https://example.com/private")
-    runtime_config = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))["config"]
+    runtime_config = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id)).config
     assert crawl.permissions == snapshot.permissions == "unlisted"
     assert runtime_config["ACTIVE_PERSONA"] == "Private"
     # Hooks receive a crawl-local copy. Check both its owner and the actual

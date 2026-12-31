@@ -148,6 +148,11 @@ def _sync_archivebox_test_data_dir(data_dir: Path) -> None:
     constants_mod.CONSTANTS.CUSTOM_TEMPLATES_DIR = data_dir / constants_mod.CONSTANTS.CUSTOM_TEMPLATES_DIR_NAME
     constants_mod.CONSTANTS.USER_PLUGINS_DIR = data_dir / constants_mod.CONSTANTS.CUSTOM_PLUGINS_DIR_NAME
     constants_mod.CONSTANTS.CONFIG_FILE = data_dir / constants_mod.CONSTANTS.CONFIG_FILENAME
+    # The merged settings model reads the same collection as the CLI.
+    if "archivebox.config.schema" in sys.modules:
+        from archivebox.config.schema import ArchiveBoxBaseConfig
+
+        ArchiveBoxBaseConfig.config_path = constants_mod.CONSTANTS.CONFIG_FILE
     constants_mod.CONSTANTS.DATABASE_FILE = data_dir / constants_mod.CONSTANTS.SQL_INDEX_FILENAME
     constants_mod.CONSTANTS.DEFAULT_TMP_DIR = data_dir / constants_mod.CONSTANTS.TMP_DIR_NAME / constants_mod.CONSTANTS.MACHINE_ID
 
@@ -1456,8 +1461,9 @@ def _archivebox_worker_state(cwd: Path, env: dict[str, str]) -> dict[str, Any]:
         env,
         """
 import json
-from archivebox.workers.supervisord_util import get_existing_supervisord_process, get_worker
-supervisor = get_existing_supervisord_process(quiet=True)
+from archivebox.workers.supervisord_util import supervisord
+from django_supervisord_takeover.supervisord_util import get_worker
+supervisor = supervisord().get_existing_supervisord_process(quiet=True)
 workers = {}
 if supervisor:
     for name in ("worker_uvicorn", "worker_sonic", "worker_runner", "worker_maintenance"):
@@ -1472,7 +1478,7 @@ def _stop_archivebox_supervisord(cwd: Path, env: dict[str, str]) -> None:
     _run_archivebox_manage_shell(
         cwd,
         env,
-        "from archivebox.workers.supervisord_util import stop_existing_supervisord_process; stop_existing_supervisord_process()",
+        "from archivebox.workers.supervisord_util import supervisord; supervisord().stop_existing_supervisord_process()",
         timeout=30,
     )
 
@@ -1800,8 +1806,8 @@ def stop_server(cwd: Path) -> None:
         os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'archivebox.settings')
         import django
         django.setup()
-        from archivebox.workers.supervisord_util import stop_existing_supervisord_process
-        stop_existing_supervisord_process()
+        from archivebox.workers.supervisord_util import supervisord
+        supervisord().stop_existing_supervisord_process()
         print('stopped')
         """,
     )
@@ -2229,7 +2235,7 @@ def run_test_hook(
 
 def run_crawl_setup_hook(snapshot, cached_abxpkg_lib_dir):
     from importlib.resources import files
-    from archivebox.workers.runner import run_install
+    from archivebox.services.binary_service import run_install
 
     hook_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("on_CrawlSetup__89_chrome_kill_zombies.js")))
     config_path = Path(str(files("abx_plugins.plugins.chrome").joinpath("config.json")))

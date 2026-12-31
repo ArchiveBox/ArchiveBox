@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from archivebox.tests import require, user_manager
+from archivebox.tests import user_manager
 from archivebox.tests.conftest import cli_env, set_machine_config, start_archivebox_server, stop_archivebox_process
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 
@@ -196,17 +196,20 @@ def search_external_snapshots(query, *, search_mode, user, config):
         # on portrait tablets where a long peer name could displace it.
         for width, height in [(1024, 1366), (390, 844)]:
             page.set_viewport_size({"width": width, "height": height})
-            preview = require(remote.first.locator(".field-preview_icon").bounding_box())
-            date = require(remote.first.locator(".field-created_at_display").bounding_box())
+            preview = remote.first.locator(".field-preview_icon").bounding_box()
+            date = remote.first.locator(".field-created_at_display").bounding_box()
+            assert preview is not None and date is not None
             assert abs(date["x"] + date["width"] - preview["x"] - preview["width"]) < 2
             assert date["y"] >= preview["y"] + preview["height"]
-            tags = require(remote.first.locator(".external-tags").bounding_box())
-            stats = require(remote.first.locator(".external-stats:visible").bounding_box())
+            tags = remote.first.locator(".external-tags").bounding_box()
+            stats = remote.first.locator(".external-stats:visible").bounding_box()
+            assert tags is not None and stats is not None
             assert tags["x"] + tags["width"] < stats["x"]
             assert tags["y"] <= stats["y"] < tags["y"] + tags["height"]
             expect(remote.locator(".external-type:visible")).to_have_count(0)
             expect(remote.locator(".external-source a[aria-label]:visible")).to_have_count(5)
-            assert require(remote.first.locator(".field-title_str > a").bounding_box())["width"] > width - 110
+            title = remote.first.locator(".field-title_str > a").bounding_box()
+            assert title is not None and title["width"] > width - 110
             expect(remote.locator(".external-stats:visible")).to_have_text(["0 results"] * 5)
         page.set_viewport_size({"width": 1440, "height": 720})
         expect(field.locator(".filter-badge").first).to_have_text("server:archivebox.localhost")

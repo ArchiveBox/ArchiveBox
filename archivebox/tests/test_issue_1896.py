@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from archivebox.config.configset import read_ini_config
+from django_abxconfig.configset import read_ini_config
 from archivebox.machine.models import Process
 from archivebox.tests.conftest import run_archivebox_cmd
 from archivebox.tests.test_orm_helpers import use_archivebox_db

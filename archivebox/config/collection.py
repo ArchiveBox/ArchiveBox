@@ -1,6 +1,5 @@
 __package__ = "archivebox.config"
 
-import io
 import json
 import os
 import logging
@@ -8,7 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from archivebox.config.constants import CONSTANTS
-from archivebox.config.configset import CaseConfigParser, decode_config_inputs
+from django_abxconfig.configset import CaseConfigParser, decode_config_inputs, read_ini_config, render_config_file_content
 from archivebox.misc.logging import AttrDict
 
 
@@ -121,10 +120,7 @@ def _load_file_config_dict() -> tuple[dict[str, str], float | None]:
         mtime = config_path.stat().st_mtime
     except FileNotFoundError:
         return {}, None
-    parser = CaseConfigParser()
-    parser.read(config_path)
-    flat = {key.upper(): value for section in parser.sections() for key, value in parser.items(section)}
-    return flat, mtime
+    return read_ini_config(config_path), mtime
 
 
 def _resolve_section_for_key(key: str) -> str:
@@ -145,21 +141,16 @@ def _resolve_section_for_key(key: str) -> str:
 
 def _render_config_file_content(config: dict[str, str]) -> str:
     """Render a flat config dict to INI text, grouped by inferred section."""
-    parser = CaseConfigParser()
-    for key, val in sorted(config.items()):
-        if key in {"_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER", "_COLLECTION_ID", "_SECRET_KEY_DB"} or (
-            key == "SECRET_KEY" and config.get("_SECRET_KEY_DB")
-        ):
-            continue
-        section = _resolve_section_for_key(key)
-        if section not in parser:
-            parser[section] = {}
-        parser[section][key] = "" if val is None else str(val)
-
-    buf = io.StringIO()
-    buf.write(CONFIG_FILE_HEADER)
-    parser.write(buf)
-    return buf.getvalue()
+    # Signing and storage credentials stay in the DB. Keep legacy file
+    # secrets only until the collection has adopted its own signing key.
+    private = {"_ARCHIVE_STORAGE_TOKEN", "_ARCHIVE_STORAGE_WORKER", "_COLLECTION_ID", "_SECRET_KEY_DB"}
+    if config.get("_SECRET_KEY_DB"):
+        private.add("SECRET_KEY")
+    return render_config_file_content(
+        {key: value for key, value in config.items() if key not in private},
+        section_for_key=_resolve_section_for_key,
+        header=CONFIG_FILE_HEADER,
+    )
 
 
 def _write_file_if_changed(content: str, *, strict: bool = False) -> bool:

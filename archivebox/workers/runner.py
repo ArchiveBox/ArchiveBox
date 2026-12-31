@@ -6,10 +6,9 @@ import logging
 import os
 import signal
 import subprocess
-import shutil
 import sys
 from collections.abc import Callable, Sequence
-from contextlib import ExitStack, asynccontextmanager, nullcontext
+from contextlib import ExitStack, asynccontextmanager
 from datetime import datetime, timedelta
 from functools import partial
 from django_model_workers.scheduler import (
@@ -25,12 +24,10 @@ from django_model_workers.scheduler import (
     wait_for_db_change,
 )
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal, TextIO, TypedDict, Unpack, cast
 from uuid import UUID
 
 from asgiref.sync import sync_to_async
-from django.core.exceptions import ValidationError
 from django_abxbus import db_context, is_external_task_cancelled, run_event_now, task_context
 from django.db.models import OuterRef, Q, Subquery
 from archivebox.crawls.base_algorithm import queue_policy
@@ -42,8 +39,8 @@ from abx_dl.catalog import PluginCatalog
 # compete with HTTP workers to initialize an unused capture runtime.
 if TYPE_CHECKING:
     from archivebox.crawls.models import Crawl
+    from archivebox.services.snapshot_service import SnapshotPayload
     from abxbus import BaseEvent
-    from abxbus.event_bus import EventBus
     from abx_dl.cli import LiveBusUI
     from abx_dl.events import CrawlAbortEvent, CrawlStartEvent
     from archivebox.crawls.base_algorithm import BaseAlgorithm, StartProfile
@@ -53,28 +50,21 @@ from django_model_workers.groups import AdmissionOptions, GroupRunner
 from archivebox.workers.resource_admission import resource_admission
 
 from archivebox.config.common import (
-    RUNTIME_REPORTING_CONFIG_KEYS,
     ArchiveBoxBaseConfig,
     filter_crawl_env,
     normalize_runtime_config,
     _environment_config,
-    _plugin_enabled_config_keys,
 )
 from django_abx_search.pagination.models import PagedQuerySet
 from archivebox.misc.db import collection_read_only, run_db_optimize, uses_crawl_claims
-from archivebox.core.shutdown_util import foreground_shutdown_signals, raise_if_shutdown_requested
+from django_supervisord_takeover.shutdown_util import foreground_shutdown_signals, raise_if_shutdown_requested
 from archivebox.plugins.discovery import current_process_attributes, get_plugin_catalog, plugin_operation, register_plugin_eventbus
-from archivebox.plugins.selection import parse_plugin_selection
+from django_abx_plugins.selection import parse_plugin_selection
 from django_model_workers.queues import GroupQueue, reconcile_group
 from django_compact_uuid import compact_uuid
 from archivebox.config.constants import CONSTANTS
 from django_model_workers.claims import after_lifecycle_locks, claim_lost
 from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
-
-
-def _bus_name(prefix: str, identifier: str) -> str:
-    normalized = "".join(ch if ch.isalnum() else "_" for ch in identifier)
-    return f"{prefix}_{normalized}"
 
 
 def _runner_short_id(identifier) -> str:
@@ -98,25 +88,6 @@ def _runner_console_line(*, crawl=None, crawl_id=None, snapshot=None, status: st
         " ".join(str(label).split()),
         extra={"crawl_id": str(crawl_id), "snapshot_id": str(snapshot.id) if snapshot is not None else None},
     )
-
-
-def create_bus(*, config: ArchiveBoxBaseConfig | dict[str, Any] | None = None, **kwargs: Any) -> EventBus:
-    """Create an ArchiveBox bus and register apps with resolved operation config.
-
-    CrawlRunner defers registration until its asynchronous startup has resolved
-    crawl state. Passing None creates that bus without registering apps yet.
-    """
-    from abx_dl.orchestrator import create_bus as create_abx_dl_bus
-
-    bus = create_abx_dl_bus(**kwargs)
-    if config is not None:
-        register_plugin_eventbus(bus, normalize_runtime_config(config))
-    return bus
-
-
-def _count_selected_hooks(catalog: PluginCatalog, selected_plugins: list[str] | None) -> int:
-    selected = catalog.select(selected_plugins) if selected_plugins is not None else catalog
-    return sum(1 for plugin in selected.values() for hook in plugin.hooks if "CrawlSetup" in hook.name or "Snapshot" in hook.name)
 
 
 def _stream_hook_stdout(line: str) -> bool:
@@ -149,14 +120,15 @@ def snapshot_attempt_timeout(plugins: PluginCatalog, config: dict[str, Any]) -> 
 
 def ensure_background_runner() -> bool:
     from archivebox.machine.models import Machine, Process
-    from archivebox.workers.supervisord_util import RUNNER_WORKER, get_existing_supervisord_process, get_worker, start_worker
+    from archivebox.workers.supervisord_util import RUNNER_WORKER, supervisord
+    from django_supervisord_takeover.supervisord_util import get_worker
 
-    supervisor = get_existing_supervisord_process()
+    supervisor = supervisord().get_existing_supervisord_process()
     runner_worker = get_worker(supervisor, "worker_runner") if supervisor else None
     if isinstance(runner_worker, dict) and runner_worker.get("statename") in ("STARTING", "RUNNING"):
         return False
     if supervisor is not None:
-        start_worker(supervisor, RUNNER_WORKER())
+        supervisord().start_worker(supervisor, RUNNER_WORKER())
         return True
 
     machine = Machine.current()
@@ -218,17 +190,13 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
     run_spare = staticmethod(_run_spare_crawl)
 
     def __init__(self, crawl: Crawl, **options: Unpack[CrawlOptions]):
-        from archivebox.services.binary_service import ArchiveBoxBinaryService
+        from archivebox.services import bus_name, create_bus, register_services
         from archivebox.services.archive_result_service import ArchiveResultService
-        from abxpkg.binary_service import BinaryService
         from abx_dl.events import CrawlAbortEvent
         from archivebox.services.crawl_service import CrawlService
         from abx_dl.services.archive_result_service import ArchiveResultService as HookArchiveResultService
         from abx_dl.services.process_service import ProcessService as HookProcessService
-        from archivebox.services.machine_service import MachineService
-        from archivebox.services.process_service import ProcessService as PersistedProcessService
         from archivebox.services.snapshot_service import SnapshotService
-        from archivebox.services.tag_service import TagService
 
         schedule_all_crawls = options.get("schedule_all_crawls", False)
         wait_for_resources = options.get("wait_for_resources", True)
@@ -240,14 +208,19 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         self.algorithm: BaseAlgorithm | None = None
         self._profile_copy = None
         self.bus = create_bus(
-            name=_bus_name("ArchiveBox", str(crawl.id)),
+            name=bus_name("ArchiveBox", str(crawl.id)),
             total_timeout=3600.0,
         )
         # Flush consecutive URL filter decisions before the next process
         # starts, or before cleanup if the last hook was filtered.
+        self.config_overrides = dict(options.get("config_overrides") or {})
         self.snapshot_service = SnapshotService(
             self.bus,
             crawl_id=str(crawl.id),
+            catalog=self.catalog,
+            config_overrides=self.config_overrides,
+            requested_plugins=selected_plugins,
+            refresh_cookies=self.refresh_cookies,
             interrupted=self.execution_interrupted,
         )
         self.results = ArchiveResultService(self.bus, retries=self.snapshot_service.retries, previews=self.snapshot_service.previews)
@@ -259,12 +232,12 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             interrupted_hook_prompt=self._prompt_in_foreground if interactive_interrupts else None,
         )
         self.process_service.stdout_filter = _stream_hook_stdout
-        self.persisted_process_service = PersistedProcessService(self.bus, on_started=self.results.started)
-        self.binary_process_service = ArchiveBoxBinaryService(self.bus, crawl=True)
-        BinaryService(self.bus)
-        TagService(self.bus)
+        self.persisted_process_service, self.binary_process_service, self.machine_service = register_services(
+            self.bus,
+            results=self.results,
+            crawl=True,
+        )
         self.crawl_service = CrawlService(self.bus, crawl_id=str(crawl.id))
-        self.machine_service = MachineService(self.bus)
         self.process_discovered_snapshots_inline = options.get("process_discovered_snapshots_inline", True)
         self.schedule_all_crawls = schedule_all_crawls
         # Requeueing on transient I/O pressure releases the claim between
@@ -277,7 +250,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         self.show_progress = options.get("show_progress", True)
         self.interactive_interrupts = interactive_interrupts
         self.bus.on(CrawlAbortEvent, self.on_CrawlAbortEvent)
-        self.config_overrides = dict(options.get("config_overrides") or {})
 
         HookArchiveResultService(self.bus, emit_jsonl=False, catalog=self.catalog)
         self.requested_plugins = selected_plugins
@@ -286,8 +258,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         self._snapshot_events = self.snapshot_service.executions.events
         self.stopping = self.snapshot_service.stopping
         self.persona = None
-        self._cookie_lock = asyncio.Lock()
-        self._cookie_version = None
         self.runtime_persona = None
         self.base_config: ArchiveBoxBaseConfig | dict[str, Any] = {}
         self.derived_config: dict[str, Any] = {}
@@ -295,7 +265,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         self.crawl_output_dir = ""
         self._live_stream: TextIO | None = None
         self._live_ui: LiveBusUI | None = None
-        self._prepared_webhook_snapshots: set[str] = set()
 
     def execution_interrupted(self) -> bool:
         """Owner loss preserves work; handled stops retain the owner's terminal facts."""
@@ -627,7 +596,8 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         machine, current_iface, current_process = self.machine_service.prepare()
         self.persona = self.group.resolve_persona()
         self.runtime_persona = self.persona or Persona(name="Default")
-        self._cookie_version = (self.runtime_persona.config or {}).get("BROWSER_EXTENSION_COOKIES_HASH")
+        self.snapshot_service.persona = self.persona
+        self.snapshot_service.cookie_version = (self.runtime_persona.config or {}).get("BROWSER_EXTENSION_COOKIES_HASH")
         self.base_config = get_config(crawl=self.group, overrides=self.config_overrides)
         # The merged user payload owns auth paths and binary selections. The
         # install phase publishes resolved binaries; stale machine paths must
@@ -803,7 +773,8 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         return created
 
     def _create_live_ui(self) -> LiveBusUI | None:
-        from abx_dl.cli import LiveBusUI, ProgressConsole
+        from abx_dl.cli import LiveBusUI
+        from archivebox.services import count_selected_hooks, progress_console
 
         if not self.show_progress:
             return None
@@ -819,30 +790,13 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
                 interactive_tty = stream.isatty()
             except OSError:
                 self._live_stream = None
-        try:
-            terminal_size = os.get_terminal_size(stream.fileno())
-            terminal_width = terminal_size.columns
-            terminal_height = terminal_size.lines
-        except (AttributeError, OSError, ValueError):
-            terminal_size = shutil.get_terminal_size(fallback=(160, 40))
-            terminal_width = terminal_size.columns
-            terminal_height = terminal_size.lines
-        ui_console = ProgressConsole(
-            file=stream,
-            force_terminal=interactive_tty,
-            width=terminal_width,
-            height=terminal_height,
-            _environ={
-                "COLUMNS": str(terminal_width),
-                "LINES": str(terminal_height),
-            },
-        )
+        ui_console = progress_console(stream, interactive_tty)
         plugins_label = (
             f"all ({len(self.catalog)} available)" if self.selected_plugins is None else ", ".join(self.selected_plugins) or "none"
         )
         live_ui = LiveBusUI(
             self.bus,
-            total_hooks=_count_selected_hooks(self.catalog, self.selected_plugins),
+            total_hooks=count_selected_hooks(self.catalog, self.selected_plugins),
             timeout_seconds=self.base_config["TIMEOUT"],
             ui_console=ui_console,
             interactive_tty=interactive_tty,
@@ -871,144 +825,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         command = [env["NODE_BINARY"], script, plugin.path, directory / "chrome", root]
         await asyncio.to_thread(subprocess.run, command, env=env, check=True, timeout=runtime.TIMEOUT)
 
-    async def load_snapshot_payload(self, snapshot_id: str, *, prepare: bool = True) -> dict[str, Any]:
-        from django.conf import settings
-        from archivebox.config.common import get_config
-        from archivebox.core.models import Snapshot
-
-        def load_context():
-            snapshots = Snapshot.objects.select_related("crawl__created_by", "crawl__persona")
-            snapshot = snapshots.get(id=snapshot_id)
-            from archivebox.api.webhook_events import emit_event
-
-            # Once per admission, before native config and Persona preparation.
-            # Existing results mean this is a resume/maintenance pass, not a new
-            # capture. The existing lifecycle owns admission; no event rows are stored.
-            first = snapshot_id not in self._prepared_webhook_snapshots
-            has_results = first and snapshot.archiveresult_set.exists()
-            if first and not has_results:
-                if snapshot.status in Snapshot.RUNNABLE_STATES:
-                    emit_event(snapshot, "BEFORE_QUEUE")
-                    emit_event(snapshot, "BEFORE_CAPTURE")
-                    # A plain refresh drops the joined owner and persona. Path
-                    # resolution would then query Django from a file worker.
-                    snapshot.refresh_from_db(from_queryset=snapshots)
-                self._prepared_webhook_snapshots.add(snapshot_id)
-            from archivebox.personas.models import Persona
-
-            persona = snapshot.crawl.persona
-            runtime_persona = persona or Persona(name="Default")
-            base_config = get_config(crawl=snapshot.crawl, snapshot=snapshot, persona=persona, overrides=self.config_overrides)
-            crawl_local_root = runtime_persona.local_runtime_root_for_crawl(snapshot.crawl)
-            local_root = None
-            if str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":
-                local_root = crawl_local_root.parent.parent / "snapshots" / str(snapshot.id) / ".persona" / runtime_persona.name
-            return snapshot, persona, runtime_persona, base_config, snapshot.tags_str(), local_root, crawl_local_root, has_results
-
-        # Serialize admission through the version check so a delayed sibling
-        # cannot roll the shared jar back after a newer snapshot refreshed it.
-        async with self._cookie_lock:
-            context = await sync_to_async(load_context, thread_sensitive=True)()
-            snapshot, persona, runtime_persona, base_config, tags, local_root, crawl_local_root, has_results = context
-            version = (runtime_persona.config or {}).get("BROWSER_EXTENSION_COOKIES_HASH")
-            if persona and persona == self.persona and version and version != self._cookie_version:
-                await self.refresh_cookies(persona, crawl_local_root, local_root is None)
-                self._cookie_version = version
-
-        def prepare_payload(*, create_outputs: bool = True):
-            # Persona copies and remote archive metadata must not occupy the one
-            # thread used by unrelated result writes. Keep ORM reads above and
-            # use this snapshot's materialized context, not mutable runner state.
-            if create_outputs:
-                # Restore the same inputs for every recapture. Each plugin
-                # owns how it uses and overwrites its previous files.
-                if "archive_remote" in settings.STORAGES and has_results:
-                    from archivebox.storage.backends import restore_snapshot
-                    from archivebox.storage.workers import prepare_rerun
-
-                    restore_snapshot(snapshot)
-                    # A selected plugin run cannot replace the whole capture's inventory.
-                    prepare_rerun(snapshot, overwrite=self.requested_plugins is None and not snapshot.config.get("RETRY_PLUGINS"))
-                snapshot.crawl.migrate_legacy_output_dir()
-            runtime_chrome_overrides = {}
-            if create_outputs and str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":
-                runtime_chrome_overrides.update(
-                    runtime_persona.prepare_runtime_for_snapshot(
-                        snapshot,
-                        chrome_binary=base_config["CHROME_BINARY"],
-                        local_root=local_root,
-                        use_template=persona is not None,
-                    ),
-                )
-                # Chrome identifies the isolated profile by its canonical
-                # directory. TMP_DIR may be a symlink (e.g. /tmp on macOS).
-                runtime_chrome_overrides["PERSONAS_DIR"] = str(Path(runtime_chrome_overrides["PERSONAS_DIR"]).resolve())
-            else:
-                crawl_downloads_dir = crawl_local_root / "chrome_downloads"
-                if create_outputs:
-                    crawl_downloads_dir.mkdir(parents=True, exist_ok=True)
-                # A peer may only have the staged exports, with no persistent
-                # template files. Use the same copy throughout the crawl.
-                runtime_chrome_overrides.update(runtime_persona.runtime_config(crawl_local_root))
-            snapshot_output_dir = str(snapshot.output_dir)
-            if create_outputs:
-                Path(snapshot_output_dir).mkdir(parents=True, exist_ok=True)
-            config = base_config.for_crawl_runtime(
-                crawl=snapshot.crawl,
-                snapshot=snapshot,
-                persona=persona,
-                runtime_overrides=runtime_chrome_overrides,
-                extra_context={
-                    "snapshot_id": str(snapshot.id),
-                },
-            )
-            normalized_config = normalize_runtime_config(config)
-            configured_plugins = parse_plugin_selection(normalized_config.get("PLUGINS"))
-            selected_plugin_names = set(self.catalog.select(configured_plugins)) if configured_plugins is not None else None
-            if selected_plugin_names is not None:
-                for plugin_name, enabled_key in _plugin_enabled_config_keys().items():
-                    normalized_config.setdefault(enabled_key, plugin_name in selected_plugin_names)
-            return {
-                "id": str(snapshot.id),
-                "url": snapshot.url,
-                "title": snapshot.title,
-                "timestamp": snapshot.timestamp,
-                "bookmarked_at": snapshot.bookmarked_at.isoformat() if snapshot.bookmarked_at else "",
-                "created_at": snapshot.created_at.isoformat() if snapshot.created_at else "",
-                "tags": tags,
-                "depth": snapshot.depth,
-                "status": snapshot.status,
-                "permissions": snapshot.permissions,
-                "retry_at": snapshot.retry_at,
-                "output_dir": snapshot_output_dir,
-                "config": normalized_config,
-                # Keep the crawl selection when the snapshot has none. For
-                # an explicit selection, use the worker's resolved value.
-                "selected_plugins": parse_plugin_selection(base_config.PLUGINS) if (snapshot.config or {}).get("PLUGINS") else None,
-                "retry_plugins": list((snapshot.config or {}).get("RETRY_PLUGINS") or []),
-                "_snapshot": snapshot,
-            }
-
-        def prepare_capture():
-            from django.db import close_old_connections
-
-            # Cache lookup and remote restoration run outside the ORM thread.
-            # Pool threads can sit idle for a whole capture between uses.
-            close_old_connections()
-            try:
-                # Re-read persisted privacy immediately before hook preparation.
-                # Config defaults and overrides must never grant disclosure.
-                snapshot.refresh_from_db(fields=["permissions"])
-                return prepare_payload()
-            finally:
-                close_old_connections()
-
-        if prepare:
-            return await asyncio.to_thread(prepare_capture)
-        payload = await asyncio.to_thread(prepare_payload, create_outputs=False)
-        payload["_prepare"] = prepare_capture
-        return payload
-
     async def run_crawl(self, root_snapshot_id: str, snapshot_ids: list[str]) -> None:
         from abx_dl.models import Snapshot as AbxSnapshot
         from abx_dl.orchestrator import run_crawl
@@ -1026,8 +842,8 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             if not first:
                 return
             root_snapshot_id = str(first[0])
-        snapshot = await self.load_snapshot_payload(root_snapshot_id, prepare=False)
-        config = normalize_runtime_config(snapshot["config"])
+        payload = await self.snapshot_service.load_snapshot_payload(root_snapshot_id, prepare=False)
+        config = normalize_runtime_config(payload.config)
         derived_config = normalize_runtime_config(self.derived_config)
         output_dir = Path(self.crawl_output_dir)
         plugins = self.catalog.select(self.selected_plugins)
@@ -1039,9 +855,9 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         elif self.setup_plugins:
             _enable_requested_plugins(config, self.catalog.select(sorted(self.setup_plugins)))
         abx_snapshot = AbxSnapshot(
-            id=snapshot["id"],
-            url=snapshot["url"],
-            depth=int(snapshot["depth"]),
+            id=str(payload.snapshot.pk),
+            url=payload.snapshot.url,
+            depth=int(payload.snapshot.depth),
             crawl_id=str(self.group.id),
         )
 
@@ -1089,7 +905,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
     async def run_snapshot(self, snapshot_id: str, crawl_start_event: CrawlStartEvent | None = None) -> None:
         from abx_dl.events import CrawlStartEvent
         from abxbus.event_bus import get_current_event
-        from archivebox.core.models import Snapshot
 
         # Both explicit and projected batches reserve room via capacity().
         # A second semaphore frozen at startup strands later increases.
@@ -1098,83 +913,33 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             if not isinstance(parent_event, CrawlStartEvent):
                 raise RuntimeError("Snapshot events must be emitted from a CrawlStartEvent handler")
             crawl_start_event = parent_event
-            snapshot = await self.load_snapshot_payload(snapshot_id, prepare=False)
-            if snapshot["status"] in (Snapshot.DELETING_STATE, Snapshot.StatusChoices.PAUSED):
+            payload = await self.snapshot_service.load_snapshot_payload(snapshot_id, prepare=False)
+            if not await sync_to_async(payload.eligible, thread_sensitive=True)():
                 return
-            try:
-                await sync_to_async(snapshot["_snapshot"].validate_url_for_archiving, thread_sensitive=True)()
-            except ValidationError as err:
-                if snapshot["status"] != "sealed":
-                    await sync_to_async(snapshot["_snapshot"].seal, thread_sensitive=True)()
-                logging.getLogger(__name__).warning("Refusing to archive invalid Snapshot URL %r: %s", snapshot["url"], err)
-                return
-            if snapshot["status"] == "sealed":
-                await sync_to_async(run_snapshot_maintenance, thread_sensitive=True)(snapshot_id)
-                return
-            # Old queues may predate discovery filters (e.g. YouTube player
-            # probes). Respect frozen overrides and never suppress an explicit
-            # seed or a re-capture. A skipped URL has no downloaded_at.
-            row = snapshot["_snapshot"]
-            if (
-                row.depth
-                and not row.downloaded_at
-                and not row.crawl.url_passes_filters(
-                    row.url,
-                    depth=row.depth,
-                    snapshot=row,
-                    use_effective_config=False,
-                )
-            ):
-                await sync_to_async(row.seal, thread_sensitive=True)()
-                return
-            config = normalize_runtime_config(snapshot["config"])
-            # An explicitly empty selection must not fall back to the crawl.
-            snapshot_selected_plugins = next(
-                (
-                    selected
-                    for selected in (
-                        self.requested_plugins,
-                        snapshot["retry_plugins"] or None,
-                        snapshot["selected_plugins"],
-                        self.default_plugins,
-                    )
-                    if selected is not None
-                ),
-                None,
-            )
-            # All remaining URLs share the crawl budget, including explicitly
-            # submitted roots. abx-dl only enforces the current snapshot's size.
-            limit_stop_reason = await sync_to_async(snapshot["_snapshot"].crawl.limit_stop_reason, thread_sensitive=True)(
-                config=config,
-                verify_output_size=True,
-                check_url_limit=False,
-            )
-            if limit_stop_reason in ("crawl_max_size", "crawl_timeout"):
-                await sync_to_async(row.crawl.pause_for_limit, thread_sensitive=True)(unstarted=row)
-                return
+            snapshot_selected_plugins = payload.selected_plugins(self.requested_plugins, self.default_plugins)
             derived_config = normalize_runtime_config(self.derived_config)
             plugins = self.catalog.select(snapshot_selected_plugins) if snapshot_selected_plugins is not None else self.catalog
 
-            def configure(payload):
-                config = normalize_runtime_config(payload["config"])
+            def configure(payload: SnapshotPayload) -> dict[str, Any]:
+                config = normalize_runtime_config(payload.config)
                 config["ABX_RUNTIME"] = "archivebox"
-                if self.requested_plugins is not None or snapshot["retry_plugins"]:
+                if self.requested_plugins is not None or (payload.snapshot.config or {}).get("RETRY_PLUGINS"):
                     _enable_requested_plugins(config, plugins)
                 # The stored access decision can veto public disclosure even
                 # when runtime settings would enable it.
                 if "PERMISSIONS" not in _environment_config():
-                    config["PERMISSIONS"] = payload["permissions"]
-                if payload["permissions"] != "public" or config["PERMISSIONS"] != "public":
+                    config["PERMISSIONS"] = payload.snapshot.permissions
+                if payload.snapshot.permissions != "public" or config["PERMISSIONS"] != "public":
                     config["ARCHIVEDOTORG_ENABLED"] = False
                 return config
 
-            config = configure(snapshot)
+            config = configure(payload)
             assert self.algorithm is not None
             setup = self.algorithm.setup
             # Shared setup reads the group's config until it has finished.
             completed = await self.snapshot_service.run(
                 crawl_start_event,
-                snapshot,
+                payload,
                 config=config,
                 derived=derived_config,
                 configure=configure,
@@ -1204,128 +969,6 @@ def run_crawl(crawl_id: str, **options: Unpack[CrawlOptions]) -> None:
             ),
             retry_deferred=options.get("wait_for_resources", True) and options.get("schedule_all_crawls", False),
         )
-
-
-async def _run_binary(binary_id: str) -> None:
-    from archivebox.services.binary_service import ArchiveBoxBinaryService
-    from abxpkg.binary_service import BinaryEvent, BinaryRequestEvent, BinaryService
-    from abx_dl.services.process_service import ProcessService as HookProcessService
-    from abx_dl.orchestrator import publish_config_events
-    from archivebox.services.machine_service import MachineService
-    from archivebox.services.process_service import ProcessService as PersistedProcessService
-    from abx_dl.services.binary_service import PluginBinaryEnvService
-    from archivebox.services.tag_service import TagService
-
-    from archivebox.config.common import get_config
-    from archivebox.machine.models import Binary, Machine
-
-    binary = await Binary.objects.aget(id=binary_id)
-    config = get_config(include_machine=False)
-    machine = await sync_to_async(Machine.current, thread_sensitive=True)()
-    derived_config = normalize_runtime_config(
-        machine.config,
-        exclude_keys=RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB", "_COLLECTION_ID"},
-    )
-    config = config.for_crawl()
-    config = normalize_runtime_config(config)
-    bus = create_bus(
-        name=_bus_name("ArchiveBox_binary", str(binary.id)),
-        total_timeout=1800.0,
-        config=config,
-    )
-    PersistedProcessService(bus)
-    binary_process_service = ArchiveBoxBinaryService(bus)
-    BinaryService(bus, lib_dir=Path(config["ABXPKG_LIB_DIR"]))
-    TagService(bus)
-    MachineService(bus)
-    catalog = get_plugin_catalog()
-    config["ABX_RUNTIME"] = "archivebox"
-    PluginBinaryEnvService(bus, catalog=catalog)
-    HookProcessService(bus, emit_jsonl=False, interactive_tty=False, env_filter=filter_crawl_env)
-    await publish_config_events(bus, config, derived_config)
-
-    request = bus.emit(
-        BinaryRequestEvent(
-            name=binary.name,
-            binproviders=binary.binproviders,
-            overrides=binary.overrides or None,
-            extra_context={
-                "plugin_name": "archivebox",
-                "hook_name": "archivebox_binary_run",
-                "output_dir": str(binary.output_dir),
-                "binary_id": str(binary.id),
-                "machine_id": str(binary.machine_id),
-            },
-        ),
-    )
-    try:
-        await request.now(first_result=True)
-    finally:
-        await bus.wait_until_idle()
-        await binary_process_service.flush_missing_finalizers()
-    resolved = await bus.find(BinaryEvent, child_of=request, past=True, future=False, name=binary.name)
-    if isinstance(resolved, BinaryEvent):
-        # Resolution can succeed while a DB projection handler fails. Surface
-        # that failure instead of returning success with a queued Binary.
-        await resolved.event_results_list()
-
-
-def run_binary(binary_id: str) -> None:
-    asyncio.run(_run_binary(binary_id))
-
-
-def run_snapshot_maintenance(snapshot_id: str, *, output_dir: Path | None = None) -> bool:
-    from archivebox.core.models import Snapshot
-
-    snapshot = Snapshot.objects.select_related("crawl", "crawl__created_by").filter(id=snapshot_id).first()
-    if snapshot is None:
-        return False
-
-    # A legacy bookmark can have a sealed parent without a capture. Keep
-    # metadata migration independent of whether it is eligible for download.
-    if snapshot.fs_migration_needed and snapshot.crawl.status == snapshot.crawl.StatusChoices.SEALED:
-        snapshot.pause_if_unattempted()
-    current_retry_at = snapshot.retry_at
-    sealed = snapshot.status == Snapshot.StatusChoices.SEALED
-    if sealed:
-        snapshot.finalize_completed_upload_results()
-    migrating = snapshot.fs_migration_needed
-    if migrating:
-        snapshot.migrate_filesystem_to_current_version()
-    if sealed:
-        # Both the foreground runner and worker_maintenance can settle a
-        # sealed snapshot. Recheck the claim after filesystem work so an
-        # intervening pause or new request wins. Older releases left explicit
-        # plugin requests sealed. Only the capture runner may execute them.
-        snapshot.refresh_from_db()
-        if snapshot.status != Snapshot.StatusChoices.SEALED or snapshot.retry_at != current_retry_at:
-            return True
-        if plugins := snapshot.config.get("RETRY_PLUGINS"):
-            return snapshot.schedule_plugin_run(plugins)
-    if snapshot.is_paused:
-        from archivebox.workers.models import RETRY_AT_MAX
-
-        next_retry_at = RETRY_AT_MAX
-    elif snapshot.status in Snapshot.OPEN_STATES:
-        next_retry_at = timezone.now()
-    else:
-        next_retry_at = None
-    updated = snapshot.safe_update(
-        {"retry_at": next_retry_at},
-        extra_filter={
-            "status": snapshot.status,
-            "retry_at": current_retry_at,
-        },
-    )
-    # Release the maintenance claim even when the files are remote. Writing a new index
-    # there would make an absent capture look like a complete local archive.
-    if not updated or snapshot.fs_migration_needed:
-        return False
-    # The migration already carried the original manifest forward. Only
-    # ordinary maintenance or an unindexed tree needs a new projection.
-    if not migrating or not ((output_dir or snapshot.output_dir) / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
-        snapshot.write_index_jsonl(output_dir=output_dir)
-    return True
 
 
 def run_due_crawl(
@@ -1394,6 +1037,7 @@ def run_due_snapshot(
 ) -> bool:
     def process(snapshot):
         from archivebox.core.models import Snapshot
+        from archivebox.services.snapshot_service import run_snapshot_maintenance
 
         parent_reconciled = snapshot.reconcile_parent_lifecycle(lock_seconds=lock_seconds)
         if parent_reconciled is not None:
@@ -1489,6 +1133,7 @@ def run_due_snapshot(
 
 
 def run_due_binary(binary, *, lock_seconds: int) -> bool:
+    from archivebox.services.binary_service import run_binary
     from archivebox.crawls.locks import binary_lifecycle_lock
 
     def process(binary):
@@ -1500,153 +1145,6 @@ def run_due_binary(binary, *, lock_seconds: int) -> bool:
         return True
 
     return dispatch(binary, lock=binary_lifecycle_lock(str(binary.id)), process=process)
-
-
-async def _run_install(plugin_names: list[str] | None = None) -> None:
-    from abx_dl.models import Snapshot as AbxSnapshot
-    from archivebox.services.binary_service import ArchiveBoxBinaryService
-    from abxpkg.binary_service import BinaryService
-    from abx_dl.services.process_service import ProcessService as HookProcessService
-    from abx_dl.orchestrator import publish_config_events, run_install_event
-    from abx_dl.cli import LiveBusUI, ProgressConsole
-    from archivebox.services.machine_service import MachineService
-    from archivebox.services.process_service import ProcessService as PersistedProcessService
-    from abx_dl.services import PluginBinariesService
-    from abx_dl.services.binary_service import PluginBinaryEnvService
-    from archivebox.services.tag_service import TagService
-    from abx_dl.orchestrator import compute_install_phase_timeout, get_install_plugins
-
-    from archivebox.config.common import get_config
-    from archivebox.machine.models import Machine
-    from archivebox.plugins.discovery import get_enabled_plugins, prepare_installed_static_assets
-    from archivebox.search.backends import get_available_backends
-
-    catalog = get_plugin_catalog()
-    config = get_config(include_machine=False)
-    machine = await sync_to_async(Machine.current, thread_sensitive=True)()
-    derived_config = normalize_runtime_config(
-        machine.config,
-        exclude_keys=RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB", "_COLLECTION_ID"},
-    )
-    config = config.for_crawl()
-    config = normalize_runtime_config(config)
-    bus = create_bus(name="ArchiveBox_install", total_timeout=3600.0, config=config)
-    PersistedProcessService(bus)
-    binary_process_service = ArchiveBoxBinaryService(bus)
-    BinaryService(bus)
-    TagService(bus)
-    MachineService(bus)
-    live_stream = None
-    bus_destroyed = False
-
-    try:
-        if plugin_names:
-            selected_plugins = catalog.select(plugin_names)
-        else:
-            # Follow the same scan eligibility as search and "archivebox version".
-            # An explicit install request can still provision a fallback scanner.
-            available = {plugin.name for plugin in get_available_backends(config).values()}
-            selected_plugins = catalog.select(
-                get_enabled_plugins(config=config),
-                disabled_names=[name for name, plugin in catalog.items() if plugin.config.search_scan and name not in available],
-            )
-        if not selected_plugins:
-            return
-        plugins_label = ", ".join(plugin_names) if plugin_names else f"enabled ({len(selected_plugins)} of {len(catalog)} available)"
-        install_config = dict(config)
-        for plugin in selected_plugins.values():
-            if plugin.enabled_key in plugin.config.properties:
-                install_config[plugin.enabled_key] = True
-        install_config["ABX_RUNTIME"] = "archivebox"
-        install_timeout = compute_install_phase_timeout(get_install_plugins(selected_plugins), install_config)
-        timeout_seconds = config["TIMEOUT"]
-        stdout_is_tty = sys.stdout.isatty()
-        stderr_is_tty = sys.stderr.isatty()
-        interactive_tty = stdout_is_tty or stderr_is_tty
-        ui_console = None
-        live_ui = None
-
-        if interactive_tty:
-            stream = sys.stderr if stderr_is_tty else sys.stdout
-            if os.path.exists("/dev/tty"):
-                try:
-                    live_stream = open("/dev/tty", "w", buffering=1, encoding=stream.encoding or "utf-8")
-                    stream = live_stream
-                except OSError:
-                    live_stream = None
-            try:
-                terminal_size = os.get_terminal_size(stream.fileno())
-                terminal_width = terminal_size.columns
-                terminal_height = terminal_size.lines
-            except (AttributeError, OSError, ValueError):
-                terminal_size = shutil.get_terminal_size(fallback=(160, 40))
-                terminal_width = terminal_size.columns
-                terminal_height = terminal_size.lines
-            ui_console = ProgressConsole(
-                file=stream,
-                force_terminal=True,
-                width=terminal_width,
-                height=terminal_height,
-                _environ={
-                    "COLUMNS": str(terminal_width),
-                    "LINES": str(terminal_height),
-                },
-            )
-
-        with TemporaryDirectory(prefix="archivebox-install-") as temp_dir:
-            output_dir = Path(temp_dir)
-            if ui_console is not None:
-                live_ui = LiveBusUI(
-                    bus,
-                    total_hooks=_count_selected_hooks(selected_plugins, None),
-                    timeout_seconds=timeout_seconds,
-                    ui_console=ui_console,
-                    interactive_tty=interactive_tty,
-                )
-                live_ui.print_intro(
-                    url="install",
-                    output_dir=output_dir,
-                    plugins_label=plugins_label,
-                )
-            with live_ui if live_ui is not None else nullcontext():
-                try:
-                    HookProcessService(bus, emit_jsonl=False, interactive_tty=interactive_tty, env_filter=filter_crawl_env)
-                    PluginBinaryEnvService(bus, catalog=selected_plugins)
-                    install_snapshot = AbxSnapshot(url="")
-                    PluginBinariesService(
-                        bus,
-                        catalog=selected_plugins,
-                        auto_install=True,
-                        install_plugins=get_install_plugins(selected_plugins),
-                        output_dir=output_dir,
-                        snapshot=install_snapshot,
-                    )
-                    await publish_config_events(bus, install_config, derived_config)
-                    await run_install_event(bus, install_snapshot, output_dir, install_timeout)
-                finally:
-                    try:
-                        await bus.wait_until_idle()
-                        await binary_process_service.flush_missing_finalizers()
-                    finally:
-                        await bus.destroy(clear=False)
-                        bus_destroyed = True
-                # Explicit installs require every requested binary. Capture
-                # shares the finalizers but must still run healthy plugins.
-                if binary_process_service.install_error is not None:
-                    raise binary_process_service.install_error
-                await asyncio.to_thread(prepare_installed_static_assets, selected_plugins, install_config)
-    finally:
-        if not bus_destroyed:
-            await bus.destroy(clear=False)
-        try:
-            if live_stream is not None:
-                live_stream.close()
-        except Exception:
-            pass
-
-
-def run_install(*, plugin_names: list[str] | None = None) -> None:
-    asyncio.run(_run_install(plugin_names=plugin_names))
 
 
 def snapshot_queue(*, interactive_interrupts=False, wait_for_resources=True, schedule_all_crawls=False, runtime_config=None):
@@ -1726,6 +1224,7 @@ def _deletions(deletion, operation, interval):
 
 def _filesystem_maintenance(deletion):
     from archivebox.core.models import Snapshot
+    from archivebox.services.snapshot_service import run_snapshot_maintenance
 
     if not deletion.active.is_set() and (snapshot := Snapshot.pending_maintenance().first()):
         with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) as claimed:
@@ -1750,10 +1249,10 @@ def _crawl_queues(crawl_id, interactive_interrupts, daemon, runtime_config, fore
     )
 
     def foreground_allowed():
-        from archivebox.core.takeover_util import command_owns_foreground_runner
+        from archivebox.core.takeover_util import foreground_runner
 
         # A foreground command can register between selection and claim.
-        return foreground_runner_command is None or command_owns_foreground_runner(foreground_runner_command, data_dir=CONSTANTS.DATA_DIR)
+        return foreground_runner_command is None or foreground_runner().owns(foreground_runner_command)
 
     return GroupQueue(
         groups=crawls,
@@ -1782,9 +1281,9 @@ def _next_delay(crawl_id):
 
     # A foreground add can borrow the server's supervisor, so its
     # process root can be SERVER. Exiting would respawn on every idle pass.
-    from archivebox.core.takeover_util import foreground_runner_owner
+    from archivebox.core.takeover_util import foreground_runner
 
-    owner = foreground_runner_owner(data_dir=CONSTANTS.DATA_DIR)
+    owner = foreground_runner().owner()
     if owner is None or owner.process_type != Process.TypeChoices.ADD:
         return 0
     return queue_policy().next_delay(compact_uuid(crawl_id))
