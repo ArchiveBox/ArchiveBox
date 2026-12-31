@@ -658,7 +658,12 @@ def test_config_widget_preserves_untouched_json_values_on_save(admin_user, crawl
                 editor.screenshot(path=Path(directory) / "crawl-overrides.png")
             switch.locator("[data-remove-config-row]").click()
             blank.locator("[data-remove-config-row]").click()
-            row = page.locator(".key-value-row").filter(has=page.locator('.kv-key[value="CRAWL_MAX_SIZE"]'))
+            # The saved limit lives in Crawl Defaults. A new explicit override
+            # must still use the same quantity editor and win on submission.
+            expect(config.locator('.kv-key[value="CRAWL_MAX_SIZE"]')).to_have_count(0)
+            config.locator("[data-add-config-row]").click()
+            row = config.locator(".key-value-row").last
+            row.locator(".kv-key").fill("CRAWL_MAX_SIZE")
             row.locator(".config-quantity-unit").select_option("TiB")
             row.locator(".config-quantity-value").fill("10")
             expect(row.locator(".kv-value")).to_have_value("10995116277760")
