@@ -167,10 +167,10 @@ dependencies = [
     { name = "daphne" },
     { name = "dateparser" },
     { name = "django" },
+    { name = "django-abx-config" },
     { name = "django-abx-plugins" },
     { name = "django-abx-search" },
     { name = "django-abxbus" },
-    { name = "django-abxconfig" },
     { name = "django-admin-change-form" },
     { name = "django-admin-data-views" },
     { name = "django-admin-timing" },
@@ -338,10 +338,10 @@ requires-dist = [
     { name = "daphne", specifier = ">=4.2.1" },
     { name = "dateparser", specifier = ">=1.2.0" },
     { name = "django", specifier = ">=6.1.4" },
+    { name = "django-abx-config", url = "https://github.com/ArchiveBox/django-abx-config/archive/d7b77c46556efe56f8963c088be67d631fe14499.tar.gz" },
     { name = "django-abx-plugins", url = "https://github.com/ArchiveBox/django-abx-plugins/archive/5485d39a1a8be4abc978695ed34f916f4b19a8a3.tar.gz" },
     { name = "django-abx-search", url = "https://github.com/ArchiveBox/django-abx-search/archive/3474fd46bfeefd6e3f5b27392847e022eae5aa27.tar.gz" },
     { name = "django-abxbus", url = "https://github.com/ArchiveBox/django-abxbus/archive/ba59656c6c9a2f183ef6715aed3fbc76b4feee63.tar.gz" },
-    { name = "django-abxconfig", url = "https://github.com/ArchiveBox/django-abxconfig/archive/c9f806b3aaaa611c6d98d26a373fbf7c009f7cc4.tar.gz" },
     { name = "django-admin-change-form", specifier = ">=0.1.0" },
     { name = "django-admin-data-views", specifier = ">=0.4.1" },
     { name = "django-admin-timing", url = "https://github.com/ArchiveBox/django-admin-timing/archive/7e83d023e5233a85495525b8143344d57e2e9cbe.tar.gz" },
@@ -1173,6 +1173,24 @@ wheels = [
 ]
 
 [[package]]
+name = "django-abx-config"
+version = "0.1.0"
+source = { url = "https://github.com/ArchiveBox/django-abx-config/archive/d7b77c46556efe56f8963c088be67d631fe14499.tar.gz" }
+dependencies = [
+    { name = "django" },
+    { name = "django-key-value-editor" },
+    { name = "pydantic-settings" },
+]
+sdist = { hash = "sha256:3ec855e1cdbbc4ef44b8284b15ff8980588341f050d46b285a45f04f573dc694" }
+
+[package.metadata]
+requires-dist = [
+    { name = "django", specifier = ">=5.2" },
+    { name = "django-key-value-editor", git = "https://github.com/ArchiveBox/django-key-value-editor.git?rev=main" },
+    { name = "pydantic-settings", specifier = ">=2.10" },
+]
+
+[[package]]
 name = "django-abx-plugins"
 version = "0.1.0"
 source = { url = "https://github.com/ArchiveBox/django-abx-plugins/archive/5485d39a1a8be4abc978695ed34f916f4b19a8a3.tar.gz" }
@@ -1215,24 +1233,6 @@ sdist = { hash = "sha256:d1050879e03d9e0ac8ee7097835d510edfa7a1ef4c85fcaf51555f1
 requires-dist = [
     { name = "abxbus", specifier = ">=2.5.114" },
     { name = "django", specifier = ">=5.2" },
-]
-
-[[package]]
-name = "django-abxconfig"
-version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-abxconfig/archive/c9f806b3aaaa611c6d98d26a373fbf7c009f7cc4.tar.gz" }
-dependencies = [
-    { name = "django" },
-    { name = "django-key-value-editor" },
-    { name = "pydantic-settings" },
-]
-sdist = { hash = "sha256:c0403e31944b04dd33a00de8ee17cfc9849d1e1b9c38f77d40aa2a95617a2c4f" }
-
-[package.metadata]
-requires-dist = [
-    { name = "django", specifier = ">=5.2" },
-    { name = "django-key-value-editor", git = "https://github.com/ArchiveBox/django-key-value-editor.git?rev=main" },
-    { name = "pydantic-settings", specifier = ">=2.10" },
 ]
 
 [[package]]

@@ -1,8 +1,8 @@
 __package__ = "archivebox.plugins"
 
 from django.http import QueryDict
-from django_abxconfig.forms import ConfigFormMixin
-from django_abxconfig.configset import BaseConfigSet
+from django_abx_config.forms import ConfigFormMixin
+from django_abx_config.configset import BaseConfigSet
 from django_key_value_editor.fields import config_label, schema_types
 import os
 import re

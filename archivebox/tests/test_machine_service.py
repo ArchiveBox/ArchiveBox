@@ -34,7 +34,7 @@ def test_machine_events_preserve_config_saved_by_another_process(initialized_arc
         from abx_dl.events import MachineEvent
         from abx_dl.orchestrator import create_bus
         from archivebox.config.common import get_config
-        from django_abxconfig.configset import read_ini_config
+        from django_abx_config.configset import read_ini_config
         from archivebox.machine.models import Machine
         from archivebox.services.machine_service import MachineService
 

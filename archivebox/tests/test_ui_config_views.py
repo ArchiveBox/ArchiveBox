@@ -362,7 +362,7 @@ def test_machine_editor_reconciles_file_edits_after_startup(admin_client, machin
     from django.urls import reverse
 
     from archivebox.config.common import get_request_config
-    from django_abxconfig.configset import read_ini_config
+    from django_abx_config.configset import read_ini_config
 
     machine.config = {**machine.config, "TIMEOUT": 81}
     machine.save(update_fields=["config", "modified_at"])

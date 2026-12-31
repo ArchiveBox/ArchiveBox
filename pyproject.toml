@@ -42,7 +42,7 @@ dependencies = [
     "setuptools>=84.1.0",   # for: django 5 on python >=3.12, distutils is no longer in stdlib but django 5.1 expects distutils (TODO: check if this can be removed eventually)
     "django>=6.1.4",
     "django-abxbus @ https://github.com/ArchiveBox/django-abxbus/archive/ba59656c6c9a2f183ef6715aed3fbc76b4feee63.tar.gz",
-    "django-abxconfig @ https://github.com/ArchiveBox/django-abxconfig/archive/c9f806b3aaaa611c6d98d26a373fbf7c009f7cc4.tar.gz",
+    "django-abx-config @ https://github.com/ArchiveBox/django-abx-config/archive/d7b77c46556efe56f8963c088be67d631fe14499.tar.gz",
     "django-abx-plugins @ https://github.com/ArchiveBox/django-abx-plugins/archive/5485d39a1a8be4abc978695ed34f916f4b19a8a3.tar.gz",
     "django-admin-change-form>=0.1.0",
     "django-abx-search @ https://github.com/ArchiveBox/django-abx-search/archive/3474fd46bfeefd6e3f5b27392847e022eae5aa27.tar.gz",
@@ -204,7 +204,7 @@ test = [
 ]
 
 [tool.uv]
-# django-abxconfig follows the editor's main branch. Both must install
+# django-abx-config follows the editor's main branch. Both must install
 # the same hash-checked archive selected for this ArchiveBox build.
 override-dependencies = [
     "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/a2470e94bb9e371adef2593df3a19a5ae1811c90.tar.gz",
