@@ -92,7 +92,9 @@ def test_sync_persona_settings_reach_runtime_and_explicit_clearing(client, api_h
     assert response.status_code == 200, response.content
     persona = Persona.objects.get(pk=response.json()["persona"]["id"])
     expected = {
+        "USER_AGENT": "PersonaBrowser/1.0",
         "CHROME_USER_AGENT": "PersonaBrowser/1.0",
+        "WGET_USER_AGENT": "PersonaBrowser/1.0",
         "CHROME_RESOLUTION": "1100,750",
         "BROWSER_DEVICE_SCALE_FACTOR": 2,
         "BROWSER_LANGUAGE": "fr-FR",
@@ -110,6 +112,7 @@ def test_sync_persona_settings_reach_runtime_and_explicit_clearing(client, api_h
     persona.refresh_from_db()
     assert persona.config is not None
     assert {key: persona.config.get(key) for key in expected} == expected
+    assert {key for key in persona.config if key.endswith("_USER_AGENT")} <= config.keys()
     payload["settings"] = {
         "language": "",
         "timezone": "",
@@ -129,6 +132,15 @@ def test_sync_persona_settings_reach_runtime_and_explicit_clearing(client, api_h
     assert config["BROWSER_GEOLOCATION"] == {}
     assert config["BROWSER_DEVICE_SCALE_FACTOR"] == 1
     assert config["CHROME_USER_AGENT"] == "PersonaBrowser/1.0"
+
+    payload["settings"] = {"user_agent": ""}
+    response = api_client_request(client, "post", "/api/v1/personas/sync", payload=payload, headers=api_headers)
+    assert response.status_code == 200, response.content
+    persona.refresh_from_db()
+    assert persona.config is not None
+    config = get_config(persona=persona).model_dump(mode="json")
+    for key in ("USER_AGENT", "CHROME_USER_AGENT", "WGET_USER_AGENT"):
+        assert persona.config[key] == config[key] == ""
 
 
 def test_basic_success_case_request(client, api_headers):
