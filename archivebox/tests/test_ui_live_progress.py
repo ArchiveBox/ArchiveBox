@@ -2541,8 +2541,10 @@ print(local)
                 get_plugin_icon("chrome"),
             )
             page.wait_for_timeout(1500)
-            labels = page.locator("#progress-monitor .extractor-badge .badge-label").all_text_contents()
-            assert labels == ["parse txt urls", "chrome wait"]
+            labels = page.locator("#progress-monitor .extractor-badge .badge-label")
+            assert labels.all_text_contents() == ["parse txt urls", "chrome wait"]
+            # A hidden label still has text, but leaves only the elapsed time on the page.
+            assert all(label.is_visible() for label in labels.all())
 
             # The completion is recorded after the hook already exited, as it is
             # when the bus event lands after the browser's last extrapolation.
