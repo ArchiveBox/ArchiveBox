@@ -131,6 +131,7 @@ def test_memory_deferral_keeps_durable_work_and_recovers(explicit_snapshots, req
     # still defer admission. Let the foreground runner exercise its normal
     # pressure wait instead of assuming the CI host is idle at this instant.
     assert resource_admission.memory_headroom() > 0
+
     async def run_when_due():
         # The collection scheduler respects the real retry_at written above.
         await asyncio.sleep(max(0, (snapshot.retry_at - timezone.now()).total_seconds()))

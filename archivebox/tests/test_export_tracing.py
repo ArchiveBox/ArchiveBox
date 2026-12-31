@@ -126,8 +126,8 @@ ArchiveResult.objects.create(snapshot=snapshot, plugin='dom', status='succeeded'
     assert attrs["process.pid"] != launch_attrs["process.pid"]
     # Both processes export their own bus root. The launch event is the
     # cross-process reference, never a parent in the child's in-memory bus.
-    ((fork, fork_attrs),) = [(s, a) for s, a in spans if s.name.endswith(".emit(ProcessLaunchEvent)")]
-    ((run, run_attrs),) = [(s, a) for s, a in spans if s.name.endswith(".emit(ProcessRunEvent)")]
+    ((fork, fork_attrs),) = ((s, a) for s, a in spans if s.name.endswith(".emit(ProcessLaunchEvent)"))
+    ((run, run_attrs),) = ((s, a) for s, a in spans if s.name.endswith(".emit(ProcessRunEvent)"))
     cli = by_id[run.parent_span_id]
     assert cli.name == "archivebox manage" and cli.parent_span_id == launch.span_id
     assert fork.parent_span_id == launch.span_id

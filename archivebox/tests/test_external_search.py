@@ -39,7 +39,7 @@ def test_external_search(live_server, api_token, crawl, initialized_archive, fre
                 "name": "search_backend_archivebox",
                 "search_operators": {"server": {"icon": "globe", "description": "Search a connected server"}},
                 "properties": {"SEARCH_BACKEND_ARCHIVEBOX_ENABLED": {"type": "boolean", "default": True}},
-            }
+            },
         ),
     )
     (plugin / "app.py").write_text("""

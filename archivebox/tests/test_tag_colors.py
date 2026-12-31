@@ -39,7 +39,12 @@ def test_browser_keeps_the_rendered_tag_colors(live_server, admin_user, browser_
     assert machine.config is not None
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
-    snapshot = Snapshot.objects.create(url="https://docs.python.org/3/library/colorsys.html", title="Saved tag colors", crawl=crawl, status="sealed")
+    snapshot = Snapshot.objects.create(
+        url="https://docs.python.org/3/library/colorsys.html",
+        title="Saved tag colors",
+        crawl=crawl,
+        status="sealed",
+    )
     names = ("archivebox", "archivebox-wiki", "physics", "gamma-rays", "⭐")
     snapshot.tags.set([Tag.objects.create(name=name) for name in names])
 

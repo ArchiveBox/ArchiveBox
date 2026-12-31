@@ -433,7 +433,7 @@ def test_feed_key_does_not_inherit_browser_privileges(admin_client, admin_user, 
     public = admin_client.get("/admin/core/snapshot/export.rss", {"api_key": token.token}, HTTP_HOST=ADMIN_TEST_HOST)
     assert public.status_code == 200
     assert [item.findtext("title") for item in ElementTree.fromstring(response_body(public)).findall("./channel/item")] == [
-        "https://archivebox.io/"
+        "https://archivebox.io/",
     ]
 
     # Private collections must deny that same key even with the admin cookie.

@@ -676,7 +676,11 @@ def test_port_compatibility_does_not_add_listeners_outside_docker_defaults(tmp_p
         ],
         cwd=tmp_path,
         env=cli_env(
-            IN_DOCKER=str(in_docker), SEARCH_BACKEND_SONIC_ENABLED="False", PEERS_ENABLED="False", DISPLAY="", ARCHIVEBOX_VNC_PERSONA=""
+            IN_DOCKER=str(in_docker),
+            SEARCH_BACKEND_SONIC_ENABLED="False",
+            PEERS_ENABLED="False",
+            DISPLAY="",
+            ARCHIVEBOX_VNC_PERSONA="",
         ),
         capture_output=True,
         text=True,

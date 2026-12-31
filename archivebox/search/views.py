@@ -312,7 +312,10 @@ def iter_search_result_ids(query, base_queryset, *, search_mode, config, stop_ev
                     yield snapshot_id
         else:
             yield from iter_filtered_search_result_ids(
-                provider, base_queryset, normalize=normalize_search_result_id, batch_size=MAX_SEARCH_RANK_IDS
+                provider,
+                base_queryset,
+                normalize=normalize_search_result_id,
+                batch_size=MAX_SEARCH_RANK_IDS,
             )
     finally:
         provider.close()

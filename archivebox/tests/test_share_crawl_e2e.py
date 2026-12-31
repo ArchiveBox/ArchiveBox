@@ -35,7 +35,12 @@ def share_server(cwd):
     port = get_free_port()
     token = create_admin_and_token(cwd)
     env = cli_env(
-        PYTHONUNBUFFERED="1", live=True, server=True, port=port, PLUGINS="wget,parse_html_urls", CRAWL_ALGORITHM="urls-all-at-once"
+        PYTHONUNBUFFERED="1",
+        live=True,
+        server=True,
+        port=port,
+        PLUGINS="wget,parse_html_urls",
+        CRAWL_ALGORITHM="urls-all-at-once",
     )
 
     def request(method, path, **kwargs):

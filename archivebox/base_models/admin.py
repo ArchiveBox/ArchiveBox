@@ -62,7 +62,10 @@ class KeyValueWidget(key_value.KeyValueWidget):
         from archivebox.config.common import UI_MANAGED_CONFIG_KEYS, is_sensitive_config_key
 
         super().__init__(
-            attrs, can_remove=can_remove, excluded_keys=excluded_keys | UI_MANAGED_CONFIG_KEYS, is_sensitive=is_sensitive_config_key
+            attrs,
+            can_remove=can_remove,
+            excluded_keys=excluded_keys | UI_MANAGED_CONFIG_KEYS,
+            is_sensitive=is_sensitive_config_key,
         )
 
     @classmethod

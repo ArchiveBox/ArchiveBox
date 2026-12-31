@@ -372,7 +372,10 @@ def test_filter_by_several_tags_selects_each_snapshot_once(initialized_archive):
 
     for sort in ("tags__name", "-tags__name"):
         result = run_archivebox_cmd(
-            ["list", f"--sort={sort}", "--csv=url", "--limit=3", *by_tag], cwd=initialized_archive, env=env, check=True
+            ["list", f"--sort={sort}", "--csv=url", "--limit=3", *by_tag],
+            cwd=initialized_archive,
+            env=env,
+            check=True,
         )
         assert sorted(result.stdout.splitlines()) == matching
 
