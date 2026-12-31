@@ -628,7 +628,13 @@ class SnapshotSearch(ProviderSearch):
         candidates = None
         if lookup and db.vendor == "sqlite" and not db.in_atomic_block:
             records = self.sqlite_scope_records(
-                lookup, authorized, term, environment, slots=EXTERNAL_SLOTS, backend=backend, limit=OPERATOR_RESULT_LIMIT
+                lookup,
+                authorized,
+                term,
+                environment,
+                slots=EXTERNAL_SLOTS,
+                backend=backend,
+                limit=OPERATOR_RESULT_LIMIT,
             )
         else:
             # A separate connection cannot see uncommitted writes. Keep the
