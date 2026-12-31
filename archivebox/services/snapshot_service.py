@@ -283,7 +283,7 @@ class SnapshotPayload:
     local_root: Path | None
     crawl_local_root: Path
     has_results: bool
-    overwrite: bool
+    explicit_plugins: bool
     config: dict[str, Any] = field(init=False)
     output_dir: str = field(init=False)
 
@@ -310,35 +310,40 @@ class SnapshotPayload:
 
                 restore_snapshot(snapshot)
                 # A selected plugin run cannot replace the whole capture's inventory.
-                prepare_rerun(snapshot, overwrite=self.overwrite)
+                prepare_rerun(snapshot, overwrite=not self.explicit_plugins)
             snapshot.crawl.migrate_legacy_output_dir()
-        runtime_chrome_overrides = {}
+        runtime_overrides = {}
         if create_outputs and local_root is not None:
-            runtime_chrome_overrides.update(
+            from archivebox.personas.runtime import browser_profile_plugin
+            from archivebox.plugins.discovery import get_plugin_special_config
+
+            runtime_overrides.update(
                 runtime_persona.prepare_runtime_for_snapshot(
                     snapshot,
-                    chrome_binary=base_config["CHROME_BINARY"],
+                    browser_binary=get_plugin_special_config(browser_profile_plugin(), base_config)["binary"],
                     local_root=local_root,
                     use_template=persona is not None,
                 ),
             )
-            # Chrome identifies the isolated profile by its canonical
+            # The browser identifies the isolated profile by its canonical
             # directory. TMP_DIR may be a symlink (e.g. /tmp on macOS).
-            runtime_chrome_overrides["PERSONAS_DIR"] = str(Path(runtime_chrome_overrides["PERSONAS_DIR"]).resolve())
+            runtime_overrides["PERSONAS_DIR"] = str(Path(runtime_overrides["PERSONAS_DIR"]).resolve())
         else:
-            crawl_downloads_dir = crawl_local_root / "chrome_downloads"
             if create_outputs:
-                crawl_downloads_dir.mkdir(parents=True, exist_ok=True)
+                runtime_persona.runtime_downloads_dir_for_crawl(snapshot.crawl, crawl_root=crawl_local_root).mkdir(
+                    parents=True,
+                    exist_ok=True,
+                )
             # A peer may only have the staged exports, with no persistent
             # template files. Use the same copy throughout the crawl.
-            runtime_chrome_overrides.update(runtime_persona.runtime_config(crawl_local_root))
+            runtime_overrides.update(runtime_persona.runtime_config(crawl_local_root))
         if create_outputs:
             Path(self.output_dir).mkdir(parents=True, exist_ok=True)
         config = base_config.for_crawl_runtime(
             crawl=snapshot.crawl,
             snapshot=snapshot,
             persona=persona,
-            runtime_overrides=runtime_chrome_overrides,
+            runtime_overrides=runtime_overrides,
             extra_context={
                 "snapshot_id": str(snapshot.id),
             },
@@ -407,6 +412,24 @@ class SnapshotPayload:
             row.crawl.pause_for_limit(unstarted=row)
             return False
         return True
+
+    def execution_config(self, plugins: PluginCatalog) -> dict[str, Any]:
+        from archivebox.config.common import _environment_config, normalize_runtime_config
+        from archivebox.plugins.discovery import enable_requested_plugins, snapshot_permissions
+
+        config = normalize_runtime_config(self.config)
+        config["ABX_RUNTIME"] = "archivebox"
+        if self.explicit_plugins:
+            enable_requested_plugins(config, plugins)
+        # An explicit retry can enable a plugin but cannot make a private
+        # snapshot public. Check both the stored and effective permissions.
+        permissions = {self.snapshot.permissions, self.base_config.PERMISSIONS}
+        if "PERMISSIONS" not in _environment_config():
+            config["PERMISSIONS"] = self.snapshot.permissions
+        for key, allowed in snapshot_permissions().items():
+            if not permissions.issubset(allowed):
+                config[key] = False
+        return config
 
     def selected_plugins(self, requested: list[str] | None, defaults: list[str] | None) -> list[str] | None:
         # An explicitly empty selection must not fall back to the crawl.
@@ -485,13 +508,14 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
                     snapshot.refresh_from_db(from_queryset=snapshots)
                 self._prepared_webhook_snapshots.add(snapshot_id)
             from archivebox.personas.models import Persona
+            from archivebox.personas.runtime import browser_isolation
 
             persona = snapshot.crawl.persona
             runtime_persona = persona or Persona(name="Default")
             base_config = get_config(crawl=snapshot.crawl, snapshot=snapshot, persona=persona, overrides=self.config_overrides)
             crawl_local_root = runtime_persona.local_runtime_root_for_crawl(snapshot.crawl)
             local_root = None
-            if str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":
+            if browser_isolation(base_config) == "snapshot":
                 local_root = runtime_persona.runtime_root_for_snapshot(snapshot, crawl_root=crawl_local_root)
             return SnapshotPayload(
                 snapshot=snapshot,
@@ -501,7 +525,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
                 local_root=local_root,
                 crawl_local_root=crawl_local_root,
                 has_results=has_results,
-                overwrite=self.requested_plugins is None and not snapshot.config.get("RETRY_PLUGINS"),
+                explicit_plugins=self.requested_plugins is not None or bool(snapshot.config.get("RETRY_PLUGINS")),
             )
 
         # Serialize admission through the version check so a delayed sibling
@@ -540,12 +564,9 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         parent: CrawlStartEvent,
         payload: SnapshotPayload,
         *,
-        config: dict[str, Any],
+        defaults: list[str] | None,
         derived: dict[str, Any],
-        configure: Callable[[SnapshotPayload], dict[str, Any]],
-        catalog: PluginCatalog,
         factory: Callable[..., DownloadSnapshotService],
-        timeout: float,
         publish_config: bool,
         abort_requested: Callable[[], Awaitable[bool]],
     ) -> bool:
@@ -553,7 +574,11 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         from abx_dl.models import Snapshot
         from abx_dl.orchestrator import publish_config_events
         from archivebox.services.snapshot_preview import SnapshotPreview
+        from archivebox.plugins.discovery import snapshot_attempt_timeout
 
+        selection = payload.selected_plugins(self.requested_plugins, defaults)
+        catalog = self.catalog.select(selection) if selection is not None else self.catalog
+        config = payload.execution_config(catalog)
         key = str(payload.snapshot.pk)
         output_dir = Path(payload.output_dir)
         self._known_outputs[key] = set()
@@ -569,7 +594,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
             # change before execution can still veto sharing this URL.
             prepared = await asyncio.to_thread(payload.prepare)
             config.clear()
-            config.update(configure(prepared))
+            config.update(prepared.execution_config(catalog))
             service.config = RuntimeConfig(user=GlobalConfig(**config), derived=derived)
             if publish_config:
                 await publish_config_events(self.bus, config)
@@ -597,7 +622,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
                 catalog=catalog,
                 config=config,
                 derived=derived,
-                timeout=timeout,
+                timeout=snapshot_attempt_timeout(catalog, config),
                 factory=factory,
                 prepare=prepare,
                 publish_config=publish_config,

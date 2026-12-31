@@ -54,7 +54,9 @@ class AlgorithmURLsAllAtOnce(BaseAlgorithm):
         self.in_use = dict.fromkeys(limits, 0)
         self.waiting: dict[str, dict[SnapshotService, asyncio.Event]] = {name: {} for name in limits}
         self.depth, self.full = depth, False
-        self.start_profile = start_profile if config["CHROME_ISOLATION"] == "crawl" else None
+        from archivebox.personas.runtime import browser_isolation
+
+        self.start_profile = start_profile if browser_isolation(config) == "crawl" else None
         self.snapshot_service = partial(SnapshotService, queues=self)
         self.parallel = bool(selected & self.shared and selected - self.shared)
         self.finishing: set[str] = set()

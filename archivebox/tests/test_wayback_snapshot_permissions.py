@@ -5,8 +5,11 @@ import pytest
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("permissions", ["public", "unlisted", "private"])
-def test_wayback_uses_persisted_snapshot_permissions(permissions, wayback_server):
+@pytest.mark.parametrize(
+    ("permissions", "runtime"),
+    [("public", "public"), ("unlisted", "public"), ("private", "public"), ("public", "private"), ("public", "unlisted")],
+)
+def test_wayback_uses_persisted_snapshot_permissions(permissions, runtime, wayback_server):
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
@@ -24,7 +27,7 @@ def test_wayback_uses_persisted_snapshot_permissions(permissions, wayback_server
         snapshot_ids=[str(snapshot.id)],
         selected_plugins=["archivedotorg"],
         show_progress=False,
-        config_overrides={"PERMISSIONS": "public", "ARCHIVEDOTORG_ENABLED": True},
+        config_overrides={"PERMISSIONS": runtime, "ARCHIVEDOTORG_ENABLED": True},
     )
     configs = []
     runner.bus.on(MachineEvent, lambda event: configs.append(dict(require(event.config))) if event.config_type == "user" else None)
@@ -33,8 +36,9 @@ def test_wayback_uses_persisted_snapshot_permissions(permissions, wayback_server
     assert snapshot.permissions == permissions
     assert snapshot.status == "sealed"
     requests = [request for request, _response in wayback_server.log]
-    assert len(requests) == (1 if permissions == "public" else 0)
-    if permissions == "public":
+    public = permissions == runtime == "public"
+    assert len(requests) == int(public)
+    if public:
         from archivebox.machine.models import Process
         from archivebox.plugins.discovery import get_plugin_catalog
 
@@ -44,7 +48,7 @@ def test_wayback_uses_persisted_snapshot_permissions(permissions, wayback_server
             assert all(process.env.get("PERMISSIONS") == "public" for process in hooks)
     projected = [config for config in configs if config.get("PERMISSIONS") == permissions]
     assert len(projected) >= 2
-    if permissions != "public":
+    if not public:
         assert all(config["ARCHIVEDOTORG_ENABLED"] is False for config in projected)
 
 
@@ -221,3 +225,33 @@ def test_nonpublic_snapshots_stay_private_in_mixed_crawls(admin_user, admin_clie
     assert response.json()["permissions"] == "private"
     local.refresh_from_db()
     assert local.permissions == "private"
+
+
+def test_local_plugin_cannot_drop_public_submission_restriction(initialized_archive, wayback_server):
+    import json
+    import shutil
+    from pathlib import Path
+    from abx_plugins import get_plugins_dir
+    from .conftest import cli_env, run_archivebox_cmd
+
+    # A collection-local installation replaces the entire bundled manifest.
+    # Exercise the shipped hook with the policy absent from that local copy.
+    plugin = initialized_archive / "custom_plugins" / "archivedotorg"
+    shutil.copytree(Path(get_plugins_dir()) / plugin.name, plugin)
+    path = plugin / "config.json"
+    manifest = json.loads(path.read_text())
+    del manifest["snapshot_permissions"]
+    path.write_text(json.dumps(manifest))
+
+    for permissions, url in (
+        ("private", "https://spectrum.ieee.org/moon-radio-spectrum"),
+        ("public", "https://ladybird.org/posts/windows-alpha/"),
+    ):
+        result = run_archivebox_cmd(
+            ["add", "--plugins=archivedotorg", url],
+            cwd=initialized_archive,
+            env=cli_env(PERMISSIONS=permissions, ARCHIVEDOTORG_SAVE_URL=wayback_server.url_for("/save/")),
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert len(wayback_server.log) == int(permissions == "public")
+    assert "ladybird.org" in wayback_server.log[0][0].path
