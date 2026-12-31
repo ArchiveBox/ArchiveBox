@@ -437,8 +437,6 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         self.config_overrides = config_overrides
         self.requested_plugins = requested_plugins
         self.refresh_cookies = refresh_cookies
-        self.persona: Persona | None = None
-        self.cookie_version: str | None = None
         self._cookie_lock = asyncio.Lock()
         self._prepared_webhook_snapshots: set[str] = set()
         self.retries: dict[str, datetime] = {}
@@ -494,7 +492,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
             crawl_local_root = runtime_persona.local_runtime_root_for_crawl(snapshot.crawl)
             local_root = None
             if str(base_config.get("CHROME_ISOLATION") or "crawl").lower() == "snapshot":
-                local_root = crawl_local_root.parent.parent / "snapshots" / str(snapshot.id) / ".persona" / runtime_persona.name
+                local_root = runtime_persona.runtime_root_for_snapshot(snapshot, crawl_root=crawl_local_root)
             return SnapshotPayload(
                 snapshot=snapshot,
                 runtime_persona=runtime_persona,
@@ -511,10 +509,8 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         async with self._cookie_lock:
             payload = await sync_to_async(load_context, thread_sensitive=True)()
             persona = payload.snapshot.crawl.persona
-            version = (payload.runtime_persona.config or {}).get("BROWSER_EXTENSION_COOKIES_HASH")
-            if self.refresh_cookies and persona and persona == self.persona and version and version != self.cookie_version:
+            if self.refresh_cookies and persona:
                 await self.refresh_cookies(persona, payload.crawl_local_root, payload.local_root is None)
-                self.cookie_version = version
 
         if prepare:
             return await asyncio.to_thread(payload.prepare)

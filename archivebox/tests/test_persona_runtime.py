@@ -667,7 +667,7 @@ def test_get_config_resolves_parent_scopes_for_snapshot_runtime(initialized_arch
         runner.load_run_state()
         from asgiref.sync import async_to_sync
         payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
-        assert runner.selected_plugins == payload['selected_plugins'] == ['title']
+        assert runner.selected_plugins == payload.selected_plugins(runner.requested_plugins, runner.default_plugins) == ['title']
         runtime_config = payload.config
 
         for resolved in (machine_config, persona_config, crawl_config, snapshot_config, override_config):

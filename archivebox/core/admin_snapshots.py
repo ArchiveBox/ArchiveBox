@@ -86,7 +86,7 @@ from archivebox.plugins.output_groups import (
 
 from archivebox.base_models.admin import BaseModelAdmin, ConfigEditorMixin
 
-from archivebox.core.models import Tag, Snapshot, ArchiveResult, Folder
+from archivebox.core.models import Tag, Snapshot, SnapshotQuerySet, ArchiveResult, Folder
 from archivebox.core.list_results_util import favicon_results, load_snapshot_list_results, snapshot_favicon_data
 from archivebox.crawls.models import Crawl
 from django_admin_timing import timed_admin_view
@@ -1496,28 +1496,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
 
     @admin.action(description="Permissions ▾", permissions=["change"])
     def set_snapshot_permissions(self, request, queryset):
-        return self.set_bulk_visibility(request, queryset, self.update_snapshot_permissions)
-
-    def update_snapshot_permissions(self, queryset, permissions):
-        now = timezone.now()
-        updated = 0
-        batch = []
-        snapshots = queryset.select_related(None).only("id", "config", "url").prefetch_related(None)
-        # Finish each SELECT before resolving destinations for the batch.
-        for snapshot in snapshots.order_by("pk").paged_iterator(chunk_size=500):
-            config = dict(snapshot.config or {})
-            config["PERMISSIONS"] = permissions
-            snapshot.config = config
-            snapshot.modified_at = now
-            batch.append(snapshot)
-            if len(batch) >= 500:
-                Snapshot.objects.bulk_update(batch, ["config", "modified_at"], batch_size=500)
-                updated += len(batch)
-                batch.clear()
-        if batch:
-            Snapshot.objects.bulk_update(batch, ["config", "modified_at"], batch_size=500)
-            updated += len(batch)
-        return updated
+        return self.set_bulk_visibility(request, queryset, SnapshotQuerySet.update_snapshot_permissions)
 
     def redo_failed_view(self, request, object_id):
         snapshot = get_object_or_404(Snapshot, pk=object_id)

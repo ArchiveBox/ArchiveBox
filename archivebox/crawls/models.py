@@ -560,25 +560,9 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
     def update_child_snapshot_permissions(self, old_permissions: str | None, new_permissions: str | None) -> int:
         from archivebox.core.models import Snapshot
 
-        normalized_new_permissions = normalize_permissions(new_permissions)
-        now = timezone.now()
-        batch = []
-        updated = 0
-        queryset = self.snapshot_set.filter(Q(permissions=old_permissions) | Q(permissions__isnull=True)).only("id", "config", "url")
-        for snapshot in cast(PagedQuerySet, queryset.order_by("pk")).paged_iterator(chunk_size=500):
-            config = dict(snapshot.config or {})
-            config["PERMISSIONS"] = normalized_new_permissions
-            snapshot.config = config
-            snapshot.modified_at = now
-            batch.append(snapshot)
-            if len(batch) >= 500:
-                Snapshot.objects.bulk_update(batch, ["config", "modified_at"], batch_size=500)
-                updated += len(batch)
-                batch.clear()
-        if batch:
-            Snapshot.objects.bulk_update(batch, ["config", "modified_at"], batch_size=500)
-            updated += len(batch)
-        return updated
+        # Only children that inherited the old setting should follow the crawl.
+        children = Snapshot.objects.filter(crawl_id=self.pk).filter(Q(permissions=old_permissions) | Q(permissions__isnull=True))
+        return children.update_snapshot_permissions(normalize_permissions(new_permissions))
 
     def crawl_taken_over(self):
         from django.contrib.contenttypes.models import ContentType

@@ -458,6 +458,14 @@ def drain_old_archive_dirs(
     crawl_url_sets: dict[str, set[str]] = {}
     dirty_crawl_ids: set[str] = set()
 
+    def flush_crawl_urls() -> None:
+        for crawl_id in tuple(dirty_crawl_ids):
+            Crawl.objects.filter(pk=crawl_id).update(
+                urls="\n".join(crawl_url_lines[crawl_id]),
+                modified_at=timezone.now(),
+            )
+        dirty_crawl_ids.clear()
+
     archive_dir = CONSTANTS.ARCHIVE_DIR
     if not archive_dir.exists():
         return stats
@@ -651,19 +659,9 @@ def drain_old_archive_dirs(
             print(f"    [{stats['processed']}] Skipped (error: {e}): {entry_path.name}")
 
         if stats["processed"] % batch_size == 0:
-            for crawl_id in tuple(dirty_crawl_ids):
-                Crawl.objects.filter(pk=crawl_id).update(
-                    urls="\n".join(crawl_url_lines[crawl_id]),
-                    modified_at=timezone.now(),
-                )
-            dirty_crawl_ids.clear()
+            flush_crawl_urls()
 
-    for crawl_id in tuple(dirty_crawl_ids):
-        Crawl.objects.filter(pk=crawl_id).update(
-            urls="\n".join(crawl_url_lines[crawl_id]),
-            modified_at=timezone.now(),
-        )
-    dirty_crawl_ids.clear()
+    flush_crawl_urls()
     return stats
 
 

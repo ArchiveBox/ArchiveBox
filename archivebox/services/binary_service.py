@@ -267,7 +267,8 @@ class ArchiveBoxBinaryService(Projection):
             return output_dir
         return binary.output_dir.parent
 
-    def _write_binary_index(self, binary, process, output_dir: Path) -> None:
+    @staticmethod
+    def _write_binary_index(binary, process, output_dir: Path) -> None:
         output_dir.mkdir(parents=True, exist_ok=True)
         index_path = output_dir / "index.jsonl"
         with index_path.open("w", encoding="utf-8") as f:
@@ -422,10 +423,7 @@ def project_abxpkg_derived_cache_to_db(lib_dir: Path | str | None) -> None:
             retry_at=None,
             binary=binary,
         )
-        index_path = output_dir / "index.jsonl"
-        with index_path.open("w", encoding="utf-8") as f:
-            f.write(json.dumps(binary.to_json()) + "\n")
-            f.write(json.dumps(process.to_json()) + "\n")
+        ArchiveBoxBinaryService._write_binary_index(binary, process, output_dir)
 
 
 def _provider_names(binproviders: str | list[str] | None) -> list[str]:

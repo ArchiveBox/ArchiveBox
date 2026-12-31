@@ -552,6 +552,27 @@ class SnapshotQuerySet(PagedQuerySet):
 
     search_partial: bool
 
+    def update_snapshot_permissions(self, permissions: str) -> int:
+        now = timezone.now()
+        updated = 0
+        batch = []
+        snapshots = self.select_related(None).only("id", "config", "url").prefetch_related(None)
+        # Finish each SELECT before resolving destinations for the batch.
+        for snapshot in snapshots.order_by("pk").paged_iterator(chunk_size=500):
+            config = dict(snapshot.config or {})
+            config["PERMISSIONS"] = permissions
+            snapshot.config = config
+            snapshot.modified_at = now
+            batch.append(snapshot)
+            if len(batch) >= 500:
+                Snapshot.objects.bulk_update(batch, ["config", "modified_at"], batch_size=500)
+                updated += len(batch)
+                batch.clear()
+        if batch:
+            Snapshot.objects.bulk_update(batch, ["config", "modified_at"], batch_size=500)
+            updated += len(batch)
+        return updated
+
     def resume_paused(self, *, when: datetime, modified_at: datetime) -> int:
         # A scheduled resume can be in the future. Record the edit time separately.
         return self.filter(status=Snapshot.StatusChoices.PAUSED).update(
@@ -2898,51 +2919,21 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             except (json.JSONDecodeError, OSError):
                 pass
 
-        if not data:
-            timestamp = cls._select_best_timestamp(
-                index_timestamp=None,
-                folder_name=snapshot_dir.name,
-            )
-            if not timestamp:
-                return None
-            try:
-                return cls.objects.select_related("crawl__created_by").get(timestamp=timestamp)
-            except cls.DoesNotExist:
-                return None
-            except cls.MultipleObjectsReturned:
-                return cls.objects.select_related("crawl__created_by").filter(timestamp=timestamp).first()
-
+        data = data or {}
         url = data.get("url")
-        if not url:
-            timestamp = cls._select_best_timestamp(
-                index_timestamp=data.get("timestamp"),
-                folder_name=snapshot_dir.name,
-            )
-            if not timestamp:
-                return None
-            try:
-                return cls.objects.select_related("crawl__created_by").get(timestamp=timestamp)
-            except cls.DoesNotExist:
-                return None
-            except cls.MultipleObjectsReturned:
-                return cls.objects.select_related("crawl__created_by").filter(timestamp=timestamp).first()
-
-        # Get timestamp - prefer index file, fallback to folder name
-        timestamp = cls._select_best_timestamp(
-            index_timestamp=data.get("timestamp"),
-            folder_name=snapshot_dir.name,
-        )
-        folder_timestamp = cls._select_best_timestamp(
-            index_timestamp=None,
-            folder_name=snapshot_dir.name,
-        )
-
+        timestamp = cls._select_best_timestamp(index_timestamp=data.get("timestamp"), folder_name=snapshot_dir.name)
         if not timestamp:
             return None
 
+        # Legacy directories can be identified by their timestamp alone
+        # when no usable URL survives in either index.
+        snapshots = cls.objects.select_related("crawl__created_by")
+        if not url:
+            return snapshots.filter(timestamp=timestamp).first()
+
         # Look up existing (try exact match first, then fuzzy match for truncated timestamps)
         try:
-            snapshot = cls.objects.select_related("crawl__created_by").get(url=url, timestamp=timestamp)
+            snapshot = snapshots.get(url=url, timestamp=timestamp)
             if data.get("id") and uuid.UUID(str(data["id"])) != snapshot.pk:
                 raise ValueError("existing snapshot has a different UUID for this URL and timestamp")
             return snapshot
@@ -2952,19 +2943,13 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             # Do not fuzzy-match when the legacy folder name itself is a valid
             # timestamp; distinct dirs like 1508259732 and 1508259732.0 must
             # remain distinct snapshots.
+            folder_timestamp = cls._select_best_timestamp(index_timestamp=None, folder_name=snapshot_dir.name)
             if not folder_timestamp or timestamp != folder_timestamp:
-                candidates = cls.objects.select_related("crawl__created_by").filter(url=url, timestamp__startswith=timestamp)
-                if candidates.count() == 1:
-                    snapshot = candidates.first()
-                    if snapshot is None:
-                        return None
-                    return snapshot
-                elif candidates.count() > 1:
-                    return candidates.first()
+                return snapshots.filter(url=url, timestamp__startswith=timestamp).first()
             return None
         except cls.MultipleObjectsReturned:
             # Should not happen with unique constraint
-            return cls.objects.select_related("crawl__created_by").filter(url=url, timestamp=timestamp).first()
+            return snapshots.filter(url=url, timestamp=timestamp).first()
 
     @classmethod
     def create_from_directory(cls, snapshot_dir: Path, *, crawl=None, preserve_identity: bool = False, remote=None) -> Optional["Snapshot"]:

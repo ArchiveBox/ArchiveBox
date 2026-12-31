@@ -311,8 +311,9 @@ class Persona(ModelWithConfig):
     def runtime_downloads_dir_for_crawl(self, crawl) -> Path:
         return self.runtime_root_for_crawl(crawl) / "chrome_downloads"
 
-    def runtime_root_for_snapshot(self, snapshot) -> Path:
-        return self.local_runtime_root_for_crawl(snapshot.crawl).parent.parent / "snapshots" / str(snapshot.id) / ".persona" / self.name
+    def runtime_root_for_snapshot(self, snapshot, *, crawl_root: Path | None = None) -> Path:
+        root = crawl_root or self.local_runtime_root_for_crawl(snapshot.crawl)
+        return root.parent.parent / "snapshots" / str(snapshot.id) / ".persona" / self.name
 
     def runtime_profile_dir_for_snapshot(self, snapshot) -> Path:
         return self.runtime_root_for_snapshot(snapshot) / "chrome_profile"

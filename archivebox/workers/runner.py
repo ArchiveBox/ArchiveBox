@@ -8,7 +8,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from functools import partial
 from django_model_workers.scheduler import (
@@ -191,6 +191,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
 
     def __init__(self, crawl: Crawl, **options: Unpack[CrawlOptions]):
         from archivebox.services import bus_name, create_bus, register_services
+        from archivebox.personas.runtime import PersonaRuntime
         from archivebox.services.archive_result_service import ArchiveResultService
         from abx_dl.events import CrawlAbortEvent
         from archivebox.services.crawl_service import CrawlService
@@ -206,7 +207,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         super().__init__(crawl, group_id=str(crawl.id), admission=resource_admission, slots=_daemon_slots if shared else None)
         self.catalog = get_plugin_catalog()
         self.algorithm: BaseAlgorithm | None = None
-        self._profile_copy = None
+        self.profile = PersonaRuntime(crawl, self.refresh_browser)
         self.bus = create_bus(
             name=bus_name("ArchiveBox", str(crawl.id)),
             total_timeout=3600.0,
@@ -220,7 +221,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             catalog=self.catalog,
             config_overrides=self.config_overrides,
             requested_plugins=selected_plugins,
-            refresh_cookies=self.refresh_cookies,
+            refresh_cookies=self.profile.refresh_cookies,
             interrupted=self.execution_interrupted,
         )
         self.results = ArchiveResultService(self.bus, retries=self.snapshot_service.retries, previews=self.snapshot_service.previews)
@@ -257,8 +258,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         self.initial_snapshot_ids = options.get("snapshot_ids")
         self._snapshot_events = self.snapshot_service.executions.events
         self.stopping = self.snapshot_service.stopping
-        self.persona = None
-        self.runtime_persona = None
         self.base_config: ArchiveBoxBaseConfig | dict[str, Any] = {}
         self.derived_config: dict[str, Any] = {}
         self.primary_url = ""
@@ -414,11 +413,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         )
 
     async def load(self) -> list[str]:
-        loop = asyncio.get_running_loop()
-
-        def start_profile(copy: Callable[[ExitStack], None], lock: ExitStack) -> None:
-            self._profile_copy = asyncio.run_coroutine_threadsafe(asyncio.to_thread(copy, lock), loop)
-
+        start_profile = partial(self.profile.start_profile, asyncio.get_running_loop())
         # DNS checks for a seed list and persona preparation can take
         # seconds. Sharing Django's default executor here strands other
         # crawls' hook completions before they even reach the database.
@@ -447,12 +442,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
                 pass
             self._live_stream = None
 
-    async def wait_for_profile(self) -> None:
-        if self._profile_copy is not None:
-            # Setup may never have started if ownership changed.
-            # Never remove the runtime underneath the copy process.
-            await asyncio.wait([asyncio.wrap_future(self._profile_copy)])
-
     async def project_binaries(self) -> None:
         from archivebox.services.binary_service import project_abxpkg_derived_cache_to_db
 
@@ -468,11 +457,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         async with db_context():
             if overlaps_archive or not after_lifecycle_locks(projection):
                 await sync_to_async(projection, thread_sensitive=True)()
-
-    async def release_persona(self) -> None:
-        if self.runtime_persona:
-            async with db_context():
-                await sync_to_async(self.runtime_persona.cleanup_runtime_for_crawl)(self.group)
 
     async def run(self) -> None:
         # Do not raise KeyboardInterrupt directly from an OS signal while
@@ -499,8 +483,8 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
                 stop=self.process_service.stop,
                 flush=self.flush,
                 close=partial(self.bus.destroy, clear=False),
-                cleanup=(self.close_progress, self.wait_for_profile),
-                release=(self.project_binaries, self.release_persona, db_context()(sync_to_async(self.crawl_service.release))),
+                cleanup=(self.close_progress, self.profile.wait_for_profile),
+                release=(self.project_binaries, self.profile.release, db_context()(sync_to_async(self.crawl_service.release))),
                 on_admission=self.on_admission,
                 claimed=self.claimed_snapshot,
             )
@@ -590,14 +574,10 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
 
     def load_run_state(self, *, start_profile: StartProfile | None = None) -> list[str]:
         from archivebox.config.common import get_config
-        from archivebox.personas.models import Persona
 
         self.primary_url = self.crawl_service.prepare(self.group)
         machine, current_iface, current_process = self.machine_service.prepare()
-        self.persona = self.group.resolve_persona()
-        self.runtime_persona = self.persona or Persona(name="Default")
-        self.snapshot_service.persona = self.persona
-        self.snapshot_service.cookie_version = (self.runtime_persona.config or {}).get("BROWSER_EXTENSION_COOKIES_HASH")
+        self.profile.resolve()
         self.base_config = get_config(crawl=self.group, overrides=self.config_overrides)
         # The merged user payload owns auth paths and binary selections. The
         # install phase publishes resolved binaries; stale machine paths must
@@ -610,11 +590,12 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         # has no capture runtime to prepare; a large persona otherwise blocks
         # the collection scheduler just to be deleted during finalization.
         if snapshot_ids:
+            self.prepare_algorithm(current_iface, start_profile)
+            assert self.algorithm is not None
             services: tuple[Callable[[], None], ...] = (
-                partial(self.prepare_algorithm, current_iface, start_profile),
                 partial(self.machine_service.start_services, current_process, self.base_config, self.selected_plugins),
-                partial(self.persisted_process_service.record_crawl_config, machine, self.persona, self.group),
-                partial(self.prepare_persona, env),
+                partial(self.persisted_process_service.record_crawl_config, machine, self.profile.persona, self.group),
+                partial(self.profile.prepare, self.base_config, env, self.algorithm.start_profile),
             )
             for service in services:
                 service()
@@ -645,21 +626,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         )
         stream_urls = self.algorithm.stream_urls
         self.process_service.stdout_filter = lambda line: stream_urls() or _stream_hook_stdout(line)
-
-    def prepare_persona(self, env: dict[str, Any]) -> None:
-        assert self.runtime_persona is not None and self.algorithm is not None and isinstance(self.base_config, ArchiveBoxBaseConfig)
-        runtime = self.runtime_persona.prepare_runtime_for_crawl(
-            self.group,
-            chrome_binary=self.base_config["CHROME_BINARY"],
-            use_template=self.persona is not None,
-            start_profile=self.algorithm.start_profile,
-        )
-        # Persona staging happens after get_config. Do not restore saved
-        # credentials over an explicit path (or an empty opt-out).
-        # The Persona template directory and the staged Chrome profile
-        # have different lifetimes. Only the staged paths belong to hooks.
-        settings_keys = env.keys() - type(self.base_config).runtime_derived_config_keys()
-        self.base_config.update({key: value for key, value in runtime.items() if key not in settings_keys})
 
     def select_snapshots(self, env: dict[str, Any]) -> list[str]:
         from archivebox.core.models import Snapshot
@@ -746,7 +712,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         assert isinstance(self.base_config, ArchiveBoxBaseConfig)
         runtime_config = self.base_config.for_crawl_runtime(
             crawl=self.group,
-            persona=self.persona,
+            persona=self.profile.persona,
             crawl_output_dir=self.group.output_dir,
         )
         if parser_name not in {"auto", "url_list"}:
@@ -808,15 +774,12 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         )
         return live_ui
 
-    async def refresh_cookies(self, persona, root, shared_browser):
+    async def refresh_browser(self, root: Path) -> None:
         from abx_dl.config import get_plugin_env
         from abx_dl.services.binary_service import build_plugin_process_env
-        from archivebox.storage.inputs import refresh_cookies
 
-        await asyncio.to_thread(refresh_cookies, persona, root)
-        # Snapshot-isolated browsers import the new pair on launch.
         directory = Path(self.crawl_output_dir)
-        if not shared_browser or self.base_config.get("CHROME_CDP_URL") or not (directory / "chrome/cdp_url.txt").is_file():
+        if self.base_config.get("CHROME_CDP_URL") or not (directory / "chrome/cdp_url.txt").is_file():
             return
         plugin = self.catalog["chrome"]
         runtime = await get_plugin_env(self.bus, plugin=plugin, run_output_dir=directory)
@@ -861,10 +824,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             crawl_id=str(self.group.id),
         )
 
-        async def prepare():
-            if self._profile_copy is not None:
-                await asyncio.shield(asyncio.wrap_future(self._profile_copy))
-
         async def run_snapshots(_event: CrawlStartEvent) -> None:
             await self.run_batch(snapshot_ids, self.base_config, explicit=self.initial_snapshot_ids is not None, first=first)
 
@@ -881,7 +840,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             run_snapshots=run_snapshots,
             abort_requested=self.abort_requested,
             services=partial(self.crawl_services, plugins),
-            prepare=prepare,
+            prepare=self.profile.ready,
         )
         if await self.cancelled():
             self.skip_wait_until_idle = True
