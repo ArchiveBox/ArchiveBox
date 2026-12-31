@@ -448,6 +448,16 @@ curl -X 'POST' \
 > Bearer Tokens are the recommended method for the best balance of security and convenience.
 
 
+### Snapshot filters on CLI endpoints
+
+`POST /api/v1/cli/search`, `POST /api/v1/cli/update` and `POST /api/v1/cli/remove` use the authenticated account. The local CLI’s `--user` option and unrestricted `system` default do not apply to REST requests.
+
+Send `{"filter_patterns":["(site:python.org OR site:sqlite.org) AND ~url:csv"]}` to the search endpoint to preview the selection. The default `filter_type` is `query`. Multiple array elements are joined with spaces, so adjacent terms mean `AND`. To match any of several literal URLs, send `"filter_type":"exact"` with each URL in its own array element. The other explicit types are `substring`, `regex`, `domain`, `tag` and `timestamp`.
+
+**Removal is immediate.** The remove endpoint has no confirmation prompt. Check the search results and use the same filters when submitting the removal. The account needs delete permission on the target snapshots.
+
+For the CLI endpoints, `search` selects a mode such as `meta`, `url` or `contents`. The [core snapshots endpoint](https://archivebox.io/docs/dev/ArchiveBox-Query-Language/) uses `search` for the expression and `search_mode` for the mode.
+
 ### API Bearer Token Authentication
 
 Pass `Authorization=Bearer YOURAPITOKENHERE` as a request header.

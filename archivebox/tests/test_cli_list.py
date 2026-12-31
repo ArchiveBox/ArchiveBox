@@ -407,16 +407,14 @@ def test_snapshot_query_filters_across_commands(initialized_archive):
     ]
     run_archivebox_cmd(["snapshot", "create", "--tag=docs", *urls], cwd=initialized_archive, env=env, check=True)
     query = '(site:docs.python.org OR site:sqlite.org) AND tag:"docs" AND ~(url:csv OR url:re.html)'
-    filters = ["--filter-type=query", query, "--sort=url"]
+    filters = [query, "--sort=url"]
     for command in (["list"], ["search"], ["snapshot", "list"]):
         result = run_archivebox_cmd([*command, *filters, "--csv=url"], cwd=initialized_archive, env=env, check=True)
         assert result.stdout.splitlines() == [urls[0], urls[3]]
 
     result = run_archivebox_cmd(["update", "--migrate-only", *filters], cwd=initialized_archive, env=env, check=True)
     assert "Checked 2 snapshots." in result.stdout
-    run_archivebox_cmd(
-        ["remove", "--yes", "-f", "query", query, "--url__icontains=python.org"], cwd=initialized_archive, env=env, check=True
-    )
+    run_archivebox_cmd(["remove", "--yes", query, "--url__icontains=python.org"], cwd=initialized_archive, env=env, check=True)
     with use_archivebox_db(initialized_archive):
         assert set(Snapshot.objects.values_list("url", flat=True)) == set(urls[1:])
 
@@ -483,8 +481,8 @@ def test_snapshot_query_rejects_empty_or_invalid_filters(initialized_archive):
     url = "https://www.sqlite.org/lang.html"
     run_archivebox_cmd(["snapshot", "create", url], cwd=initialized_archive, env=env, check=True)
     for command in (["remove", "--yes"], ["update", "--migrate-only"]):
-        for patterns in ([], ["  "], ["(site:sqlite.org"]):
-            result = run_archivebox_cmd([*command, "-f", "query", *patterns], cwd=initialized_archive, env=env)
+        for patterns in (["-f", "query"], ["-f", "query", "  "], ["  "], ["(site:sqlite.org"]):
+            result = run_archivebox_cmd([*command, *patterns], cwd=initialized_archive, env=env)
             assert result.returncode == 2, result.stderr
             assert "Traceback" not in result.stderr
             assert ("closing parenthesis" if patterns == ["(site:sqlite.org"] else "nonempty query") in result.stderr

@@ -49,7 +49,7 @@ def _build_filtered_snapshots_queryset(
 
     snapshots = cast(SnapshotQuerySet, build_snapshot_queryset(**kwargs))
     if getattr(snapshots, "search_partial", False):
-        raise click.ClickException("Search incomplete. Refusing to update a partial selection.")
+        raise ValueError("Search incomplete. Refusing to update a partial selection.")
     # Keyset paging reads the explicit ordering to choose range predicates.
     # QuerySet.reverse() only flips SQL generation, skipping later pages.
     order = [kwargs.get("sort") or "-created_at", "-id"]
@@ -79,7 +79,7 @@ def run_scheduled_maintenance(*, batch_size: int = 500):
 @enforce_types
 def update(
     filter_patterns: Iterable[str] = (),
-    filter_type: str = "exact",
+    filter_type: str = "query",
     status: str | None = None,
     url__icontains: str | None = None,
     url__istartswith: str | None = None,
@@ -105,6 +105,7 @@ def update(
     """
     Update the database without forcing a filesystem scan by default.
 
+    Use a UI query to select snapshots, or -f exact to match literal URLs.
     Use --migrate-only to migrate known snapshot directories.
 
     Use --rescan to discover orphan directories and repair known snapshots.
@@ -400,7 +401,7 @@ def update(
             resume_cmd.extend(["--before", str(before)])
         if after is not None:
             resume_cmd.extend(["--after", str(after)])
-        if filter_type != "exact":
+        if filter_type != "query":
             resume_cmd.extend(["--filter-type", filter_type])
         if status:
             resume_cmd.extend(["--status", status])
@@ -888,7 +889,7 @@ def print_stats(stats: dict):
     is_flag=True,
     help="Repair metadata in selected snapshots, or scan all directories for orphans when unfiltered (slow, opt-in, safe to restart)",
 )
-@snapshot_filter_options(default_filter_type="exact")
+@snapshot_filter_options
 @docstring(update.__doc__)
 def main(**kwargs):
     from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals

@@ -417,7 +417,9 @@ docker run -it -v $PWD:/data archivebox/archivebox:dev help
 - `archivebox` `help`/`version` to see the list of available subcommands / currently installed version info
 - `archivebox` `setup`/`init`/`config`/`status`/`shell`/`manage` to administer your collection
 - `archivebox` `add`/`schedule` to pull in fresh URLs from [bookmarks/history/RSS/etc.](#input-formats)
-- `archivebox` `list`/`update`/`remove` to manage existing Snapshots in your collection
+- `archivebox` `list`/`search`/`snapshot list` to find Snapshots and `update`/`remove` to act on them
+
+All five commands accept the [same queries as the Web UI](https://github.com/ArchiveBox/ArchiveBox/wiki/ArchiveBox-Query-Language) by default. Preview a selection with `archivebox list 'site:python.org AND ~url:csv'`. Use `-f exact` for literal URLs. Local commands run as unrestricted `system` unless you pass `--user=USERNAME` to apply that account’s permissions.
 
 <br/>
 <details>

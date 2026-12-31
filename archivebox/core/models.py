@@ -1142,7 +1142,7 @@ class SnapshotQuerySet(PagedQuerySet):
         "tag": lambda pattern: models.Q(tags__name=pattern),
         "timestamp": lambda pattern: models.Q(timestamp=pattern),
     }
-    FILTER_TYPE_CHOICES = tuple(FILTER_TYPES)
+    FILTER_TYPE_CHOICES = ("query", *FILTER_TYPES)
     FILTER_ARG_KEYS = (
         "after",
         "before",
@@ -1160,9 +1160,12 @@ class SnapshotQuerySet(PagedQuerySet):
     )
     SPECIAL_FILTER_ARG_KEYS = frozenset({"filter_patterns", "filter_type", "query", "search", "tag", "before", "after", "limit", "sort"})
 
-    def filter_by_patterns(self, patterns: list[str], filter_type: str = "exact") -> "SnapshotQuerySet":
-        """Filter snapshots by URL patterns using specified filter type"""
+    def filter_by_patterns(self, patterns: list[str], filter_type: str = "query") -> "SnapshotQuerySet":
+        """Apply the UI query language or match any of the supplied legacy patterns."""
         from archivebox.misc.logging import stderr
+
+        if filter_type == "query":
+            return self.search(filter_patterns=patterns, filter_type=filter_type)
 
         q_filter = models.Q()
         for pattern in patterns:
@@ -1181,11 +1184,15 @@ class SnapshotQuerySet(PagedQuerySet):
 
         queryset = self
         filter_patterns = tuple(str(pattern) for pattern in kwargs.get("filter_patterns") or ())
-        filter_type = kwargs.get("filter_type") or "substring"
+        filter_type = kwargs.get("filter_type") or "query"
         query = kwargs.get("query")
         if isinstance(query, (list, tuple)):
             query = " ".join(str(part) for part in query)
         query = (query or (" ".join(filter_patterns) if kwargs.get("search") or filter_type == "query" else "")).strip()
+
+        # A blank positional query must never become an unrestricted write.
+        if filter_patterns and filter_type == "query" and not query:
+            raise ValueError("Provide a nonempty query.")
 
         field_names = {field.name for field in self.model._meta.get_fields()}
         field_names.update(field.attname for field in self.model._meta.fields)
@@ -1410,7 +1417,7 @@ class SnapshotManager(models.Manager.from_queryset(SnapshotQuerySet)):  # ty: ig
         # Django forwards the public SnapshotQuerySet methods to this manager.
         def in_folder(self, folder_id, *, folders=None) -> SnapshotQuerySet: ...
         def filter_by_domain(self, pattern: str) -> SnapshotQuerySet: ...
-        def filter_by_patterns(self, patterns: list[str], filter_type: str = "exact") -> SnapshotQuerySet: ...
+        def filter_by_patterns(self, patterns: list[str], filter_type: str = "query") -> SnapshotQuerySet: ...
         def domain_children_page(self, parent, *, sort="domain", cursor=None, limit=50) -> tuple: ...
         def domain_rule_q(self, lookup, value) -> Q: ...
         def domain_q(self, pattern: str) -> Q: ...

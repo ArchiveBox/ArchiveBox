@@ -30,7 +30,7 @@ from archivebox.cli.archivebox_snapshot import build_snapshot_queryset, snapshot
 @enforce_types
 def remove(
     filter_patterns: Iterable[str] = (),
-    filter_type: str = "exact",
+    filter_type: str = "query",
     snapshots: QuerySet | None = None,
     after: float | None = None,
     before: float | None = None,
@@ -40,7 +40,7 @@ def remove(
     timeout: float | None = None,
     **kwargs,
 ) -> dict[str, object]:
-    """Remove the specified URLs from the archive"""
+    """Remove snapshots matching a query. Use -f exact for one or more literal URLs."""
 
     setup_django()
     check_data_folder()
@@ -133,10 +133,10 @@ def remove(
 @click.option("--yes", is_flag=True, help="Remove links instantly without prompting to confirm")
 @click.option("--delete", is_flag=True, help="Compatibility no-op; archived content is deleted automatically")
 @click.option("--timeout", type=float, default=None, help="Maximum seconds to spend deleting snapshots")
-@snapshot_filter_options(default_filter_type="exact")
+@snapshot_filter_options
 @docstring(remove.__doc__)
 def main(**kwargs):
-    """Remove the specified URLs from the archive"""
+    """Remove snapshots matching a query. Use -f exact for one or more literal URLs."""
     result = remove(**kwargs)
     if not result["success"]:
         raise SystemExit(124)

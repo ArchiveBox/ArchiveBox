@@ -30,7 +30,7 @@ Examples:
 __package__ = "archivebox.cli"
 __command__ = "archivebox snapshot"
 
-from typing import cast
+from typing import Literal, cast, get_args
 import sys
 import json
 from pathlib import Path
@@ -51,7 +51,7 @@ from archivebox.cli import (
 from rich import print as rprint
 from django.db.models import QuerySet
 
-SNAPSHOT_FILTER_TYPE_CHOICES = ("exact", "substring", "regex", "domain", "tag", "timestamp", "query")
+SnapshotFilterType = Literal["query", "exact", "substring", "regex", "domain", "tag", "timestamp"]
 SNAPSHOT_LIST_CHUNK_SIZE = 5000
 
 
@@ -239,47 +239,46 @@ def create_snapshots(
 # =============================================================================
 
 
-def snapshot_filter_options(*, default_filter_type: str):
+def snapshot_filter_options(func):
+    """Parse UI queries by default. Explicit -f modes match any of the supplied patterns."""
+
     def validate_patterns(ctx, param, patterns):
         from click.core import ParameterSource
 
         # An explicit query that expands to an empty shell variable must never
         # become an unfiltered update or removal. Bare list still lists all.
         explicit = ctx.get_parameter_source("filter_type") == ParameterSource.COMMANDLINE
-        if ctx.params.get("search") == "query" or (ctx.params.get("filter_type") == "query" and (explicit or patterns)):
+        if ctx.params.get("search") == "query" or (ctx.params.get("filter_type", "query") == "query" and (explicit or patterns)):
             if not " ".join(patterns).strip():
                 raise click.UsageError("Provide a nonempty query.")
         return patterns
 
-    def decorate(func):
-        for decorator in reversed(
-            (
-                click.option("--status", "-s", help="Filter by status (queued, started, sealed)"),
-                click.option("--url__icontains", help="Filter by URL contains"),
-                click.option("--url__istartswith", help="Filter by URL starts with"),
-                click.option("--tag", "-t", help="Filter by tag name"),
-                click.option("--crawl-id", help="Filter by crawl ID"),
-                click.option("--folder-id", type=click.UUID, help="Select a folder or smart folder"),
-                click.option("--limit", "-n", type=int, help="Limit number of results"),
-                click.option("--sort", "-o", type=str, help="Field to sort by, e.g. url, created_at, bookmarked_at, downloaded_at"),
-                click.option("--search", help="Search mode to use for positional query"),
-                click.option("--before", type=float, help="Only snapshots bookmarked before timestamp"),
-                click.option("--after", type=float, help="Only snapshots bookmarked after timestamp"),
-                click.option(
-                    "--filter-type",
-                    "-f",
-                    type=click.Choice(SNAPSHOT_FILTER_TYPE_CHOICES),
-                    show_default=True,
-                    default=default_filter_type,
-                    help="Use -f query for UI searches, e.g. 'tag:docs AND (site:python.org OR ~url:csv)'.",
-                ),
-                click.argument("filter_patterns", nargs=-1, callback=validate_patterns),
+    for decorator in reversed(
+        (
+            click.option("--status", "-s", help="Filter by status (queued, started, sealed)"),
+            click.option("--url__icontains", help="Filter by URL contains"),
+            click.option("--url__istartswith", help="Filter by URL starts with"),
+            click.option("--tag", "-t", help="Filter by tag name"),
+            click.option("--crawl-id", help="Filter by crawl ID"),
+            click.option("--folder-id", type=click.UUID, help="Select a folder or smart folder"),
+            click.option("--limit", "-n", type=int, help="Limit number of results"),
+            click.option("--sort", "-o", type=str, help="Field to sort by, e.g. url, created_at, bookmarked_at, downloaded_at"),
+            click.option("--search", help="Search mode to use for positional query"),
+            click.option("--before", type=float, help="Only snapshots bookmarked before timestamp"),
+            click.option("--after", type=float, help="Only snapshots bookmarked after timestamp"),
+            click.option(
+                "--filter-type",
+                "-f",
+                type=click.Choice(get_args(SnapshotFilterType)),
+                show_default=True,
+                default="query",
+                help="UI query by default, e.g. 'site:python.org AND ~url:csv'. Use -f exact for literal URLs.",
             ),
-        ):
-            func = decorator(func)
-        return func
-
-    return decorate
+            click.argument("filter_patterns", nargs=-1, callback=validate_patterns),
+        ),
+    ):
+        func = decorator(func)
+    return func
 
 
 def snapshot_output_options(func):
@@ -561,7 +560,7 @@ def create_cmd(urls: tuple, tag: str, status: str, depth: int, folder_id):
 
 @main.command("list")
 @snapshot_output_options
-@snapshot_filter_options(default_filter_type="substring")
+@snapshot_filter_options
 def list_cmd(**kwargs):
     """List Snapshots as JSONL."""
     sys.exit(list_snapshots(**kwargs))

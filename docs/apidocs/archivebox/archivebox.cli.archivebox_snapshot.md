@@ -43,10 +43,6 @@
   - ```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.update_snapshots
     :summary:
     ```
-* - {py:obj}`delete_snapshots <archivebox.cli.archivebox_snapshot.delete_snapshots>`
-  - ```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.delete_snapshots
-    :summary:
-    ```
 * - {py:obj}`main <archivebox.cli.archivebox_snapshot.main>`
   - ```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.main
     :summary:
@@ -79,8 +75,8 @@
   - ```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.__command__
     :summary:
     ```
-* - {py:obj}`SNAPSHOT_FILTER_TYPE_CHOICES <archivebox.cli.archivebox_snapshot.SNAPSHOT_FILTER_TYPE_CHOICES>`
-  - ```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.SNAPSHOT_FILTER_TYPE_CHOICES
+* - {py:obj}`SnapshotFilterType <archivebox.cli.archivebox_snapshot.SnapshotFilterType>`
+  - ```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.SnapshotFilterType
     :summary:
     ```
 * - {py:obj}`SNAPSHOT_LIST_CHUNK_SIZE <archivebox.cli.archivebox_snapshot.SNAPSHOT_LIST_CHUNK_SIZE>`
@@ -101,12 +97,12 @@
 
 ````
 
-````{py:data} SNAPSHOT_FILTER_TYPE_CHOICES
-:canonical: archivebox.cli.archivebox_snapshot.SNAPSHOT_FILTER_TYPE_CHOICES
+````{py:data} SnapshotFilterType
+:canonical: archivebox.cli.archivebox_snapshot.SnapshotFilterType
 :value: >
-   ('exact', 'substring', 'regex', 'domain', 'tag', 'timestamp')
+   typing.Literal['query', 'exact', 'substring', 'regex', 'domain', 'tag', 'timestamp']
 
-```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.SNAPSHOT_FILTER_TYPE_CHOICES
+```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.SnapshotFilterType
 ```
 
 ````
@@ -121,7 +117,7 @@
 
 ````
 
-````{py:function} iter_snapshot_json(queryset: django.db.models.QuerySet) -> collections.abc.Iterator[dict[str, object]]
+````{py:function} iter_snapshot_json(queryset: django.db.models.QuerySet, *, include_private_fields=True, visible_folders=None) -> collections.abc.Iterator[dict[str, object]]
 :canonical: archivebox.cli.archivebox_snapshot.iter_snapshot_json
 
 ```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.iter_snapshot_json
@@ -135,7 +131,7 @@
 ```
 ````
 
-````{py:function} snapshot_filter_options(*, default_filter_type: str)
+````{py:function} snapshot_filter_options(func)
 :canonical: archivebox.cli.archivebox_snapshot.snapshot_filter_options
 
 ```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.snapshot_filter_options
@@ -149,14 +145,14 @@
 ```
 ````
 
-````{py:function} build_snapshot_queryset(**kwargs) -> django.db.models.QuerySet
+````{py:function} build_snapshot_queryset(*, user=None, **kwargs) -> django.db.models.QuerySet
 :canonical: archivebox.cli.archivebox_snapshot.build_snapshot_queryset
 
 ```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.build_snapshot_queryset
 ```
 ````
 
-````{py:function} list_snapshots(csv: str | None = None, as_json: bool = False, as_html: bool = False, with_headers: bool = False, export_format: str | None = None, output: pathlib.Path | None = None, export_query: str | None = None, **kwargs) -> int
+````{py:function} list_snapshots(csv: str | None = None, as_json: bool = False, as_html: bool = False, with_headers: bool = False, export_format: str | None = None, output: pathlib.Path | None = None, export_query: str | None = None, reindex: bool = False, **kwargs) -> int
 :canonical: archivebox.cli.archivebox_snapshot.list_snapshots
 
 ```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.list_snapshots
@@ -167,13 +163,6 @@
 :canonical: archivebox.cli.archivebox_snapshot.update_snapshots
 
 ```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.update_snapshots
-```
-````
-
-````{py:function} delete_snapshots(yes: bool = False, dry_run: bool = False) -> int
-:canonical: archivebox.cli.archivebox_snapshot.delete_snapshots
-
-```{autodoc2-docstring} archivebox.cli.archivebox_snapshot.delete_snapshots
 ```
 ````
 

@@ -104,7 +104,12 @@ def help() -> None:
     [dark_green]archivebox[/dark_green] [green]init[/green]      [grey53]# make sure database is up-to-date (safe to run multiple times)[/grey53]
     [dark_green]archivebox[/dark_green] [green]install[/green]   [grey53]# make sure plugins are up-to-date (wget, chrome, singlefile, etc.)[/grey53]
     [dark_green]archivebox[/dark_green] [green]status[/green]    [grey53]# get a health checkup report on your collection[/grey53]
-    [dark_green]archivebox[/dark_green] [green]update[/green]    [grey53]# retry any previously failed or interrupted archiving tasks[/grey53]
+    [dark_green]archivebox[/dark_green] [green]update[/green] --index-only    [grey53]# build missing search indexes[/grey53]
+
+[violet]Hint:[/violet] [i]Snapshot filters use the UI query language. Use -f exact for literal URLs.[/i]
+    [dark_green]archivebox[/dark_green] [green]list[/green] 'site:python.org AND ~url:csv'
+    [dark_green]archivebox[/dark_green] [green]search[/green] --user=system 'tag:docs OR tag:python'
+    [dark_green]archivebox[/dark_green] [green]update[/green] --index-only 'site:python.org AND ~url:csv'
 
 [violet]Hint:[/violet] [i]More example usage:[/i]
     [dark_green]archivebox[/dark_green] [green]add[/green] --depth=1 "https://example.com/some/page"

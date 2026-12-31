@@ -112,7 +112,7 @@ def test_remove_multiple_snapshots(initialized_archive):
 
     # Remove both
     run_archivebox_cmd(
-        ["remove", "https://example.com", "https://example.org", "--yes"],
+        ["remove", "--filter-type=exact", "https://example.com", "https://example.org", "--yes"],
         env=env,
     )
 
@@ -169,7 +169,7 @@ def test_remove_reports_remaining_link_count_correctly(initialized_archive):
     run_queued_crawls(initialized_archive, env)
 
     result = run_archivebox_cmd(
-        ["remove", "https://example.org", "--yes"],
+        ["remove", "-f", "exact", "https://example.org", "--yes"],
         env=env,
         check=True,
     )
