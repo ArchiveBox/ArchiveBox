@@ -53,7 +53,7 @@ dependencies = [
     "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/aa395bd92c05ed1a65f36cf0c342f895cb865652.tar.gz",
     "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/f0bb7ee240109bc7e47305833a2f3d495eb87bfd.tar.gz",
     "django-migration-live-progress @ https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz",
-    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/5f90ba6782db002298b4815043f857e6dc0bd778.tar.gz",
+    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/bb85147183211de8c5dae150612e25d20508adb1.tar.gz",
     "django-permission-grid @ https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz",
     "django-record-picker>=0.1.0",
     "django-rules-engine>=0.1.0",

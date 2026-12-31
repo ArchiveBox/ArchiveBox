@@ -472,7 +472,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         self.bus.on(SnapshotEvent, self.on_SnapshotEvent)
         self.bus.on(SnapshotCompletedEvent, self.on_SnapshotCompletedEvent)
         self.stopping: set[str] = set()
-        from archivebox.core.recovery_util import is_postgres_disconnect
+        from django_supervisord_takeover.supervisord_util import is_postgres_disconnect
 
         self.executions = SnapshotServices(
             bus,

@@ -3041,26 +3041,6 @@ body.model-snapshot.change-list #changelist-form > .results {
     }
 }
 
-.model-snapshot.change-list #content #changelist #toolbar .search-input-wrap .search-input-addon label[for="searchbar"] {
-    position: static !important;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center !important;
-    width: 16px !important;
-    min-width: 16px !important;
-    height: 16px !important;
-    margin: 0 !important;
-    transform: none !important;
-    opacity: 0.72;
-    pointer-events: none;
-}
-
-.model-snapshot.change-list #content #changelist #toolbar .search-input-wrap .search-input-addon label[for="searchbar"] img {
-    display: block;
-    width: 16px;
-    height: 16px;
-}
-
 #toolbar .search-mode-select {
     max-width: 82px;
     height: 28px;
