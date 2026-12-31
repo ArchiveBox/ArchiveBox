@@ -60,7 +60,7 @@ def current_network_interface_with_machine():
 def normalize_process_env(env: dict) -> dict:
     from archivebox.config.common import filter_crawl_env, is_sensitive_config_key
     from archivebox.machine.models import PROCESS_STDERR_FILE_KEY, PROCESS_STDOUT_FILE_KEY
-    from archivebox.plugins.selection import parse_plugin_selection
+    from django_abx_plugins.selection import parse_plugin_selection
 
     selected_plugins = parse_plugin_selection((env or {}).get("PLUGINS"))
     normalized = {
@@ -89,7 +89,7 @@ class ProcessService(Projection):
     @async_to_sync
     async def _dispatch(event: ProcessLaunchEvent | ProcessRunEvent, handler):
         from django.conf import settings
-        from archivebox.workers.runner import create_bus
+        from archivebox.services import create_bus
 
         # The command owns its OS deadline. Cancelling an async waiter cannot
         # stop a synchronous writer or undo a successful Popen.

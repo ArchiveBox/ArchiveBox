@@ -25,7 +25,8 @@ logger = logging.getLogger(__name__)
 
 
 def storage_worker(*, catalog=False):
-    from archivebox.workers.supervisord_util import _shell_join, archivebox_worker_environment
+    import shlex
+    from django_supervisord_takeover.supervisord_util import worker_environment
 
     command = [sys.executable, "-m", "archivebox.storage.workers"]
     name = "worker_storage"
@@ -34,8 +35,8 @@ def storage_worker(*, catalog=False):
         command.append("--catalog")
     return {
         "name": name,
-        "command": _shell_join(command),
-        "environment": archivebox_worker_environment(command, PYTHONUNBUFFERED="1"),
+        "command": shlex.join(command),
+        "environment": worker_environment(command, PYTHONUNBUFFERED="1"),
         "autostart": "false",
         "autorestart": "true",
         "stopasgroup": "true",
@@ -791,11 +792,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                     from .move import move_snapshot
 
                     def check():
-                        if (
-                            claim is None
-                            or claim.is_set()
-                            or not capture.settled_capture(unchanged=True).exists()
-                        ):
+                        if claim is None or claim.is_set() or not capture.settled_capture(unchanged=True).exists():
                             raise UploadBusy(str(capture.pk))
 
                     prefixes = [path.relative_to(storage.location).as_posix() + "/" for path in (root, *legacy)]
@@ -1300,7 +1297,7 @@ def queued_captures(jobs, *, worker_type):
             ids = [item.split(":", 1) for item in job.cmd[1:]]
             rows = {}
             candidates = archive_jobs()[worker_type].get("recheck")
-            for model in ((Snapshot,) if candidates else (Snapshot, Crawl)):
+            for model in (Snapshot,) if candidates else (Snapshot, Crawl):
                 keys = [UUID(pk) for label, pk in ids if label == model._meta.label_lower]
                 if keys:
                     if candidates:
@@ -1363,8 +1360,7 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
 
     worker = archive_jobs()[UPLOAD_WORKER_TYPE]
     jobs = chain.from_iterable(
-        scan_captures(worker["scan"](since, retry, models=(model,)), worker_type=UPLOAD_WORKER_TYPE)
-        for model in (Snapshot, Crawl)
+        scan_captures(worker["scan"](since, retry, models=(model,)), worker_type=UPLOAD_WORKER_TYPE) for model in (Snapshot, Crawl)
     )
     for job, capture, resuming in queued_captures(jobs, worker_type=UPLOAD_WORKER_TYPE):
         # Each incremental pass drains an entire batch of newer seals. Don't

@@ -35,16 +35,16 @@ class Controls(HTMLParser):
 
 form = MachineAdminForm(instance=Machine.current())
 runtime = get_config()
-field = form._build_plugin_config_field('chrome_screencast', 'CHROME_SCREENCAST_SCALE', discover_plugin_configs()['chrome_screencast']['properties']['CHROME_SCREENCAST_SCALE'], runtime)
+field = form.build_config_field('chrome_screencast', 'CHROME_SCREENCAST_SCALE', discover_plugin_configs()['chrome_screencast']['properties']['CHROME_SCREENCAST_SCALE'], runtime)
 controls = Controls(render_to_string('plugins/config_range.html', {'field': field})).controls
 assert [control['step'] for control in controls] == ['any', 'any'], controls
 controls = Controls(render_to_string('plugins/config_range.html', {'field': field, 'step': '0.1'})).controls
 assert [control['step'] for control in controls] == ['0.1', 'any'], controls
-field = form._build_plugin_config_field('archivebox', 'URL_ALLOWLIST', config_field_metadata()['URL_ALLOWLIST']['schema'], runtime)
+field = form.build_config_field('archivebox', 'URL_ALLOWLIST', config_field_metadata()['URL_ALLOWLIST']['schema'], runtime)
 assert not field['description']
 controls = Controls(render_to_string('plugins/config_editor.html', {'field': field})).controls
 assert 'aria-describedby' not in controls[0], controls
-field = form._build_plugin_config_field('archivebox', 'DELETE_AFTER', config_field_metadata()['DELETE_AFTER']['schema'], runtime)
+field = form.build_config_field('archivebox', 'DELETE_AFTER', config_field_metadata()['DELETE_AFTER']['schema'], runtime)
 controls = Controls(render_to_string('plugins/config_editor.html', {'field': field})).controls
 assert controls[0]['aria-describedby'] == 'help_' + field['input_name']
 """,

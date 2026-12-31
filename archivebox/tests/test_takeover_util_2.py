@@ -317,7 +317,7 @@ def test_behavior_background_add_returns_and_server_archives_visible_url(tmp_pat
 
 def test_foreground_runner_owner_prefers_newer_update_over_server(tmp_path, initialized_archive):
     from archivebox.machine.models import Machine
-    from archivebox.core.takeover_util import foreground_runner_owner, runtime_stack_owner
+    from archivebox.core.takeover_util import foreground_runner, runtime_stack
 
     procs: list[ArchiveBoxCmdResult] = []
     try:
@@ -335,8 +335,8 @@ def test_foreground_runner_owner_prefers_newer_update_over_server(tmp_path, init
                 status=Process.StatusChoices.RUNNING,
             )
 
-        runtime_owner = runtime_stack_owner(data_dir=tmp_path)
-        runner_owner = foreground_runner_owner(data_dir=tmp_path)
+        runtime_owner = runtime_stack(tmp_path).owner()
+        runner_owner = foreground_runner(tmp_path).owner()
 
         assert runtime_owner is not None
         assert runtime_owner.process_type == Process.TypeChoices.SERVER
@@ -349,7 +349,7 @@ def test_foreground_runner_owner_prefers_newer_update_over_server(tmp_path, init
 
 def test_runtime_stack_owner_ignores_supervised_orphan_runner(tmp_path, initialized_archive):
     from archivebox.machine.models import Machine
-    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE, runtime_stack_owner
+    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE, runtime_stack
 
     procs: list[ArchiveBoxCmdResult] = []
     try:
@@ -378,13 +378,13 @@ def test_runtime_stack_owner_ignores_supervised_orphan_runner(tmp_path, initiali
             status=Process.StatusChoices.RUNNING,
         )
 
-        assert runtime_stack_owner(data_dir=tmp_path) is None
+        assert runtime_stack(tmp_path).owner() is None
     finally:
         _stop_archivebox_shells(procs)
 
 
 def test_foreign_machine_runner_only_warns(tmp_path, initialized_archive, capsys):
-    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE, live_runner_processes
+    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE, runner_gate
     from archivebox.machine.models import Machine
 
     foreign_machine = Machine.objects.create(
@@ -408,7 +408,7 @@ def test_foreign_machine_runner_only_warns(tmp_path, initialized_archive, capsys
         status=Process.StatusChoices.RUNNING,
     )
 
-    assert live_runner_processes(data_dir=tmp_path) == []
+    assert runner_gate(tmp_path).live_runner_processes() == []
     foreign_runner.refresh_from_db()
     assert foreign_runner.status == Process.StatusChoices.RUNNING
     assert "Multiple orchestrators sharing a single collection is not officially supported" in capsys.readouterr().err

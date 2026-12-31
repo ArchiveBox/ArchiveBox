@@ -78,13 +78,13 @@ def test_persona_cookie_policy_admin_to_hook_environment(admin_client, admin_use
 
     runner = CrawlRunner(crawl, show_progress=False)
     try:
-        payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))
-        assert payload["config"][key] is not strip_cookies
-        runtime = RuntimeConfig(user=GlobalConfig(**payload["config"]), derived={})
+        payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
+        assert payload.config[key] is not strip_cookies
+        runtime = RuntimeConfig(user=GlobalConfig(**payload.config), derived={})
         env = async_to_sync(get_plugin_env)(
             None,
             plugin=get_plugin_catalog()["archivewebpage"],
-            run_output_dir=Path(payload["output_dir"]),
+            run_output_dir=Path(payload.output_dir),
             config=runtime,
         ).to_env()
         assert env[key] == str(not strip_cookies)

@@ -230,7 +230,7 @@ def test_server_config_stays_available_without_entering_crawl_or_snapshot_runtim
     runner = CrawlRunner(crawl)
     try:
         runner.load_run_state()
-        runtime = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id))["config"]
+        runtime = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id)).config
         assert runtime["TIMEOUT"] == 22
         assert {key: runtime[key] for key in retained} == retained
         assert not server_config.keys() & runtime.keys()

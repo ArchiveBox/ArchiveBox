@@ -302,7 +302,7 @@ def test_live_update_yields_to_server_then_reclaims_real_sqlite_indexing(tmp_pat
 
 def test_runtime_stack_owner_keeps_server_over_newer_update(tmp_path, initialized_archive):
     from archivebox.machine.models import Machine
-    from archivebox.core.takeover_util import runtime_stack_owner
+    from archivebox.core.takeover_util import runtime_stack
 
     procs: list[ArchiveBoxCmdResult] = []
     try:
@@ -320,7 +320,7 @@ def test_runtime_stack_owner_keeps_server_over_newer_update(tmp_path, initialize
                 status=Process.StatusChoices.RUNNING,
             )
 
-        owner = runtime_stack_owner(data_dir=tmp_path)
+        owner = runtime_stack(tmp_path).owner()
 
         assert owner is not None
         assert owner.process_type == Process.TypeChoices.SERVER
@@ -331,7 +331,7 @@ def test_runtime_stack_owner_keeps_server_over_newer_update(tmp_path, initialize
 
 def test_runtime_stack_owner_keeps_server_over_newer_supervised_runner(tmp_path, initialized_archive):
     from archivebox.machine.models import Machine
-    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE, runtime_stack_owner
+    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE, runtime_stack
 
     procs: list[ArchiveBoxCmdResult] = []
     try:
@@ -352,7 +352,7 @@ def test_runtime_stack_owner_keeps_server_over_newer_supervised_runner(tmp_path,
                 status=Process.StatusChoices.RUNNING,
             )
 
-        owner = runtime_stack_owner(data_dir=tmp_path)
+        owner = runtime_stack(tmp_path).owner()
 
         assert owner is not None
         assert owner.process_type == Process.TypeChoices.SERVER
@@ -363,7 +363,7 @@ def test_runtime_stack_owner_keeps_server_over_newer_supervised_runner(tmp_path,
 
 def test_runtime_stack_owner_reaps_dead_server_without_promoting_update(tmp_path, initialized_archive):
     from archivebox.machine.models import Machine
-    from archivebox.core.takeover_util import runtime_stack_owner
+    from archivebox.core.takeover_util import runtime_stack
 
     procs: list[ArchiveBoxCmdResult] = []
     older_row = None
@@ -393,7 +393,7 @@ def test_runtime_stack_owner_reaps_dead_server_without_promoting_update(tmp_path
         os.kill(procs[-1].pid, signal.SIGTERM)
         procs[-1].wait(timeout=20)
 
-        owner = runtime_stack_owner(data_dir=tmp_path)
+        owner = runtime_stack(tmp_path).owner()
 
         assert owner is None
         newer_row.refresh_from_db()
