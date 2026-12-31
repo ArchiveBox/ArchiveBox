@@ -181,8 +181,10 @@ def get_tag_by_ref(tag_ref: str | int) -> Tag:
     return Tag.objects.get(name__iexact=decoded)
 
 
-def get_or_create_tag(name: str, created_by: User | None = None) -> tuple[Tag, bool]:
-    defaults = {"created_by": created_by} if created_by is not None else None
+def get_or_create_tag(name: str, created_by: User | int | None = None) -> tuple[Tag, bool]:
+    # JSONL import already knows the caller's ID. Avoid loading a User per tag.
+    field = "created_by_id" if isinstance(created_by, int) else "created_by"
+    defaults = {field: created_by} if created_by is not None else None
     return Tag.get_or_create_by_name(name, defaults=defaults)
 
 

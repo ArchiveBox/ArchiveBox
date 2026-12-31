@@ -431,11 +431,7 @@ def apply_tags(rule, action, ids):
         if kind == "add_tags":
             for name in names:
                 tag, _ = Tag.get_or_create_by_name(name, defaults={"created_by_id": rule.created_by_id})
-                SnapshotTag.objects.bulk_create(
-                    [SnapshotTag(snapshot_id=pk, tag_id=tag.pk) for pk in ids],
-                    ignore_conflicts=True,
-                    batch_size=1000,
-                )
+                SnapshotTag.add_links(ids, tag.pk)
         else:
             links = SnapshotTag.objects.filter(snapshot_id__in=ids)
             wanted = {name.casefold() for name in names}

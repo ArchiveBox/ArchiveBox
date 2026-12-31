@@ -34,7 +34,7 @@ from archivebox.base_models.models import (
 )
 from archivebox.workers.models import RETRY_AT_MAX, ModelWithQueue
 from django_schedule_presets.schedule_util import next_run_for_schedule, validate_schedule
-from archivebox.misc.util import equivalent_urls, htmldecode, htmlencode, iri_to_uri, parse_date, sanitize_html_text, validate_url
+from archivebox.misc.util import equivalent_urls, htmlencode, iri_to_uri, parse_date, sanitize_html_text, validate_url
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
@@ -367,6 +367,12 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                     modified_at=now,
                 )
 
+    def requeue_for_snapshot(self, *, when: datetime) -> None:
+        # Scheduling a child must wake a stopped crawl without restarting
+        # an active one or replacing a newer owner's lease.
+        status = self.StatusChoices.STARTED if self.status == self.StatusChoices.STARTED else self.StatusChoices.QUEUED
+        self.update_and_requeue(status=status, retry_at=when)
+
     def start_now(self) -> bool:
         """Give a queued crawl the same priority as a new submission."""
         from archivebox.core.models import Snapshot
@@ -591,11 +597,13 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
     @staticmethod
     def parse_tag_names(tags: Iterable[str] | str, *, pattern: str = r",") -> list[str]:
+        from archivebox.core.models import Tag
+
         raw_tags = re.split(pattern, tags) if isinstance(tags, str) else tags
         tag_names: list[str] = []
         seen: set[str] = set()
         for raw_tag in raw_tags:
-            tag_name = htmldecode(sanitize_html_text(raw_tag)).strip()
+            tag_name = Tag.normalize_name(raw_tag)
             if not tag_name:
                 continue
             lowered = tag_name.lower()

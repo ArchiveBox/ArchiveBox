@@ -166,7 +166,7 @@ def process_stdin_records() -> int:
                 if snapshot:
                     # A Snapshot requests the full capture. Clear the old seal
                     # time so the uploader can publish this attempt's rewrites.
-                    snapshot.archive(overwrite=True)
+                    snapshot.queue_for_extraction(overwrite=True)
                     crawl_id = str(snapshot.crawl_id)
                     snapshot_ids_by_crawl[crawl_id].add(str(snapshot.id))
                     run_all_plugins_for_crawl.add(crawl_id)

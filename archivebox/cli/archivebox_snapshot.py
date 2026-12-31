@@ -40,7 +40,6 @@ from itertools import islice
 import rich_click as click
 
 from archivebox.cli import (
-    cli_action_queryset,
     cli_action_record,
     cli_can_create_record,
     cli_queryset,
@@ -517,10 +516,7 @@ def update_snapshots(
                     continue
                 apply_explicit_status(snapshot, status)
             if tag:
-                from archivebox.core.models import Tag
-
-                tag_obj, _ = Tag.get_or_create_by_name(tag, defaults={"created_by_id": get_cli_user_pk()})
-                snapshot.tags.add(tag_obj)
+                snapshot.save_tags([tag], created_by=get_cli_user(), append=True)
                 snapshot.safe_update({"modified_at": timezone.now()}, refresh=False)
 
             if folder_id is not None or unfile:
@@ -538,59 +534,6 @@ def update_snapshots(
             continue
 
     rprint(f"[green]Updated {updated_count} snapshots[/green]", file=sys.stderr)
-    return 0
-
-
-# =============================================================================
-# DELETE
-# =============================================================================
-
-
-def delete_snapshots(yes: bool = False, dry_run: bool = False) -> int:
-    """
-    Delete Snapshots from stdin JSONL.
-
-    Requires --yes flag to confirm deletion.
-
-    Exit codes:
-        0: Success
-        1: No input or missing --yes flag
-    """
-    from archivebox.misc.jsonl import read_stdin
-    from archivebox.core.models import Snapshot
-
-    records = list(read_stdin())
-    if not records:
-        rprint("[yellow]No records provided via stdin[/yellow]", file=sys.stderr)
-        return 1
-
-    snapshot_ids = [r.get("id") for r in records if r.get("id")]
-
-    if not snapshot_ids:
-        rprint("[yellow]No valid snapshot IDs in input[/yellow]", file=sys.stderr)
-        return 1
-
-    snapshots = cli_action_queryset(cli_queryset(Snapshot).filter(id__in=snapshot_ids), "delete")
-    count = snapshots.count()
-
-    if count == 0:
-        rprint("[yellow]No matching snapshots found[/yellow]", file=sys.stderr)
-        return 0
-
-    if dry_run:
-        rprint(f"[yellow]Would delete {count} snapshots (dry run)[/yellow]", file=sys.stderr)
-        for snapshot in snapshots:
-            rprint(f"  [dim]{snapshot.id}[/dim] {snapshot.url[:60]}", file=sys.stderr)
-        return 0
-
-    if not yes:
-        rprint("[red]Use --yes to confirm deletion[/red]", file=sys.stderr)
-        return 1
-
-    # Django's total includes cascaded rows such as files and results.
-    _, deleted = snapshots.delete()
-    deleted_count = deleted.get(Snapshot._meta.label, 0)
-    rprint(f"[green]Deleted {deleted_count} snapshots[/green]", file=sys.stderr)
     return 0
 
 
@@ -639,7 +582,10 @@ def update_cmd(status: str | None, tag: str | None, folder_id, unfile):
 @click.option("--dry-run", is_flag=True, help="Show what would be deleted")
 def delete_cmd(yes: bool, dry_run: bool):
     """Delete Snapshots from stdin JSONL."""
-    sys.exit(delete_snapshots(yes=yes, dry_run=dry_run))
+    from archivebox.cli.cli_util import delete_records
+    from archivebox.core.models import Snapshot
+
+    sys.exit(delete_records(Snapshot, yes=yes, dry_run=dry_run, preview=lambda row: row.url[:60]))
 
 
 if __name__ == "__main__":

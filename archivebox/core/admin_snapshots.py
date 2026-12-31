@@ -2291,7 +2291,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         permissions=["change"],
     )
     def overwrite_snapshots(self, request, queryset):
-        queued = sum(snapshot.archive(overwrite=True) for snapshot in queryset)
+        queued = sum(snapshot.queue_for_extraction(overwrite=True) for snapshot in queryset)
 
         messages.success(
             request,
@@ -2360,11 +2360,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             # each durable status update still uses a short bounded statement.
             with track_membership(lambda: ids):
                 for start in range(0, len(ids), 400):
-                    total += (
-                        queryset.filter(pk__in=ids[start : start + 400])
-                        .exclude(status=Snapshot.DELETING_STATE)
-                        .request_delete(bulk=len(ids) > 1)
-                    )
+                    total += queryset.filter(pk__in=ids[start : start + 400]).request_delete(bulk=len(ids) > 1)
             messages.success(request, f"Queued {total} snapshots for deletion. The background runner will remove and verify their files.")
             return None
 
@@ -2454,11 +2450,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                     snapshot.add_tag_ids(tag_ids, emit_relationship=False)
             else:
                 for tag_id in tag_ids:
-                    SnapshotTag.objects.bulk_create(
-                        [SnapshotTag(snapshot_id=sid, tag_id=tag_id) for sid in snapshot_ids],
-                        ignore_conflicts=True,
-                        batch_size=1000,
-                    )
+                    SnapshotTag.add_links(snapshot_ids, tag_id)
 
         messages.success(
             request,

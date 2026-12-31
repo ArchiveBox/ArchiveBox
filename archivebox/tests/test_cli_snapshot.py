@@ -16,6 +16,7 @@ import pytest
 from archivebox.core.models import Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Process
+from archivebox.tests import user_manager
 from archivebox.tests.conftest import (
     cli_env,
     create_test_url,
@@ -153,11 +154,13 @@ class TestSnapshotCreate:
         assert snapshot["url"] == url
 
     def test_create_with_tag(self, initialized_archive):
-        """Create snapshot with --tag flag."""
-        url = create_test_url()
+        """New URL and JSONL imports assign their tags to the requesting user."""
+        url = "https://news.ycombinator.com/best"
+        with use_archivebox_db(initialized_archive):
+            owner = user_manager().create_superuser(username="librarian")
 
         result = run_archivebox_cmd(
-            ["snapshot", "create", "--tag=test-tag", url],
+            ["snapshot", "create", "--user=librarian", "--tag=test-tag", url],
             cwd=initialized_archive,
             default_cli_env=True,
             disable_extractors=True,
@@ -166,6 +169,22 @@ class TestSnapshotCreate:
         assert result.returncode == 0
         records = parse_jsonl_output(result.stdout)
         assert "test-tag" in records[0].get("tags", "")
+
+        # An imported ID identifies the existing snapshot. Adding a second
+        # tag must not overwrite the first one or create another row.
+        tagged = run_archivebox_cmd(
+            ["snapshot", "create", "--user=librarian"],
+            stdin=json.dumps({**records[0], "tags": ["Reading List"]}),
+            cwd=initialized_archive,
+            default_cli_env=True,
+            disable_extractors=True,
+        )
+        assert tagged.returncode == 0, tagged.stderr
+        updated = parse_jsonl_output(tagged.stdout)[0]
+        assert updated["id"] == records[0]["id"]
+        assert updated["tags"] == "Reading List,test-tag"
+        with use_archivebox_db(initialized_archive):
+            assert Snapshot.objects.get(pk=updated["id"]).tags.filter(created_by=owner).count() == 2
 
     def test_create_passes_through_tag_emitted_by_cli(self, initialized_archive):
         """A real Tag emitted by the CLI remains available to the next stage."""
@@ -381,28 +400,31 @@ class TestSnapshotUpdate:
         assert records[0]["status"] == "started"
 
     def test_update_add_tag(self, initialized_archive):
-        """Update snapshot by adding tag."""
-        url = create_test_url()
-        _cmd_result = run_archivebox_cmd(
-            ["snapshot", "create", url],
+        """Adding a tag preserves existing links and reuses the stored spelling."""
+        created = run_archivebox_cmd(
+            ["snapshot", "create", "--tag=Hacker News", "https://news.ycombinator.com/newest"],
             cwd=initialized_archive,
             default_cli_env=True,
             disable_extractors=True,
         )
-        stdout1, _, _ = _cmd_result.stdout, _cmd_result.stderr, _cmd_result.returncode
-        snapshot = parse_jsonl_output(stdout1)[0]
+        assert created.returncode == 0, created.stderr
+        snapshot = parse_jsonl_output(created.stdout)[0]
 
-        _cmd_result = run_archivebox_cmd(
-            ["snapshot", "update", "--tag=new-tag"],
-            stdin=json.dumps(snapshot),
-            cwd=initialized_archive,
-            default_cli_env=True,
-            disable_extractors=True,
-        )
-        _stdout2, stderr, code = _cmd_result.stdout, _cmd_result.stderr, _cmd_result.returncode
+        for tag in ("Reading List", "reading list"):
+            result = run_archivebox_cmd(
+                ["snapshot", "update", f"--tag={tag}"],
+                stdin=json.dumps(snapshot),
+                cwd=initialized_archive,
+                default_cli_env=True,
+                disable_extractors=True,
+            )
+            assert result.returncode == 0, result.stderr
+            assert "Updated 1 snapshots" in result.stderr
+            assert parse_jsonl_output(result.stdout)[0]["tags"] == "Hacker News,Reading List"
 
-        assert code == 0
-        assert "Updated 1 snapshots" in stderr
+        with use_archivebox_db(initialized_archive):
+            assert Tag.objects.filter(name__iexact="Reading List").count() == 1
+            assert Snapshot.objects.get(pk=snapshot["id"]).tags_str() == "Hacker News,Reading List"
 
 
 class TestSnapshotDelete:

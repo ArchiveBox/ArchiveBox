@@ -105,7 +105,7 @@ def _run_snapshot_requests(
             snapshot.schedule_plugin_run(plugin_names)
             plugin_names = snapshot.config["RETRY_PLUGINS"]
         else:
-            snapshot.archive(overwrite=True)
+            snapshot.queue_for_extraction(overwrite=True)
         grouped[(str(snapshot.crawl_id), tuple(sorted(plugin_names)))].append(snapshot_id)
 
     if not wait:
