@@ -2980,7 +2980,11 @@ class TestLiveProgressDisplayWindow:
         cache.clear()
 
     def test_library_hides_progress_for_a_started_snapshot_after_its_hook_exits(
-        self, client, admin_user, snapshot, real_snapshot_hook_projection
+        self,
+        client,
+        admin_user,
+        snapshot,
+        real_snapshot_hook_projection,
     ):
         from django.core.cache import cache
         from lxml.html import fromstring

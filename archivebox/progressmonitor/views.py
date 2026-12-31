@@ -310,7 +310,7 @@ def has_live_progress(user) -> bool:
         return bool(
             header.get("snapshots_active")
             or header.get("snapshots_queued")
-            or (_can_view_crawls(user) and (header.get("crawls_active") or header.get("crawls_queued")))
+            or (_can_view_crawls(user) and (header.get("crawls_active") or header.get("crawls_queued"))),
         )
 
     # Reading a single indexed match keeps both idle and queued Libraries
