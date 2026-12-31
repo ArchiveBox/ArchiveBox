@@ -21,7 +21,7 @@ from django.utils import timezone
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
 from archivebox.personas.models import Persona
-from archivebox.misc.util import iri_to_uri, validate_url
+from archivebox.misc.util import equivalent_urls, iri_to_uri, validate_url
 from archivebox.tests.conftest import api_client_request, cli_env, run_archivebox_cmd, run_queued_crawls
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 from archivebox.tests.test_search import populate_admin_search_cache
@@ -47,6 +47,12 @@ def test_validate_url_keeps_iri_and_credentials_as_submitted():
     # Already-ASCII URLs, including existing escapes, are never rewritten.
     ascii_url = "https://user:p%40ss@example.com:8443/a%20b?x=%C3%BC#frag"
     assert iri_to_uri(ascii_url) == ascii_url
+
+
+@pytest.mark.parametrize("password", ["abc%5Bdef", "abc%5Ddef", "abc%5Bdef%5D"])
+def test_equivalent_urls_keeps_encoded_brackets_in_password(password):
+    url = f"https://reader:{password}@example.org/über"
+    assert equivalent_urls(url) == [url, iri_to_uri(url)]
 
 
 @pytest.mark.parametrize(
