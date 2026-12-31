@@ -2939,6 +2939,7 @@ class TestLiveProgressDisplayWindow:
 
     def test_library_progress_uses_the_viewers_queue_before_the_first_poll(self, client, admin_user, crawl, django_assert_num_queries):
         from django.core.cache import cache
+        from lxml.html import fromstring
 
         from archivebox.progressmonitor.views import has_live_progress
 
@@ -2948,6 +2949,11 @@ class TestLiveProgressDisplayWindow:
         with django_assert_num_queries(1):
             assert has_live_progress(admin_user)
         client.force_login(admin_user)
+        library = client.get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST)
+        assert library.status_code == 200
+        monitor = fromstring(library.content).get_element_by_id("progress-monitor")
+        assert "empty" not in monitor.classes
+        assert "data-hide-when-idle" in monitor.attrib
         payload = client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()
         assert payload["crawls_queued"] == 1
         with django_assert_num_queries(0):
@@ -2957,13 +2963,52 @@ class TestLiveProgressDisplayWindow:
         # permission to see this private crawl, even with a warm admin sample.
         other = user_manager().create_user(username="staff", is_staff=True)
         grant(other, "core.view_snapshot", "crawls.view_crawl")
-        assert not has_live_progress(other)
+        assert other.has_perm("crawls.view_crawl")
+        with django_assert_num_queries(1):
+            assert not has_live_progress(other)
         client.force_login(other)
+        library = client.get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST)
+        assert library.status_code == 200
+        monitor = fromstring(library.content).get_element_by_id("progress-monitor")
+        assert "empty" in monitor.classes
+        assert "data-hide-when-idle" in monitor.attrib
         payload = client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()
         assert payload["crawls_queued"] == 0
         with django_assert_num_queries(0):
             assert not has_live_progress(other)
             assert has_live_progress(admin_user)
+        cache.clear()
+
+    def test_library_hides_progress_for_a_started_snapshot_after_its_hook_exits(
+        self, client, admin_user, snapshot, real_snapshot_hook_projection
+    ):
+        from django.core.cache import cache
+        from lxml.html import fromstring
+
+        from archivebox.machine.models import Process
+
+        # The snapshot remains started until finalization. This viewer can see
+        # the snapshot, but its parent crawl must not keep the strip open.
+        process, _ = real_snapshot_hook_projection
+        assert process.status == Process.StatusChoices.EXITED
+        assert process.exit_code == 0
+        snapshot.refresh_from_db()
+        assert snapshot.status == snapshot.StatusChoices.STARTED
+        admin_user.is_superuser = False
+        admin_user.save(update_fields=["is_superuser"])
+        grant(admin_user, "core.view_snapshot")
+        client.force_login(admin_user)
+        cache.clear()
+        library = client.get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST)
+        assert library.status_code == 200
+        document = fromstring(library.content)
+        assert document.xpath("//tr[@data-snapshot-id=$id]", id=str(snapshot.pk))
+        monitor = document.get_element_by_id("progress-monitor")
+        assert "empty" in monitor.classes
+        assert "data-hide-when-idle" in monitor.attrib
+        payload = client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()
+        assert payload["snapshots_active"] == payload["snapshots_queued"] == 0
+        assert "crawls_queued" not in payload
         cache.clear()
 
     def test_live_progress_hidden_crawl_links_are_scoped_to_staff_owner(self, client, admin_user):

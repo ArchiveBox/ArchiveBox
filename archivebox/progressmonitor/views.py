@@ -281,6 +281,23 @@ def _can_view_crawls(user):
     return user.has_perm("crawls.view_crawl") or user.has_perm("crawls.change_crawl")
 
 
+def _active_snapshot_ids() -> set[str]:
+    from archivebox.machine.models import Process
+
+    # Match the same directory IDs as the expanded tree on all nodes.
+    paths = (
+        Process.objects.filter(
+            status=Process.StatusChoices.RUNNING,
+            process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY),
+        )
+        .order_by()
+        .values_list("pwd", flat=True)
+    )
+    return {
+        part.replace("-", "") for path in paths if path for part in Path(path).parts if re.fullmatch("[0-9a-f]{32}", part.replace("-", ""))
+    }
+
+
 def has_live_progress(user) -> bool:
     """Reserve the Library's progress strip before the first poll moves its sidebar."""
     from archivebox.core.models import Snapshot
@@ -296,40 +313,29 @@ def has_live_progress(user) -> bool:
             or (_can_view_crawls(user) and (header.get("crawls_active") or header.get("crawls_queued")))
         )
 
-    # On a cold page, stop at the first indexed match. Leave counts and process
-    # inspection to the live monitor, even on collections with a large queue.
-    pending = scoped_records(user, Snapshot.objects.filter(status__in=Snapshot.RUNNABLE_STATES)).order_by().values("pk")
+    # Reading a single indexed match keeps both idle and queued Libraries
+    # cheap. A started snapshot can outlive its final hook, so only this case
+    # needs the process IDs used by the live poll.
+    snapshots = scoped_records(user, Snapshot.objects.all()).order_by()
+    queued = snapshots.filter(status=Snapshot.StatusChoices.QUEUED).values_list(Value(True), flat=True)
     if _can_view_crawls(user):
-        crawls = scoped_records(user, Crawl.objects.filter(status__in=Crawl.RUNNABLE_STATES)).order_by().values("pk")
-        pending = pending.union(crawls, all=True)
-    return pending.exists()
+        crawls = scoped_records(user, Crawl.objects.filter(status__in=Crawl.RUNNABLE_STATES)).order_by()
+        queued = queued.union(crawls.values_list(Value(True), flat=True), all=True)
+    started = snapshots.filter(status=Snapshot.StatusChoices.STARTED)
+    match = next(iter(queued.union(started.values_list(Value(False), flat=True), all=True)[:1]), None)
+    if match is not False:
+        return bool(match)
+    # UNION ALL doesn't guarantee order. A stale started row must not mask a
+    # queued snapshot or a runnable crawl if the database found it first.
+    return queued.exists() or started.filter(pk__in=_active_snapshot_ids()).exists()
 
 
 def _poll_summary(request, scope, snapshot, is_admin, can_view_crawls, header_key, background):
     from archivebox.core.models import Snapshot
-    from archivebox.machine.models import Process
 
     # An offscreen tab can read the latest header, but must never cause a count,
     # hook/process inventory, or output lookup just to keep that header warm.
     _, pid, running = _runner()
-
-    def active_ids():
-        # Match the same directory IDs as the expanded tree on all nodes.
-        paths = (
-            Process.objects.filter(
-                status=Process.StatusChoices.RUNNING,
-                process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY),
-            )
-            .order_by()
-            .values_list("pwd", flat=True)
-        )
-        return {
-            part.replace("-", "")
-            for path in paths
-            if path
-            for part in Path(path).parts
-            if re.fullmatch("[0-9a-f]{32}", part.replace("-", ""))
-        }
 
     def count_header():
         snapshots = Snapshot.objects.all()
@@ -341,7 +347,7 @@ def _poll_summary(request, scope, snapshot, is_admin, can_view_crawls, header_ke
             snapshots,
             queued=Snapshot.StatusChoices.QUEUED,
             started=Snapshot.StatusChoices.STARTED,
-            active_ids=active_ids,
+            active_ids=_active_snapshot_ids,
         )
         summary = {"snapshots_queued": counts.queued, "snapshots_active": counts.active}
         # A crawl in setup can have no snapshot processes yet. Keep Details
