@@ -1030,14 +1030,24 @@ def run_due_snapshot(
     return dispatch(snapshot, lock=crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False, capture=True), reload=True, process=process)
 
 
-def run_due_binary(binary, *, lock_seconds: int) -> bool:
+def run_due_binary(binary, *, lock_seconds: int, explicit: bool = False) -> bool:
     from archivebox.services.binary_service import run_binary
     from archivebox.crawls.locks import binary_lifecycle_lock
 
+    # Honour an explicit rerun of an installed tool, but skip a queued
+    # request that another worker completed while we waited for the lock.
+    rerun = explicit and binary.status == binary.StatusChoices.INSTALLED
+
     def process(binary):
         if binary.status == binary.StatusChoices.INSTALLED:
-            return True
-        if not binary.claim_processing_lock(lock_seconds=lock_seconds):
+            if not rerun:
+                return True
+        elif explicit and binary.retry_at is None:
+            # An unscheduled request can be claimed directly. Publishing it
+            # as due first would let a competing worker take the same job.
+            if not binary.update_and_requeue(retry_at=timezone.now() + timedelta(seconds=lock_seconds)):
+                return False
+        elif not binary.claim_processing_lock(lock_seconds=lock_seconds):
             return False
         run_binary(str(binary.id))
         return True
