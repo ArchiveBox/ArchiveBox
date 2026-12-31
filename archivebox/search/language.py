@@ -441,9 +441,10 @@ class OutputPathExists(Func):
 
 
 def recorded_path_contains(value):
+    needle = value.value if isinstance(value, Term) else value
     key = RawSQL("j.key", (), output_field=TextField())
     results = ArchiveResult.objects.filter(snapshot_id=OuterRef("pk")).filter(
-        OutputPathExists("output_files", substring(key, value), needles=(value,), match_case=has_uppercase(value)),
+        OutputPathExists("output_files", substring(key, value), needles=(needle,), match_case=has_uppercase(needle)),
     )
     return Q(Exists(results))
 
@@ -528,22 +529,26 @@ def text_metadata(term, *, public):
     from archivebox.crawls.models import Crawl
 
     fields = ["title", "url", "timestamp"]
-    crawl_match = owner_predicate(substring("username", term.value))
+    crawl_match = owner_predicate(substring("username", term))
     if not public:
         fields.append("notes")
-        crawls = Crawl.objects.filter(substring("notes", term.value) | substring("label", term.value)).order_by()
+        crawls = Crawl.objects.filter(substring("notes", term) | substring("label", term)).order_by()
         crawl_match |= Q(
             CandidateRowPredicate(
                 Q(crawl_id__in=crawls.values("pk")),
                 Q(Exists(crawls.filter(pk=OuterRef("crawl_id")))),
             ),
         )
-    tags = snapshots_with_matching_tags(substring("name", term.value))
-    return reduce(or_, (substring(f, term.value) for f in fields)) | crawl_match | tags
+    tags = snapshots_with_matching_tags(substring("name", term))
+    return reduce(or_, (substring(f, term) for f in fields)) | crawl_match | tags | recorded_path_contains(term)
 
 
 def sql_leaf(term, db, *, rules=None, stack=(), public=False):
     f, v = term.field, term.value
+    if f in {"word", "literal"} and term.lookup:
+        # Providers return word or substring hits without field boundaries.
+        # Only complete stored values can establish an anchored deep match.
+        return text_metadata(term, public=public)
     if "__" in f:
         # Advanced search uses the same field/lookup allowlist, type conversion
         # and relationship semantics as the manual Smart Folder builder.
