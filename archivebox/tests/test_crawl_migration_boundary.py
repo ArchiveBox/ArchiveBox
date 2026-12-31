@@ -70,7 +70,7 @@ def test_filtered_migrate_cli_does_not_relocate_parent_or_select_other_snapshots
     (selected_dir / "wget" / "index.html").write_text("<html>selected bytes</html>")
 
     result = run_archivebox_cmd(
-        ["update", "--migrate-only", selected_url],
+        ["update", "--migrate-only", "--filter-type=exact", selected_url],
         cwd=initialized_archive,
         env=cli_env(disable_extractors=True),
     )

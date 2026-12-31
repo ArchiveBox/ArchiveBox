@@ -2601,7 +2601,13 @@ for snapshot in Snapshot.objects.all():
     from sonic import IngestClient
 
     def update():
-        run_archivebox_cmd(["update", "--index-only", url], cwd=server.data_dir, env=server.env, check=True, timeout=120)
+        run_archivebox_cmd(
+            ["update", "--index-only", "--filter-type=exact", url],
+            cwd=server.data_dir,
+            env=server.env,
+            check=True,
+            timeout=120,
+        )
         after = dict(line.split() for line in _run_archivebox_manage_shell(peer, env, inspect).splitlines() if line.startswith("http"))
         assert before == after
 
