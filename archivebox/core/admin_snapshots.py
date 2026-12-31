@@ -3,7 +3,6 @@ __package__ = "archivebox.core"
 from django.forms import ModelChoiceField
 import json
 import re
-from collections.abc import Sequence
 from copy import copy
 from html import escape
 from typing import cast, TYPE_CHECKING
@@ -12,7 +11,7 @@ from urllib.parse import urlsplit
 from django.contrib import admin, messages
 from django.conf import settings
 from django.core.handlers.asgi import ASGIRequest
-from django.core.exceptions import EmptyResultSet, PermissionDenied, ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import InvalidPage
 from django.urls import path, re_path, reverse, reverse_lazy
 from django.shortcuts import get_object_or_404, redirect, render
@@ -23,10 +22,7 @@ from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.cache import patch_vary_headers
 from django.utils.translation import gettext, gettext_lazy
-from django.db.models import BooleanField, Count, Prefetch
-from django.db.models.expressions import Col, RawSQL
-from django.db.models.lookups import Lookup
-from django.db.models.sql.where import WhereNode
+from django.db.models import Count, Prefetch
 from django import forms
 from django.template import Context, Template, RequestContext
 from django.template.loader import render_to_string
@@ -36,12 +32,11 @@ from django.contrib.admin.options import ActionLocation
 from archivebox.core.permissions import personal_snapshots, is_superuser, scoped_records
 from archivebox.config.common import get_config
 from archivebox.misc.util import htmldecode, urldecode
+from django_abx_search.change_list.pagination import PagedChangeList, read_page_ids
+from django_abx_search.change_list.results import search_rows_response
 from django_abx_search.pagination.paginators import (
     AcceleratedPaginator,
     direct_queryset_page,
-    field_has_index,
-    indexed_order_field,
-    queryset_page,
     queryset_page_count,
 )
 from archivebox.misc.logging_util import printable_filesize
@@ -325,10 +320,7 @@ class SnapshotResultHealthListFilter(admin.SimpleListFilter):
         return apply_snapshot_filters(queryset, archiveresult_status=self.value())
 
 
-class SnapshotChangeList(SearchResultsChangeList):
-    external_count = 0
-    external_rows: Sequence[dict] = ()
-
+class SnapshotChangeList(PagedChangeList, SearchResultsChangeList):
     def get_filters_params(self, params=None):
         lookup_params = super().get_filters_params(params)
         lookup_params.pop("viewer", None)
@@ -381,129 +373,6 @@ class SnapshotChangeList(SearchResultsChangeList):
                 continue
             obj.__dict__["_admin_progress_stats"] = obj.get_progress_stats(counts=summary.status_counts + summary.unnamed_status_counts)
 
-    @staticmethod
-    def _indexed_lookup(leaf):
-        # Probe simple index comparisons only. A nested ORM
-        # queryset can repeat an arbitrary search even for a primary key lookup.
-        return (
-            isinstance(leaf, Lookup)
-            and isinstance(leaf.lhs, Col)
-            and leaf.lhs.target.model is Snapshot
-            and field_has_index(leaf.lhs.target)
-            and leaf.lookup_name in {"exact", "in", "range", "lt", "lte", "gt", "gte", "isnull"}
-            and (leaf.rhs_is_direct_value() or isinstance(leaf.rhs, RawSQL))
-        )
-
-    @staticmethod
-    def _indexed_scope_field(where, *, allow_union=True):
-        # Ranges and alternatives on one column share an index. A second
-        # field can force a table read for every matching index entry.
-        # Django wraps a top-level OR in an AND, and the folder compiler
-        # seeds unions with pk__in=[] which Django omits from the SQL.
-        if not where.negated and len(where.children) == 1 and isinstance(where.children[0], WhereNode):
-            where = where.children[0]
-        if where.negated or not (where.connector == "AND" or (allow_union and where.connector == "OR")):
-            return None
-        if not all(SnapshotChangeList._indexed_lookup(leaf) for leaf in where.children):
-            return None
-        fields = {leaf.lhs.target for leaf in where.children if not (leaf.lookup_name == "in" and leaf.rhs == [])}
-        return fields.pop() if len(fields) == 1 else None
-
-    def _indexed_scope_page(self, queryset, root, offset, limit, *, search=False):
-        from django.db import connections
-        from django_migration_live_progress.progress import approximate_row_counts
-        from django_compact_uuid import compact_uuid
-
-        db = connections[queryset.db]
-        if db.vendor != "sqlite":
-            return None
-        order_field = indexed_order_field(queryset)
-        ordering = list(queryset.query.order_by)
-        # A computed sort has no order index. Its correlated aggregates can
-        # instead read matching UUIDs directly from the primary key index.
-        if order_field is None and not (ordering and isinstance(ordering[0], str) and ordering[0].lstrip("-") in root.query.annotations):
-            return None
-        indexed = self._indexed_scope_field(queryset.query.where)
-        if not search and indexed is None and not all(self._indexed_lookup(leaf) for leaf in queryset.query.where.leaves()):
-            # A nested predicate can require a whole scan. Keep the bounded
-            # probes in queryset_page for those filters.
-            return None
-        if order_field is not None and order_field == self._indexed_scope_field(queryset.query.where, allow_union=False):
-            # A range ordered by the same column can seek to its boundary.
-            return list(queryset[offset : offset + limit])
-        rows = 0 if search else approximate_row_counts(db).get(Snapshot._meta.db_table, 0)
-        if not search and not 512 <= rows <= 100_000:
-            return None
-        seek = order_field is not None and indexed is not None and rows >= 1024 and (offset + limit) * 8 < rows
-        if seek and order_field is not None and not order_field.unique and len(ordering) > 1:
-            # With long runs of equal keys SQLite must visit the whole run
-            # and sort by the remaining keys before LIMIT can stop it. Read
-            # only the leading index, stopping at eight distinct keys. For
-            # large ties, let SQLite filter first and do a bounded top-N sort.
-            prefix = Snapshot.objects.using(queryset.db).order_by(ordering[0]).values(order_field.attname)[:1024]
-            sql, params = prefix.query.get_compiler(using=queryset.db).as_sql()
-            with db.cursor() as cursor:
-                cursor.execute(f"SELECT 1 FROM (SELECT DISTINCT * FROM ({sql}) LIMIT 1 OFFSET 7)", params)
-                if cursor.fetchone() is None:
-                    return list(queryset[offset : offset + limit])
-        # For medium collections, intersect the two existing indexes by
-        # SQLite rowid. A normal IN drives random table reads and a sort
-        # for every match. Unary + lets the requested order drive instead,
-        # fetching UUIDs only for matches up to the requested page.
-        members = queryset.order_by().values(rid=RawSQL('"core_snapshot".rowid', ()))
-        try:
-            members_sql, members_params = members.query.get_compiler(using=queryset.db).as_sql()
-        except EmptyResultSet:
-            return []
-        if seek:
-            # Without counting the scope we cannot assume a dense match.
-            # Cap the ordered prefix before checking membership by rowid.
-            # Sparse pages fall back to the filtered sort with the same offset.
-            prefix = root.order_by(*ordering).values("pk", rid=RawSQL('"core_snapshot".rowid', ()))[: (offset + limit) * 8]
-            sql, params = prefix.query.get_compiler(using=queryset.db).as_sql()
-            with db.cursor() as cursor:
-                cursor.execute(
-                    f"SELECT candidate.pk FROM ({sql}) candidate "
-                    f"WHERE EXISTS (SELECT 1 FROM ({members_sql}) WHERE rid = candidate.rid) LIMIT %s OFFSET %s",
-                    (*params, *members_params, limit, offset),
-                )
-                page = cursor.fetchall()
-            if len(page) == limit:
-                return [compact_uuid(row[0]) for row in page]
-            return list(queryset[offset : offset + limit])
-        matching = RawSQL(f"+rowid IN ({members_sql})", members_params, output_field=BooleanField())
-        # Provenance filters are already part of the membership subquery.
-        # Repeating them outside it makes SQLite sort by crawl again.
-        if root.query.where and not root.query.annotations:
-            root = Snapshot.objects.using(queryset.db).values_list("pk", flat=True)
-        ordered = root.filter(matching).order_by(*ordering)
-        if order_field is None:
-            # Computed keys need a bounded top-N sort over all matches.
-            return list(ordered[offset : offset + limit])
-
-        # With multiple sort keys SQLite can treat a small LIMIT as a reason
-        # to scan the whole table. LIMIT -1 prevents subquery flattening so
-        # the index supplies ordered groups and the outer page stops the
-        # coroutine after enough rows. Keep Django's entire ORDER BY intact.
-        sql, params = ordered.query.get_compiler(using=queryset.db).as_sql()
-        with db.cursor() as cursor:
-            cursor.execute(f"SELECT * FROM ({sql} LIMIT -1) LIMIT %s OFFSET %s", (*params, limit, offset))
-            return [compact_uuid(row[0]) for row in cursor.fetchall()]
-
-    def set_page_links(self, *, has_next):
-        total = self.display_result_count + self.external_count
-        has_next = has_next or (self.external_count and self.page_num * self.list_per_page < total)
-        self.next_page_url = self.get_query_string({"p": self.page_num + 1}, remove=["all"]) if has_next else None
-        self.previous_page_url = self.get_query_string({"p": self.page_num - 1}, remove=["all"]) if self.page_num > 1 else None
-        if not (self.result_count_exact or self.result_count_cached):
-            return
-        display_paginator = AcceleratedPaginator(range(total), self.list_per_page)
-        self.display_num_pages = display_paginator.num_pages
-        self.display_page_links = display_paginator.page_links(
-            self.page_num,
-            lambda number: self.get_query_string({"p": number}, remove=["all"]),
-        )
-
     def get_results(self, request):
         ignored = {"p", "o", "sidebar", "sidebar_sort", *SIDEBAR_LABEL_PARAMS}
         self.snapshot_scope = {key for key, value in request.GET.items() if value and key not in ignored}
@@ -546,6 +415,7 @@ class SnapshotChangeList(SearchResultsChangeList):
 
     def load_snapshot_results(self, request):
         from django.db import connections
+        from django_migration_live_progress.progress import approximate_row_counts
         from archivebox.progressmonitor.collection import snapshot_list_count
 
         if not self.embedded_changelist and not self.snapshot_view_plugin and request.method == "GET":
@@ -573,7 +443,9 @@ class SnapshotChangeList(SearchResultsChangeList):
 
         # An expired/in-flight search cannot validate a later page yet. Keep
         # its URL intact while showing provisional rows until the stream settles.
-        pending = self.query and request.GET.get("_embedded") != "crawl" and not getattr(request, "_archivebox_search_complete", False)
+        pending = (
+            bool(self.query) and request.GET.get("_embedded") != "crawl" and not getattr(request, "_archivebox_search_complete", False)
+        )
         if pending and not getattr(request, "_archivebox_search_ranks", None):
             self.page_num = 1
         start = (self.page_num - 1) * self.list_per_page
@@ -625,86 +497,37 @@ class SnapshotChangeList(SearchResultsChangeList):
                 self.snapshot_page_key = f"{key}:{start}"
         cached = read_snapshot_list(self.snapshot_page_key)
 
-        def read_page(offset, limit):
-            if streamed_ids is not None:
-                return streamed_ids[offset : offset + limit]
-            if sql_search:
-                page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit, search=True)
-                if page is not None:
-                    return page
-                return list(queryset_ids[offset : offset + limit])
-            cached_page = cached_search_rank_page(request, start=offset, size=limit)
-            if cached_page is not None:
-                return cached_page
-            if search_ranks is not None:
-                # Unlike the default rank, an explicit sort must include late
-                # hits anywhere in the stream. Do not repeat the whole set in
-                # each speculative order-index probe.
-                if not pending and len(search_ranks) >= 512:
-                    page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit, search=True)
-                    if page is not None:
-                        return page
-                return list(queryset_ids[offset : offset + limit])
-            if scope and scope.issubset({"domain", "tag", "folder", "tags__id__exact", *SNAPSHOT_PROVENANCE_SCOPES}):
-                page = self._indexed_scope_page(queryset_ids, root_ids, offset, limit)
-                if page is not None:
-                    return page
-            return queryset_page(queryset_ids, base_queryset=root_ids, start=offset, size=limit)
+        indexed = scope and scope.issubset({"domain", "tag", "folder", "tags__id__exact", *SNAPSHOT_PROVENANCE_SCOPES})
+        confirmed = len(search_ranks) if search_ranks is not None else None
 
-        preview = bool(self.query and not self.show_all and not start and request.headers.get("X-ArchiveBox-Search-Fragment") == "preview")
-        page_ids = cached[0] if cached else read_page(0 if self.show_all else start, 2 if preview else size + 1)
-        if pending and start and not page_ids:
-            # A bookmark can request a page beyond the confirmed matches. Keep
-            # displaying the first page until this stream reaches that offset.
-            self.page_num = 1
-            start = 0
-            page_ids = read_page(0, size + 1)
-        self.preview_has_more = preview and len(page_ids) > 1
-        if self.show_all and len(page_ids) > size:
-            self.show_all = False
-            size = self.list_per_page
-            page_ids = read_page(start, size + 1) if start else page_ids[: size + 1]
-        elif self.show_all:
-            start = 0
-            self.page_num = 1
-        observed = start + len(page_ids)
-        self.result_count_exact = not self.preview_has_more and len(page_ids) <= size
-        count = observed
-        if pending and search_ranks is not None:
-            # The producer already counted the confirmed IDs. Once settled,
-            # only the footer needs a fresh count of live membership.
-            count = len(search_ranks)
-            self.result_count_exact = False
-        # Read the same provider cache on pagination and direct SQL searches,
-        # which can bypass the stream. Provisional fragments stay local.
-        if self.query and not (pending or preview or self.snapshot_view_plugin or self.embedded_changelist) and request.method == "GET":
+        def row_count() -> int:
+            return approximate_row_counts(connections[queryset_ids.db]).get(Snapshot._meta.db_table, 0)
+
+        def read_page(offset: int, limit: int):
+            return read_page_ids(
+                queryset_ids,
+                root_ids,
+                offset,
+                limit,
+                streamed=streamed_ids,
+                sql_search=sql_search,
+                ranked_page=lambda start, size: cached_search_rank_page(request, start=start, size=size),
+                ranked_count=confirmed,
+                pending=pending,
+                row_count=row_count if indexed else None,
+            )
+
+        def external_rows():
             from archivebox.search.backends import iter_external_snapshots
 
             external = getattr(request, "_archivebox_external", None)
-            if external is None:
-                external = list(iter_external_snapshots(request))
-            if external:
-                if not self.result_count_exact or not page_ids:
-                    count = self.queryset.order_by().values("pk").count()
-                    self.result_count_exact = True
-                self.external_count = len(external)
-                self.external_rows = external[max(0, start - count) : max(0, start + size - count)]
-        if not page_ids and start and not self.external_rows:
-            from django.contrib.admin.options import IncorrectLookupParameters
+            return external if external is not None else list(iter_external_snapshots(request))
 
-            raise IncorrectLookupParameters
-        # Django validates page numbers before we hydrate the local slice.
-        # Only pagination includes external hits. Selection counts stay local.
-        self.queryset.query._count_hint = count + self.external_count
-        super().get_results(request)
-        if self.external_count:
-            self.queryset.query._count_hint = self.result_count = count
-        # Keep wide snapshot columns and related rows out of the full sort and
-        # OFFSET scan, as on the public index. Preserve the selected order while
-        # loading only displayed rows, not the lookahead or discarded probes.
-        # Cached-search page IDs were already intersected with the changelist
-        # scope. Recheck that scope on fetch, without binding every cached ID
-        # again just to read the displayed rows.
+        preview = bool(self.query and not self.show_all and not start and request.headers.get("X-ArchiveBox-Search-Fragment") == "preview")
+        # Provisional fragments stay local until the providers have settled.
+        include_external = (
+            self.query and not (pending or preview or self.snapshot_view_plugin or self.embedded_changelist) and request.method == "GET"
+        )
         # The preset's only extra condition is the file predicate we just
         # evaluated. The plugin fetches matching outputs again for display.
         # Retain the live, authorized base scope on cache hits as well.
@@ -715,24 +538,27 @@ class SnapshotChangeList(SearchResultsChangeList):
             # No tag widgets or detail URLs are rebuilt on a hit. Read the
             # current snapshot versions through the authorized queryset.
             rank_scope = rank_scope.prefetch_related(None)
-        page_ids = page_ids[:1] if preview else page_ids
-        hydration = rank_scope.filter(pk__in=page_ids[:size]).order_by()
-        # Membership must still be checked, but the PKs are already bounded.
-        setattr(hydration.query, "_candidate_row", True)
-        rows = {obj.pk: obj for obj in hydration}
-        self.result_list = [rows[pk] for pk in page_ids[:size] if pk in rows]
+        page_ids = self.load_page(
+            request,
+            read_page=read_page,
+            cached_ids=cached[0] if cached else None,
+            scope=rank_scope,
+            preview=preview,
+            pending=pending,
+            confirmed=confirmed,
+            external=external_rows if include_external else None,
+        )
         # Rank is a presentation attribute only on displayed rows. Keep the
         # database expression as an ordering alias, not a repeated SELECT.
         if search_ranks is not None:
             for obj in self.result_list:
                 obj.search_rank = search_ranks[obj.pk.hex]
         elif sql_search and "o" not in request.GET:
-            for index, obj in enumerate(self.result_list, start):
+            for index, obj in enumerate(self.result_list, self.page_start):
                 obj.search_rank = index
         summary = None
         estimate = None
         if not self.result_count_exact and not self.queryset.query.where:
-            from django_migration_live_progress.progress import approximate_row_counts
             from archivebox.progressmonitor.collection import collection_summary
 
             # A cold exact count reads the whole index even when a display
@@ -749,16 +575,16 @@ class SnapshotChangeList(SearchResultsChangeList):
             if summary is None and estimate is not None:
                 summary = {"count": estimate}
         self.pagination_pending = not (self.result_count_exact or pending or preview or self.embedded_changelist)
-        self.display_result_count = max(observed, summary["count"]) if summary else count
+        self.display_result_count = max(self.observed_count, summary["count"]) if summary else self.result_count
         self.result_count_cached = summary is not None
-        self.set_page_links(has_next=len(page_ids) > size)
+        self.set_page_links(has_next=self.has_next_page)
         previous = request.headers.get("X-ArchiveBox-Search-Rows")
         self.retained_rows = 0
         if previous and (self.query or self.snapshot_view_plugin) and request.method == "GET" and not self.embedded_changelist:
             self.retained_rows, self.row_cursor = search_row_cursor(self.result_list, previous)
         # Always hydrate through the live scoped queryset. A concurrent edit
         # can remove rows between looking up the page and reading its objects.
-        if len(self.result_list) == len(page_ids[:size]):
+        if len(self.result_list) == len(page_ids[: self.page_size]):
             self.snapshot_page_ids = page_ids
             if cached and self.snapshot_view_plugin:
                 if cached[2] == [obj.modified_at for obj in self.result_list]:
@@ -1215,31 +1041,15 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         try:
             try:
                 response = super().changelist_view(request, extra_context | GLOBAL_CONTEXT)
-                patch_vary_headers(
-                    response,
-                    (
-                        "X-ArchiveBox-Search-Rows",
-                        "X-ArchiveBox-Search-Generation",
-                        "X-ArchiveBox-Search-Page",
-                        "X-ArchiveBox-Search-Fragment",
-                    ),
-                )
                 cl = (getattr(response, "context_data", None) or {}).get("cl")
-                if (
-                    cl
-                    and cl.snapshot_view_plugin
-                    and search_fragment
-                    and cl.page_num > 1
-                    and request.headers.get("X-ArchiveBox-Search-Rows") == "0"
-                    and request.headers.get("X-ArchiveBox-Search-Fragment") == "rows"
-                ):
-                    # Infinite scroll consumes only the row container and next
-                    # link. Keep the current form, filters and playing audio.
-                    response.context_data["additions"] = cl
-                    response.template_name = "admin/core/snapshot/search_rows.html"
-                    response["X-ArchiveBox-Search-Rows"] = cl.row_cursor
-                    return response
-                if cl and not embedded_changelist and not getattr(cl, "retained_rows", 0):
+                search_rows_response(
+                    request,
+                    response,
+                    template_name="admin/core/snapshot/search_rows.html",
+                    header_prefix="X-ArchiveBox-Search-",
+                    infinite_scroll=bool(cl and cl.snapshot_view_plugin and search_fragment),
+                )
+                if cl and not embedded_changelist and "additions" not in response.context_data:
                     from archivebox.core.sidebar import sidebar_search_placeholder
 
                     cl.search_placeholder = sidebar_search_placeholder(
@@ -1247,23 +1057,6 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                         entries=extra_context.get("sidebar_entries", ()),
                         folder_tree=extra_context.get("folder_tree"),
                     )
-                if cl and getattr(cl, "preview_has_more", False):
-                    response["X-ArchiveBox-Search-More-Rows"] = "1"
-                if cl and hasattr(cl, "row_cursor"):
-                    # Rank appends to this page. Explicit column sorts can move
-                    # a later hit above an existing row, even on a full page.
-                    if cl.next_page_url and not cl.preview_has_more and not cl.show_all and "o" not in request.GET:
-                        if str(cl.page_num) == request.GET.get("p", "1"):
-                            response["X-ArchiveBox-Search-Page-Filled"] = "1"
-                    response["X-ArchiveBox-Search-Rows"] = cl.row_cursor
-                    if cl.retained_rows:
-                        # Actions and pagination use the entire page. Only the
-                        # table/grid renderer receives the newly arrived suffix.
-                        additions = copy(cl)
-                        additions.result_list = cl.result_list[cl.retained_rows :]
-                        response.context_data["additions"] = additions
-                        response.template_name = "admin/core/snapshot/search_rows.html"
-                        response["X-ArchiveBox-Search-Retained"] = str(cl.retained_rows)
                 return response
             except IncompleteSearch:
                 return HttpResponseBadRequest("Search did not finish. The action was cancelled.")

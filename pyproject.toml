@@ -45,12 +45,12 @@ dependencies = [
     "django-abxconfig @ https://github.com/ArchiveBox/django-abxconfig/archive/c9f806b3aaaa611c6d98d26a373fbf7c009f7cc4.tar.gz",
     "django-abx-plugins @ https://github.com/ArchiveBox/django-abx-plugins/archive/5485d39a1a8be4abc978695ed34f916f4b19a8a3.tar.gz",
     "django-admin-change-form>=0.1.0",
-    "django-abx-search>=0.1.0",
+    "django-abx-search @ https://github.com/ArchiveBox/django-abx-search/archive/3474fd46bfeefd6e3f5b27392847e022eae5aa27.tar.gz",
     "django-admin-timing @ https://github.com/ArchiveBox/django-admin-timing/archive/7e83d023e5233a85495525b8143344d57e2e9cbe.tar.gz",
     "django-compact-uuid>=0.1.0",
     "django-folder-sidebar @ https://github.com/ArchiveBox/django-folder-sidebar/archive/62d9ac6b84638f20b458619058daac92b1e2df8f.tar.gz",
     "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/a2470e94bb9e371adef2593df3a19a5ae1811c90.tar.gz",
-    "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/645458991a14114b13c6ef72af6b038ecfe9e894.tar.gz",
+    "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/01bd481e3675fb05bf3ce4d0aa9ded3aed85bb12.tar.gz",
     "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/b36962b97b835adeadb97ea2405b5faaaa023374.tar.gz",
     "django-migration-live-progress @ https://github.com/ArchiveBox/django-migration-live-progress/archive/75929ee5f9fb95772374c3db6b7e004e8a9d35cd.tar.gz",
     "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/c1c83cf6351cfa9c593a0478d9d1a4b1d11a93bb.tar.gz",
@@ -213,7 +213,7 @@ environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
 package = true
 exclude-newer = "5 days"
 # The release coordinator pins these packages as soon as they publish.
-exclude-newer-package = { abx-plugins = "2100-01-01T00:00:00Z", abx-dl = "2100-01-01T00:00:00Z", abxpkg = "2100-01-01T00:00:00Z", abxbus = "1 second", django-abx-search = "1 second", django-admin-change-form = "1 second", django-compact-uuid = "1 second", django-rules-engine = "1 second", django-record-picker = "1 second" }
+exclude-newer-package = { abx-plugins = "2100-01-01T00:00:00Z", abx-dl = "2100-01-01T00:00:00Z", abxpkg = "2100-01-01T00:00:00Z", abxbus = "1 second", django-admin-change-form = "1 second", django-compact-uuid = "1 second", django-rules-engine = "1 second", django-record-picker = "1 second" }
 # compile-bytecode = true
 
 [build-system]

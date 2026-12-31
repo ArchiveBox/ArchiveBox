@@ -6,8 +6,10 @@ import re
 from django_abx_search import language as query_language
 from django_abx_search.pagination.prefetch import CandidateRowPredicate
 from django_abx_search.language import (
+    ConfigContains,
     Term,
     has_uppercase,
+    json_substring_guard,
     parse as parse_query,
     substring,
 )
@@ -229,79 +231,6 @@ def url_substring_hint(value, db):
 
 def url_prefix_upper_bound(prefix):
     return prefix[:-1] + chr(ord(prefix[-1]) + 1) if prefix else prefix
-
-
-def json_substring_guard(column, params, needles, *, match_case, keys_only=False):
-    # A string/boolean match needs these letters in the serialized JSON too,
-    # unless an ASCII letter was escaped. Four letters exclude SQLite's numeric
-    # renderings (including Inf). For case-insensitive matches, avoid I/K/S:
-    # Python also folds dotted/dotless I, Kelvin sign and long S to those letters.
-    # Other Unicode text cannot produce this anchor and need not trigger parsing.
-    letters = "abcdefghijklmnopqrstuvwxyz" if match_case else "abcdefghjlmnopqrtuvwxyz"
-    anchors = []
-    unicode_case = False
-    for needle in needles:
-        # Object keys are always strings. A three-letter extension can
-        # reject a whole manifest before json_each visits any paths.
-        anchor = max(re.findall(f"[{letters}{letters.upper()}]+", needle), key=len, default="")
-        if len(anchor) < (3 if keys_only else 4):
-            # Keep the existing broad prefilter for words without a safe run
-            # (e.g. coding). Such runs may also come from Unicode case folding.
-            anchor = max(re.findall(r"[A-Za-z]{4,}", needle), key=len, default="")
-            unicode_case |= bool(anchor)
-        anchors.append(anchor)
-    if not anchors or not all(anchors):
-        return None
-    clauses = [f"typeof({column}) != 'text'"]
-    values = [*params]
-    for anchor in dict.fromkeys(anchors):
-        clauses.append(f"{column} LIKE %s")
-        values.extend((*params, f"%{anchor}%"))
-    clauses.append(f"{column} GLOB %s")
-    values.extend((*params, r"*\u*" if unicode_case else r"*\u00[4-7][0-9A-Fa-f]*"))
-    if unicode_case:
-        clauses.append(f"length({column}) != length(CAST({column} AS BLOB))")
-        values.extend((*params, *params))
-    return f"({' OR '.join(clauses)})", tuple(values)
-
-
-class ConfigContains(Func):
-    """Django can address a known JSON path; here we need every scalar value."""
-
-    arity = 2
-    # Recursive scalar traversal cannot use an ordinary fixed-path lookup.
-    # Costs are (JSON iterations, related queries, additional expression work).
-    sql_cost = (1, 0, 0)
-
-    def __init__(self, field, term):
-        if isinstance(term, str):
-            term = Term("meta", term)
-        self.needle = term.value
-        self.match_case = bool(term.lookup) or has_uppercase(term.value)
-        super().__init__(field, Value(query_language.literal_pattern(term).pattern), output_field=BooleanField())
-
-    def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
-        # Let Django qualify the column and bind the needle even inside a joined
-        # or aliased subquery. Only the set-returning JSON primitive is vendor SQL.
-        column, lhs_params = compiler.compile(self.source_expressions[0])
-        value, rhs_params = compiler.compile(self.source_expressions[1])
-        if connection.vendor == "postgresql":
-            operator = "~" if self.match_case else "~*"
-            sql = f"""SELECT 1 FROM jsonb_path_query({column}, 'strict $.**') AS j(val)
-                      WHERE jsonb_typeof(j.val) IN ('string','number','boolean')
-                        AND (j.val #>> '{{}}') {operator} {value}"""
-        else:
-            prefix = "" if self.match_case else "(?i)"
-            sql = f"""SELECT 1 FROM json_tree({column}) j WHERE j.type NOT IN ('null','array','object')
-                      AND (CASE j.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
-                                ELSE CAST(j.atom AS TEXT) END) REGEXP ('{prefix}' || {value})"""
-            if guard := json_substring_guard(column, lhs_params, (self.needle,), match_case=self.match_case):
-                # The serialized text is only a necessary condition. Keys and
-                # text spanning scalar boundaries must never prove a value hit.
-                # Django compares this boolean expression to TRUE. Older
-                # SQLite eagerly evaluates scalar AND, so require a lazy branch.
-                return f"(CASE WHEN {guard[0]} THEN EXISTS ({sql}) ELSE 0 END)", (*guard[1], *lhs_params, *rhs_params)
-        return f"EXISTS ({sql})", (*lhs_params, *rhs_params)
 
 
 # Named file types are native search predicates. A collection view can request

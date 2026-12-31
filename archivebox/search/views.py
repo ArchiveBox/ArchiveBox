@@ -1,7 +1,5 @@
 __package__ = "archivebox.search"
 
-import hashlib
-import json
 from copy import copy
 from functools import partial
 from urllib.parse import urlsplit
@@ -13,10 +11,10 @@ from django.db.models import Case, CharField, Q, Value, When
 from django.db.models.functions import Cast
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, QueryDict, StreamingHttpResponse
 
-from django_abx_search.backends import MAX_SEARCH_RANK_IDS, iter_filtered_search_result_ids
+from django_abx_search.backends import MAX_SEARCH_RANK_IDS, iter_filtered_search_result_ids, normalize_uuid
 from django_abx_search.stream import (
-    SearchCount,
-    SearchPreview,
+    search_cache_key,
+    sql_page_key,
     external_search_stream_response,
     render_search_fragment,
     search_stream_response,
@@ -26,7 +24,7 @@ from django_abx_search.stream import search_state as get_search_state
 from archivebox.search.progress import SearchProgress
 from archivebox.search.config import get_search_mode, get_search_mode_base
 from archivebox.misc.util import equivalent_urls
-from django_abx_search.pagination.paginators import sql_predicate_cost
+from django_abx_search.stream.queryset import iter_search_matches
 from django_abx_search.pagination.prefetch import iter_ranked_ids
 from archivebox.search.language import owner_predicate, url_prefix_upper_bound
 from archivebox.search.query import (
@@ -40,24 +38,22 @@ from archivebox.search.query import (
 search_state = partial(get_search_state, cache_alias="search_results", generation_header="X-ArchiveBox-Search-Generation")
 
 
-def sql_page_key(request, url, token):
-    # A page belongs to one search, user, sort, and submission. Never put its
-    # bounded IDs in the membership cache shared by exports or other pages.
-    target = urlsplit(url)
-    scope = sorted(QueryDict(target.query).lists())
-    payload = json.dumps([str(request.user.pk), target.path, scope, token])
-    return "abx:sql-page:" + hashlib.sha256(payload.encode()).hexdigest()
-
-
 def streamed_page_ids(request):
     if preview := getattr(request, "_archivebox_search_preview", None):
         return [preview]
     token = request.headers.get("X-ArchiveBox-Search-Page")
     if token and len(token) == 32:
-        state = search_state(request, sql_page_key(request, request.get_full_path(), token))
+        state = search_state(request, sql_page_key(request, request.get_full_path(), token, prefix="abx:sql-page:"))
         if state is not None:
             return [UUID(pk) for pk in state["ids"]]
     return None
+
+
+def _search_params(request, query):
+    params = QueryDict(query, mutable=True)
+    if params.get("search_mode") == "query":
+        params.pop("search_mode")
+    return params, get_search_mode(params.get("search_mode") or "query", config=request.archivebox_config)
 
 
 def get_admin_search_cache_key(request, url: str | None = None) -> str:
@@ -66,69 +62,33 @@ def get_admin_search_cache_key(request, url: str | None = None) -> str:
     from archivebox.core.exports import SIDEBAR_LABEL_PARAMS
 
     target = urlsplit(url or request.get_full_path())
-    params = QueryDict(target.query, mutable=True)
-    for key in ("o", "p", "sidebar", "sidebar_sort", *SIDEBAR_LABEL_PARAMS):
-        params.pop(key, None)
-    # Preserve each key's value order: repeated values may be meaningful to
-    # filters. Sorting keys only makes equivalent URL parameter order stable.
-    if params.get("search_mode") == "query":
-        params.pop("search_mode")
-    payload = json.dumps(
-        {
-            "user": str(request.user.pk or "anon"),
-            "path": reverse("admin:core_snapshot_changelist") if target.path == reverse("admin:grid") else target.path,
-            "params": sorted((key, params.getlist(key)) for key in params),
-            "mode": get_search_mode(params.get("search_mode") or "query", config=request.archivebox_config),
-        },
-        sort_keys=True,
+    path = reverse("admin:core_snapshot_changelist") if target.path == reverse("admin:grid") else target.path
+    params, mode = _search_params(request, target.query)
+    return search_cache_key(
+        path,
+        params,
+        prefix="abx:admin-search:",
+        scope={"mode": mode, "user": str(request.user.pk or "anon")},
+        exclude=("o", "p", "sidebar", "sidebar_sort", *SIDEBAR_LABEL_PARAMS),
     )
-    return f"abx:admin-search:{hashlib.sha256(payload.encode()).hexdigest()}"
 
 
 def get_public_search_cache_key(request, url: str | None = None) -> str:
     """Keep streamed IDs, counts and pagination local to the viewer."""
-    viewer = request.user.pk if request.user.is_active else None
     target = urlsplit(url or request.get_full_path())
-    params = QueryDict(target.query, mutable=True)
-    for key in ("page", "sidebar"):
-        params.pop(key, None)
-    if params.get("search_mode") == "query":
-        params.pop("search_mode")
-    payload = json.dumps(
-        {
-            "viewer": viewer,
-            "path": target.path,
-            "params": sorted((key, params.getlist(key)) for key in params),
-            "mode": get_search_mode(params.get("search_mode") or "query", config=request.archivebox_config),
-        },
-        sort_keys=True,
+    params, mode = _search_params(request, target.query)
+    return search_cache_key(
+        target.path,
+        params,
+        prefix="abx:public-search:",
+        scope={"mode": mode, "viewer": request.user.pk if request.user.is_active else None},
+        exclude=("page", "sidebar"),
     )
-    return f"abx:public-search:{hashlib.sha256(payload.encode()).hexdigest()}"
 
 
-def get_cached_admin_search_state(request):
-    """Read one membership cache once for consistent IDs and completion state."""
-    cached = search_state(request, get_admin_search_cache_key(request))
-    return cached if isinstance(cached, dict) else None
-
-
-def get_cached_admin_search_ids(request) -> list[str] | None:
-    """Return streamed admin search IDs from Django cache."""
-    cached = get_cached_admin_search_state(request)
-    return (cached.get("ids") or []) if cached is not None else None
-
-
-def get_cached_public_search_ids(request) -> list[str] | None:
-    """Return streamed public search IDs from Django cache."""
-    cached = get_cached_public_search_state(request)
-    if isinstance(cached, dict):
-        return cached.get("ids") or []
-    return None
-
-
-def get_cached_public_search_state(request) -> dict | None:
-    """Return streamed public search state from Django cache."""
-    cached = search_state(request, get_public_search_cache_key(request))
+def get_cached_search_state(request, *, public: bool):
+    key = get_public_search_cache_key if public else get_admin_search_cache_key
+    cached = search_state(request, key(request))
     return cached if isinstance(cached, dict) else None
 
 
@@ -254,16 +214,6 @@ def snapshot_search_queryset(queryset, query, *, search_mode, ranked, settled, p
     return None
 
 
-def normalize_search_result_id(snapshot_id) -> str | None:
-    """Return a compact Snapshot ID string from a search provider result."""
-    if isinstance(snapshot_id, UUID):
-        return snapshot_id.hex
-    snapshot_id = str(snapshot_id).strip().lower().replace("-", "")
-    if len(snapshot_id) != 32 or any(char not in "0123456789abcdef" for char in snapshot_id):
-        return None
-    return snapshot_id
-
-
 def iter_search_result_ids(query, base_queryset, *, search_mode, config, stop_event=None, progress=None, allow_search_fallback=False):
     """Yield filtered Snapshot IDs from the selected search provider."""
     search_mode_base = get_search_mode_base(search_mode, config=config)
@@ -302,11 +252,11 @@ def iter_search_result_ids(query, base_queryset, *, search_mode, config, stop_ev
         # The SQL providers already apply the caller's scope. Rechecking them
         # would buffer matches and repeat the same joins.
         if search_mode_base == "meta":
-            yield from map(normalize_search_result_id, provider)
+            yield from map(normalize_uuid, provider)
         elif search_mode_base == "url":
             seen = set()
             for pk in provider:
-                snapshot_id = normalize_search_result_id(pk)
+                snapshot_id = normalize_uuid(pk)
                 if snapshot_id and snapshot_id not in seen:
                     seen.add(snapshot_id)
                     yield snapshot_id
@@ -314,7 +264,7 @@ def iter_search_result_ids(query, base_queryset, *, search_mode, config, stop_ev
             yield from iter_filtered_search_result_ids(
                 provider,
                 base_queryset,
-                normalize=normalize_search_result_id,
+                normalize=normalize_uuid,
                 batch_size=MAX_SEARCH_RANK_IDS,
             )
     finally:
@@ -336,7 +286,9 @@ def snapshot_search_stream_response(
     allow_search_fallback=False,
 ):
     """Stream Snapshot search progress and cache matching IDs for a list view."""
-    external = bool(not public and list_request and QueryDict(urlsplit(list_request[1]).query).get("external"))
+    params = QueryDict(urlsplit(list_request[1]).query) if list_request else QueryDict()
+    requested_sort = "o" in params
+    external = bool(not public and params.get("external"))
     if not query and not external:
         return StreamingHttpResponse((), content_type="text/plain")
 
@@ -364,9 +316,7 @@ def snapshot_search_stream_response(
         except (ValueError, ValidationError) as err:
             return HttpResponseBadRequest(str(err), content_type="text/plain")
         page_query = search.sql_queryset(
-            ranked=not base_queryset.query.order_by
-            if not ordered_page or not list_request
-            else "o" not in QueryDict(urlsplit(list_request[1]).query),
+            ranked=not base_queryset.query.order_by if not ordered_page or not list_request else not requested_sort,
         )
         if page_query is None:
             ranked_query = search.sql_queryset(ranked=True, settled=True)
@@ -375,7 +325,7 @@ def snapshot_search_stream_response(
             base_queryset,
             query,
             public=public,
-            ranked=not list_request or "o" not in QueryDict(urlsplit(list_request[1]).query),
+            ranked=not requested_sort,
         )
     elif search_mode == "url":
         page_query = base_queryset.filter(url_search_q(query.strip()))
@@ -385,7 +335,7 @@ def snapshot_search_stream_response(
             return HttpResponse(status=204)
         request, list_url = list_request
         page_token = uuid4().hex
-        cache_key = sql_page_key(request, list_url, page_token)
+        cache_key = sql_page_key(request, list_url, page_token, prefix="abx:sql-page:")
     elif ranked_query is None and (search is not None or ordered_page):
         # Membership is shared across column sorts. The changelist orders the
         # entire confirmed queryset, including hits found after the first page.
@@ -397,11 +347,10 @@ def snapshot_search_stream_response(
 
     stream_fragments = bool(list_request and list_request[0].headers.get("X-ArchiveBox-Search-Fragments") == "1")
     preview_only = bool(ordered_page and list_request and list_request[0].headers.get("X-ArchiveBox-Search-First-Row") == "1")
-    requested_sort = bool(list_request and "o" in QueryDict(urlsplit(list_request[1]).query))
     page_size = config.SNAPSHOTS_PER_PAGE
     # A bookmarked remote-only page must know the remote count before
     # Django validates its number, even when local search state expired.
-    numbered = bool(list_request and "p" in QueryDict(urlsplit(list_request[1]).query))
+    numbered = "p" in params
 
     def render_fragment(phase, cursor, ids=(), *, done=False, indexed_match=None, external=()):
         # Use the normal list renderer for these same authorized results.
@@ -440,74 +389,27 @@ def snapshot_search_stream_response(
             # The bookmarked page uses its own SQL slice and requests
             # a footer only if that slice includes a lookahead.
             return
-        if page_query is not None:
-            from django_abx_search.pagination.paginators import iter_queryset_page
-
-            if stream_fragments and search and search.indexed_evidence:
-                # The index can prove a match before we know its final
-                # position. Keep that preview out of the ordered page,
-                # its cache, and the pagination cursor's result count.
-                search.stop_event = stop_event
-                quick, _ = search.indexed_bounds
-                if isinstance(quick, Q) and quick != search.complete_sql_predicate:
-                    if match := next(search.indexed_witnesses(quick), None):
-                        yield SearchPreview(match)
-            iterator = iter_queryset_page(
-                page_query.values_list("pk", flat=True),
-                base_queryset=base_queryset.model.objects.using(base_queryset.db).values_list("pk", flat=True),
-                start=0,
-                size=config.SNAPSHOTS_PER_PAGE + 1,
-                chunk_size=1,
-            )
-        elif ranked_query is not None:
-            if requested_sort:
-                # An explicit column order can promote a late match.
-                # Only the ordered query can certify its first row.
-                iterator = ranked_query.values_list("pk", flat=True)[: page_size + 1].iterator(chunk_size=1)
-            elif search is None:
-                iterator = iter_meta_search_ids(query, base_queryset, limit=page_size + 1, stop_event=stop_event, public=public)
-            else:
-                waves = (*search.sql_priorities, (base_queryset, search.complete_sql_predicate))
-                iterator = iter_ranked_ids(
-                    waves,
-                    search.sql_ordering,
-                    limit=page_size + 1,
-                    stop_event=stop_event,
-                    parallel=bool(sql_predicate_cost(search.complete_sql_predicate)[0]),
-                )
-        elif search is not None:
-            search.stop_event = stop_event
-            iterator = search.stream()
-        else:
-            iterator = iter_search_result_ids(
+        yield from iter_search_matches(
+            stop_event,
+            page_query=page_query,
+            ranked_query=ranked_query,
+            page_size=page_size,
+            requested_sort=requested_sort,
+            fragments=stream_fragments,
+            search=search,
+            ranked_ids=partial(iter_meta_search_ids, query, base_queryset, public=public),
+            result_ids=partial(
+                iter_search_result_ids,
                 query,
                 base_queryset,
                 search_mode=search_mode,
                 config=config,
                 stop_event=stop_event,
                 progress=progress,
-            )
-        if progress and (page_query is not None or ranked_query is not None):
-            iterator = progress.reading(iterator, "sql")
-        remaining = page_size + 1
-        try:
-            for snapshot_id in iterator:
-                if stop_event.is_set():
-                    return
-                if pk := normalize_search_result_id(snapshot_id):
-                    yield pk
-                    if ranked_query is not None:
-                        remaining -= 1
-                        if not remaining:
-                            # A lookahead proves Next, but numeric clients require the actual total.
-                            if not stream_fragments and not stop_event.is_set():
-                                yield SearchCount(ranked_query.order_by().values("pk").count())
-                            return
-            if search and search.partial:
-                raise IncompleteSearch
-        finally:
-            if close := getattr(iterator, "close", None):
-                close()
+            ),
+            normalize=normalize_uuid,
+            progress=progress,
+        )
 
     if external and list_request:
         from archivebox.search.backends import iter_external_snapshots

@@ -1,18 +1,9 @@
-{% extends "django_abx_search/pagination.html" %}
+{% extends "django_abx_search/change_list/pagination.html" %}
 {% load core_tags %}
-{% block classes %}paginator {{ block.super }}{% endblock %}
-{% block attributes %}aria-label="Snapshot pages"{% if cl.pagination_pending %} data-pagination-pending{% elif cl.result_count_exact %} data-total="{{ cl.display_result_count }}"{% endif %}{% endblock %}
-{% block controls %}
-    {% if not cl.external_provider %}
-    {% with page_number=cl.page_num page_links=cl.display_page_links previous_page_url=cl.previous_page_url next_page_url=cl.next_page_url %}{{ block.super }}{% endwith %}
-    {% endif %}
+{% block page_label %}Snapshot pages{% endblock %}
+{% block actions %}
     {# Archive Results share this paginator but have no snapshot search scope. #}
     {% if cl.opts.model_name == "snapshot" and cl.display_result_count %}
         {% if not public and cl.query or cl.external_provider %}{% plugin_ui "snapshot_search_actions" %}{% endif %}
     {% endif %}
-{% endblock %}
-{% block summary %}
-    {% if cl.display_num_pages %}Page {{ cl.page_num }} of {% if cl.result_count_cached %}≈{% endif %}{{ cl.display_num_pages|intcomma }} · {% endif %}
-    <span data-pagination-count>{% if cl.result_count_cached %}≈{% endif %}{{ cl.display_result_count|intcomma }}{% if not cl.result_count_exact and not cl.result_count_cached %}+{% endif %}</span>
-    {% if cl.display_result_count == 1 and cl.result_count_exact %}{{ cl.opts.verbose_name|lower }}{% else %}{{ cl.opts.verbose_name_plural|lower }}{% endif %}
 {% endblock %}
