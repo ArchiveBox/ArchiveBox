@@ -914,9 +914,21 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         actions.pop("delete_selected", None)
         return actions
 
+    def delete_model(self, request, obj):
+        selection = Crawl.objects.filter(pk=obj.pk)
+        if selection.active_for_delete().exists():
+            # Django wraps the confirmed delete in atomic(). The worker
+            # cannot observe its cancellation until that transaction commits.
+            transaction.on_commit(lambda: Crawl.delete_selected(selection))
+        else:
+            super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        Crawl.delete_selected(queryset)
+
     @admin.action(description="Delete", permissions=["delete"])
     def delete_selected_batched(self, request, queryset):
-        """Delete crawls in a single transaction to avoid SQLite concurrency issues."""
+        """Delete idle crawls together and stop active writers before removal."""
 
         # A Crawl may have captures that have since changed hands. Django's
         # cascade collector checks their permissions on the normal delete form.
@@ -924,12 +936,8 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             from django.contrib.admin.actions import delete_selected
 
             return delete_selected(self, request, queryset)
-        ids_to_delete = list(queryset.values_list("pk", flat=True))
-        total = len(ids_to_delete)
-
-        # Delete everything in a single atomic transaction
-        with transaction.atomic():
-            deleted_count, _ = Crawl.objects.filter(pk__in=ids_to_delete).delete()
+        deleted_count, counts = Crawl.delete_selected(queryset)
+        total = counts.get(Crawl._meta.label, 0)
 
         messages.success(request, f"Successfully deleted {total} crawls ({deleted_count} total objects including related records).")
 

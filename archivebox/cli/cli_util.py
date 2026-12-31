@@ -10,7 +10,7 @@ __package__ = "archivebox.cli"
 import sys
 from collections.abc import Callable
 
-from django.db.models import Model
+from django.db.models import Model, QuerySet
 from rich import print as rprint
 
 
@@ -50,7 +50,14 @@ def apply_filters(queryset, filter_kwargs: dict, limit: int | None = None):
     return queryset
 
 
-def delete_records[T: Model](model: type[T], *, yes: bool, dry_run: bool, preview: Callable[[T], str]) -> int:
+def delete_records[T: Model](
+    model: type[T],
+    *,
+    yes: bool,
+    dry_run: bool,
+    preview: Callable[[T], str],
+    delete: Callable[[QuerySet[T]], tuple[int, dict[str, int]]] | None = None,
+) -> int:
     """Delete the selected crawl or snapshot rows after CLI confirmation."""
     from archivebox.cli import cli_action_queryset, cli_queryset
     from archivebox.misc.jsonl import read_stdin
@@ -86,6 +93,6 @@ def delete_records[T: Model](model: type[T], *, yes: bool, dry_run: bool, previe
         return 1
 
     # Django's total also includes cascaded files and results.
-    _, deleted = rows.delete()
+    _, deleted = delete(rows) if delete else rows.delete()
     rprint(f"[green]Deleted {deleted.get(model._meta.label, 0)} {name}s[/green]", file=sys.stderr)
     return 0
