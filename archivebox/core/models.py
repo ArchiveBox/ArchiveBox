@@ -1221,6 +1221,12 @@ class SnapshotQuerySet(PagedQuerySet):
                 ),
             )
             partial = getattr(queryset, "search_partial", False)
+        elif filter_type == "tag" and len(filter_patterns) > 1 and "tag" not in (kwargs.get("sort") or ""):
+            # Joining the tags would return a snapshot once for each matching tag and
+            # use up --limit. Match IDs instead of using distinct(), which would compare
+            # whole rows, including the crawl's URL list. Sorting by tag needs the join.
+            matching = self.model.objects.using(self.db).filter(tags__name__in=filter_patterns)
+            queryset = queryset.filter(pk__in=matching.values("pk"))
         elif filter_patterns:
             queryset = queryset.filter_by_patterns(list(filter_patterns), filter_type)
 
