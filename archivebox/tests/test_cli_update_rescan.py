@@ -305,10 +305,16 @@ def test_index_only_uses_local_index_and_preserves_captures(initialized_archive,
             article.parent.mkdir(parents=True)
             article.write_text("Cranberry")
         before = list(Snapshot.objects.order_by("pk").values())
-    run_archivebox_cmd(["update", "--index-only", urls[0]], cwd=initialized_archive, env=env, check=True)
+    # Select literal URLs without asking the index we are about to build.
+    run_archivebox_cmd(["update", "--index-only", "--filter-type=exact", urls[0]], cwd=initialized_archive, env=env, check=True)
     for snapshot in snapshots:
         (snapshot.output_dir / "readability" / "article.txt").write_text("Pomegranate")
-    run_archivebox_cmd(["update", "--index-only", "--reverse", "--batch-size=1", *urls[:2]], cwd=initialized_archive, env=env, check=True)
+    run_archivebox_cmd(
+        ["update", "--index-only", "--filter-type=exact", "--reverse", "--batch-size=1", *urls[:2]],
+        cwd=initialized_archive,
+        env=env,
+        check=True,
+    )
     with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
         assert db.execute("SELECT url FROM search_index WHERE search_index MATCH 'cranberry'").fetchall() == [(urls[0],)]
         assert db.execute("SELECT url FROM search_index WHERE search_index MATCH 'pomegranate'").fetchall() == [(urls[1],)]
@@ -701,8 +707,17 @@ def test_index_only_reports_owned_failure_after_finishing_remaining_batches(init
             article.parent.mkdir(parents=True)
             article.write_text("Stored local fixture text for the real SQLite index hook.")
 
-    result = run_archivebox_cmd(
+    # A query cannot safely select a partial result from a broken index.
+    # Exact URLs can still reach the indexer and report its actual failure.
+    incomplete = run_archivebox_cmd(
         ["update", "--index-only", "--batch-size=1", failed.url, empty.url],
+        cwd=initialized_archive,
+        env=env,
+    )
+    assert incomplete.returncode == 2, incomplete.stdout + incomplete.stderr
+    assert "Search incomplete. Refusing to update a partial selection." in incomplete.stderr
+    result = run_archivebox_cmd(
+        ["update", "--index-only", "--filter-type=exact", "--batch-size=1", failed.url, empty.url],
         cwd=initialized_archive,
         env=env,
     )
