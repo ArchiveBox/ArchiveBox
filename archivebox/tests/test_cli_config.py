@@ -9,7 +9,7 @@ import os
 import sqlite3
 from configparser import BasicInterpolation
 from archivebox.tests.conftest import run_archivebox_cmd, run_python_cwd
-from django_abxconfig.configset import CaseConfigParser, read_ini_config
+from django_abx_config.configset import CaseConfigParser, read_ini_config
 import pytest
 
 
@@ -32,7 +32,7 @@ def test_file_config_written_before_django_is_reconciled_at_startup(initialized_
         """
 from django.apps import apps
 from archivebox.config.collection import write_config_file
-from django_abxconfig.configset import read_ini_config
+from django_abx_config.configset import read_ini_config
 from archivebox.config import CONSTANTS
 assert not apps.ready
 write_config_file({"TIMEOUT": "137"})

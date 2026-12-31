@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from archivebox.config.constants import CONSTANTS
-from django_abxconfig.configset import CaseConfigParser, decode_config_inputs, read_ini_config, render_config_file_content
+from django_abx_config.configset import CaseConfigParser, decode_config_inputs, read_ini_config, render_config_file_content
 from archivebox.misc.logging import AttrDict
 
 

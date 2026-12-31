@@ -14,7 +14,7 @@ from typing import Any, ClassVar, Literal
 from urllib.parse import urlparse
 
 from django_abx_plugins.config import build_config_model
-from django_abxconfig.configset import BaseConfigSet
+from django_abx_config.configset import BaseConfigSet
 from django_url_rules.filters import compile_url_patterns
 from pydantic import ConfigDict, Field, PrivateAttr, TypeAdapter, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict

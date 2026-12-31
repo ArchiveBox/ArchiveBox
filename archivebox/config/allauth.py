@@ -4,7 +4,7 @@ from typing import Literal, Self
 
 from pydantic import Field, PrivateAttr, model_validator
 
-from django_abxconfig.configset import BaseConfigSet
+from django_abx_config.configset import BaseConfigSet
 
 
 class AllauthConfig(BaseConfigSet):

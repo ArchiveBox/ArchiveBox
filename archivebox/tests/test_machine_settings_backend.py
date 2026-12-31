@@ -44,7 +44,7 @@ def test_machine_config_mirror_uses_section_metadata(initialized_archive):
 import sys
 import django
 django.setup()
-from django_abxconfig.configset import CaseConfigParser
+from django_abx_config.configset import CaseConfigParser
 from archivebox.config.constants import CONSTANTS
 from archivebox.machine.models import Machine
 
@@ -144,7 +144,7 @@ django.setup()
 from django.db import transaction
 from archivebox.config.collection import ConfigMirrorError
 from archivebox.config.constants import CONSTANTS
-from django_abxconfig.configset import read_ini_config
+from django_abx_config.configset import read_ini_config
 from archivebox.machine.models import Machine
 
 machine = Machine.current()
