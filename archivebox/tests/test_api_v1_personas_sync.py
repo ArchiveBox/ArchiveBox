@@ -72,6 +72,7 @@ def test_extension_updates_plugin_cookies_on_next_snapshot(client, api_headers, 
 def test_sync_persona_settings_reach_runtime_and_explicit_clearing(client, api_headers):
     from archivebox.config.common import get_config
     from archivebox.personas.models import Persona
+    from archivebox.plugins.discovery import get_plugin_config_resolver
 
     payload = {
         "extension_persona_id": "runtime-settings",
@@ -91,10 +92,11 @@ def test_sync_persona_settings_reach_runtime_and_explicit_clearing(client, api_h
     response = api_client_request(client, "post", "/api/v1/personas/sync", payload=payload, headers=api_headers)
     assert response.status_code == 200, response.content
     persona = Persona.objects.get(pk=response.json()["persona"]["id"])
+    overrides = {key for key, prop in get_plugin_config_resolver().properties.items() if prop.get("x-fallback") == "USER_AGENT"}
+    assert overrides
+    user_agents = {"USER_AGENT", *overrides}
     expected = {
-        "USER_AGENT": "PersonaBrowser/1.0",
-        "CHROME_USER_AGENT": "PersonaBrowser/1.0",
-        "WGET_USER_AGENT": "PersonaBrowser/1.0",
+        **dict.fromkeys(user_agents, payload["settings"]["user_agent"]),
         "CHROME_RESOLUTION": "1100,750",
         "BROWSER_DEVICE_SCALE_FACTOR": 2,
         "BROWSER_LANGUAGE": "fr-FR",
@@ -131,7 +133,8 @@ def test_sync_persona_settings_reach_runtime_and_explicit_clearing(client, api_h
     assert config["BROWSER_USER_AGENT_METADATA"] == {}
     assert config["BROWSER_GEOLOCATION"] == {}
     assert config["BROWSER_DEVICE_SCALE_FACTOR"] == 1
-    assert config["CHROME_USER_AGENT"] == "PersonaBrowser/1.0"
+    for key in user_agents:
+        assert config[key] == "PersonaBrowser/1.0"
 
     payload["settings"] = {"user_agent": ""}
     response = api_client_request(client, "post", "/api/v1/personas/sync", payload=payload, headers=api_headers)
@@ -139,7 +142,7 @@ def test_sync_persona_settings_reach_runtime_and_explicit_clearing(client, api_h
     persona.refresh_from_db()
     assert persona.config is not None
     config = get_config(persona=persona).model_dump(mode="json")
-    for key in ("USER_AGENT", "CHROME_USER_AGENT", "WGET_USER_AGENT"):
+    for key in user_agents:
         assert persona.config[key] == config[key] == ""
 
 
