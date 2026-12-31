@@ -307,8 +307,13 @@ class TestArchiveResultAdminListView:
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 for plugin in plugins:
                     cell = page.locator("td.field-plugin_with_icon").filter(has=page.get_by_text(plugin, exact=True))
-                    icon = cell.locator(".abx-output-icon").bounding_box()
-                    name = cell.locator("code").bounding_box()
+                    # A live progress update can move the whole row between
+                    # Playwright calls. Measure both centres in the same frame.
+                    icon, name = cell.evaluate(
+                        """cell => ['.abx-output-icon', 'code'].map(selector =>
+                            cell.querySelector(selector)?.getBoundingClientRect().toJSON()
+                        )""",
+                    )
                     assert icon is not None
                     assert name is not None
                     assert abs(icon["y"] + icon["height"] / 2 - name["y"] - name["height"] / 2) < 2
