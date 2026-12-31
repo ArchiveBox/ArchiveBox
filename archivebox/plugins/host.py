@@ -68,6 +68,8 @@ PROCESS_RECORD_FIELDS = (
     "started_at",
     "ended_at",
     "exit_code",
+    "archiveresult__id",
+    "archiveresult__start_ts",
     "archiveresult__plugin",
     "archiveresult__snapshot__url",
     "archiveresult__snapshot_id",
@@ -881,7 +883,7 @@ class ArchiveBoxHost:
         # this to the aggregate too, since recent starts include all statuses.
         deadline = Q(retry_at__gt=now, status=ArchiveResult.StatusChoices.FAILED, output_json__has_key="retry_at")
         query = ArchiveResult.objects.filter(recent | deadline, process_id__isnull=False).order_by().values_list(*fields)
-        # The bandwidth reader runs outside Django's request lifecycle. Close
+        # The background reader runs outside Django's request lifecycle. Close
         # its own connection after materializing the batch, never the UI's.
         try:
             # A background sample can outlive the scheduling pass that requested
@@ -977,7 +979,96 @@ class ArchiveBoxHost:
         page["output_dirs"] = self._snapshot_output_dirs({row["archiveresult__snapshot_id"] for row in page["records"]})
         return page
 
-    def bandwidth_groups(self, request, *, before=None, limit=256):
+    @staticmethod
+    def _result_history(request, before, since, *, starts=False):
+        from archivebox.core.models import ArchiveResult
+
+        require_superuser(request)
+        results = ArchiveResult.objects.all()
+        if starts:
+            # Admission counts real hook starts only. A URL filter decision
+            # can have a result but never launches a process.
+            results = results.filter(start_ts__isnull=False, process__isnull=False)
+        if since:
+            results = results.filter(start_ts__gt=since)
+        if since or starts:
+            # Use the existing (start_ts, id) index. A snapshot can have many
+            # results with identical timestamps, so time alone isn't a cursor.
+            results = results.order_by("-start_ts", "-pk")
+            if before:
+                key = UUID(before)
+                start = ArchiveResult.objects.filter(pk=key).values_list("start_ts", flat=True).first()
+                if start is None:
+                    raise ValueError("Invalid result cursor")
+                results = results.filter(start_ts__lte=start).exclude(start_ts=start, pk__gte=key)
+        else:
+            # Imported output may have neither a start timestamp nor a process.
+            results = results.order_by("-pk")
+            if before:
+                results = results.filter(pk__lt=UUID(before))
+        return results
+
+    def hook_start_history(self, request, *, before=None, since=None, limit=2048):
+        """Ordered hook starts, grouped by the same public IP and site as admission."""
+        from archivebox.core.domain_grouping import domain_label_from_key
+
+        limit = min(max(limit, 1), 2048)
+        results = self._result_history(request, before, since, starts=True)
+        rows = list(results.values_list("pk", "start_ts", "process__iface__ip_public", "snapshot__reversed_domain")[: limit + 1])
+        domains = {key: domain_label_from_key(key) for key in {row[3] for row in rows} if key}
+        return {
+            "starts": [(start.timestamp(), ip or "", domains[key]) for _, start, ip, key in rows[:limit] if key],
+            "cursor": str(rows[limit - 1][0]) if len(rows) > limit else None,
+        }
+
+    def archive_result_sizes(self, request, *, before=None, since=None, limit=2048):
+        """Page saved output and timing independently of process and log retention."""
+        from django.db.models.functions import Substr
+
+        from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
+
+        limit = min(max(limit, 1), 2048)
+        results = self._result_history(request, before, since)
+        # Bound work even for pages of skipped hooks. Read each label once,
+        # not once for every result in a crawl.
+        rows = list(
+            results.values_list(
+                "pk",
+                "start_ts",
+                "snapshot__crawl_id",
+                "plugin",
+                "output_size",
+                "snapshot_id",
+                "end_ts",
+                "hook_name",
+                "process_id",
+            )[: limit + 1],
+        )
+        sizes, activity, crawls = [], [], set()
+        for pk, start, crawl, plugin, size, snapshot, end, hook, process in rows[:limit]:
+            if not plugin or not (size or process):
+                continue
+            crawls.add(crawl)
+            stamp = start.timestamp() if start else 0
+            if size:
+                sizes.append((str(pk), stamp, str(crawl), plugin, size))
+            if start or size:
+                elapsed = max(0, (end - start).total_seconds()) if start and end and ".bg." not in (hook or "") else 0
+                activity.append((str(pk), stamp, str(crawl), plugin, str(snapshot), elapsed))
+        # Crawl input may contain a long list of URLs. Only the first line
+        # is useful for distinguishing otherwise identical command labels.
+        labels = Crawl.objects.filter(pk__in=crawls).order_by().values_list("pk", "label", Substr("urls", 1, 256))
+        snapshots = Snapshot.objects.filter(pk__in={row[4] for row in activity}).order_by().values_list("pk", "url")
+        return {
+            "snapshots": {str(pk): url for pk, url in snapshots},
+            "sizes": sizes,
+            "activity": activity,
+            "labels": {str(pk): (label, (urls or "").partition("\n")[0]) for pk, label, urls in labels},
+            "cursor": str(rows[limit - 1][0]) if len(rows) > limit else None,
+        }
+
+    def process_groups(self, request, *, before=None, limit=256):
         """Page the collection's crawl, plugin, and interface identities."""
         from archivebox.core.models import ArchiveResult
         from archivebox.crawls.models import Crawl

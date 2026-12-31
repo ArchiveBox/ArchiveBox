@@ -96,6 +96,54 @@ def test_visualizations_are_registered_private_and_self_contained(admin_client):
     assert all(interface["rx"] >= 0 and interface["tx"] >= 0 for interface in telemetry.json()["interfaces"])
 
 
+def test_bandwidth_disk_history_without_processes(admin_client, crawl):
+    from datetime import timedelta
+    from pathlib import Path
+
+    from django.utils import timezone
+    from archivebox.core.models import ArchiveResult
+    from archivebox.plugins.host import host
+
+    # Saved outputs outlive the processes that created them. Equal timestamps
+    # must also survive a page boundary without repeating the previous result.
+    start = timezone.now() - timedelta(hours=2)
+    icon = Path(__file__).parents[1] / "templates/static/favicon.ico"
+    results = []
+    for url in ("https://archivebox.io/", "https://archivebox.io/robots.txt"):
+        snapshot = Snapshot.objects.create(crawl=crawl, url=url)
+        path = snapshot.output_dir / "favicon/favicon.ico"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(icon.read_bytes())
+        result = ArchiveResult.objects.create(
+            snapshot=snapshot,
+            plugin="favicon",
+            status="succeeded",
+            output_str=path.name,
+            output_size=path.stat().st_size,
+            start_ts=start,
+        )
+        results.append((str(result.pk), start.timestamp(), str(crawl.pk), result.plugin, result.output_size))
+    results.sort(reverse=True)
+    endpoint = "/admin/bandwidth/data/"
+    params = {"source": "disk", "history": "", "range": "24h"}
+    response = admin_client.get(endpoint, params, HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["sizes"] == [list(row) for row in results]
+    assert [row[:4] for row in data["activity"]] == [list(row[:4]) for row in results]
+    assert set(data["snapshots"].values()) == {"https://archivebox.io/", "https://archivebox.io/robots.txt"}
+    # Retained files count toward disk, but cannot consume request budgets.
+    starts = admin_client.get(endpoint, {**params, "source": "starts"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert starts.json() == {"starts": [], "cursor": None}
+    assert admin_client.get(endpoint, {**params, "history": "bad"}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
+    assert admin_client.get(endpoint, {**params, "range": "1h"}, HTTP_HOST=ADMIN_TEST_HOST).json()["sizes"] == []
+    since = timezone.now() - timedelta(days=1)
+    first = host.archive_result_sizes(response.wsgi_request, since=since, limit=1)
+    assert first["sizes"] == results[:1] and first["cursor"] == results[0][0]
+    last = host.archive_result_sizes(response.wsgi_request, since=since, before=first["cursor"], limit=1)
+    assert last["sizes"] == results[1:] and last["cursor"] is None
+
+
 def test_graph_stream_counts_every_capture_once(admin_client, crawl):
     parent = Snapshot.objects.create(crawl=crawl, url="https://news.google.co.uk/stream")
     Snapshot.objects.create(crawl=crawl, url="https://amazon.com/stream", parent_snapshot=parent)
