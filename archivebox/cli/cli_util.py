@@ -7,6 +7,12 @@ extracted to avoid code duplication.
 
 __package__ = "archivebox.cli"
 
+import sys
+from collections.abc import Callable
+
+from django.db.models import Model
+from rich import print as rprint
+
 
 def apply_filters(queryset, filter_kwargs: dict, limit: int | None = None):
     """
@@ -42,3 +48,44 @@ def apply_filters(queryset, filter_kwargs: dict, limit: int | None = None):
         queryset = queryset[:limit]
 
     return queryset
+
+
+def delete_records[T: Model](model: type[T], *, yes: bool, dry_run: bool, preview: Callable[[T], str]) -> int:
+    """Delete the selected crawl or snapshot rows after CLI confirmation."""
+    from archivebox.cli import cli_action_queryset, cli_queryset
+    from archivebox.misc.jsonl import read_stdin
+
+    name = model._meta.model_name
+    ids = []
+    has_records = False
+    for record in read_stdin():
+        has_records = True
+        if pk := record.get("id"):
+            ids.append(pk)
+
+    if not has_records:
+        rprint("[yellow]No records provided via stdin[/yellow]", file=sys.stderr)
+        return 1
+    if not ids:
+        rprint(f"[yellow]No valid {name} IDs in input[/yellow]", file=sys.stderr)
+        return 1
+
+    # Preview and deletion must honor the same per-user permissions.
+    rows = cli_action_queryset(cli_queryset(model).filter(pk__in=ids), "delete")
+    count = rows.count()
+    if not count:
+        rprint(f"[yellow]No matching {name}s found[/yellow]", file=sys.stderr)
+        return 0
+    if dry_run:
+        rprint(f"[yellow]Would delete {count} {name}s (dry run)[/yellow]", file=sys.stderr)
+        for row in rows:
+            rprint(f"  [dim]{row.pk}[/dim] {preview(row)}", file=sys.stderr)
+        return 0
+    if not yes:
+        rprint("[red]Use --yes to confirm deletion[/red]", file=sys.stderr)
+        return 1
+
+    # Django's total also includes cascaded files and results.
+    _, deleted = rows.delete()
+    rprint(f"[green]Deleted {deleted.get(model._meta.label, 0)} {name}s[/green]", file=sys.stderr)
+    return 0

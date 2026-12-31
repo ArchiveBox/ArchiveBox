@@ -38,7 +38,7 @@ from collections.abc import Iterable
 
 import rich_click as click
 
-from archivebox.cli import cli_action_queryset, cli_action_record, cli_queryset, get_cli_user_pk, require_cli_add
+from archivebox.cli import cli_action_record, cli_queryset, get_cli_user_pk, require_cli_add
 from rich import print as rprint
 
 from archivebox.cli.cli_util import apply_filters
@@ -292,60 +292,6 @@ def update_crawls(
 
 
 # =============================================================================
-# DELETE
-# =============================================================================
-
-
-def delete_crawls(yes: bool = False, dry_run: bool = False) -> int:
-    """
-    Delete Crawls from stdin JSONL.
-
-    Requires --yes flag to confirm deletion.
-
-    Exit codes:
-        0: Success
-        1: No input or missing --yes flag
-    """
-    from archivebox.misc.jsonl import read_stdin
-    from archivebox.crawls.models import Crawl
-
-    records = list(read_stdin())
-    if not records:
-        rprint("[yellow]No records provided via stdin[/yellow]", file=sys.stderr)
-        return 1
-
-    crawl_ids = [r.get("id") for r in records if r.get("id")]
-
-    if not crawl_ids:
-        rprint("[yellow]No valid crawl IDs in input[/yellow]", file=sys.stderr)
-        return 1
-
-    crawls = cli_action_queryset(cli_queryset(Crawl).filter(id__in=crawl_ids), "delete")
-    count = crawls.count()
-
-    if count == 0:
-        rprint("[yellow]No matching crawls found[/yellow]", file=sys.stderr)
-        return 0
-
-    if dry_run:
-        rprint(f"[yellow]Would delete {count} crawls (dry run)[/yellow]", file=sys.stderr)
-        for crawl in crawls:
-            url_preview = crawl.urls[:50].replace("\n", " ")
-            rprint(f"  [dim]{crawl.id}[/dim] {url_preview}...", file=sys.stderr)
-        return 0
-
-    if not yes:
-        rprint("[red]Use --yes to confirm deletion[/red]", file=sys.stderr)
-        return 1
-
-    # Django's total includes cascaded rows such as files and results.
-    _, deleted = crawls.delete()
-    deleted_count = deleted.get(Crawl._meta.label, 0)
-    rprint(f"[green]Deleted {deleted_count} crawls[/green]", file=sys.stderr)
-    return 0
-
-
-# =============================================================================
 # CLI Commands
 # =============================================================================
 
@@ -402,7 +348,10 @@ def update_cmd(status: str | None, max_depth: int | None):
 @click.option("--dry-run", is_flag=True, help="Show what would be deleted")
 def delete_cmd(yes: bool, dry_run: bool):
     """Delete Crawls from stdin JSONL."""
-    sys.exit(delete_crawls(yes=yes, dry_run=dry_run))
+    from archivebox.cli.cli_util import delete_records
+    from archivebox.crawls.models import Crawl
+
+    sys.exit(delete_records(Crawl, yes=yes, dry_run=dry_run, preview=lambda row: row.urls[:50].replace("\n", " ") + "..."))
 
 
 @main.command("transfer-owner", hidden=True)

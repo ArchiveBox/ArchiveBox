@@ -461,7 +461,11 @@ def test_cli_user_selects_visible_snapshots_before_writes(initialized_archive):
     assert updated.stderr.count("inadequate permissions") == 1
     assert "skipped 3 rows" in updated.stderr
     with use_archivebox_db(initialized_archive):
-        assert Snapshot.objects.get(tags__name="python").url == urls[1]
+        assert Snapshot.objects.get(tags__name="python", tags__created_by=reader).url == urls[1]
+
+    preview = run("snapshot", "delete", "--user=reader", "--dry-run", input=records, check=True)
+    assert "skipped 3 rows" in preview.stderr
+    assert [url for url in urls if url in preview.stderr] == [urls[1]]
 
     for username in ("", "missing"):
         invalid = run("remove", "--yes", f"--user={username}", "-f", "query", "tag:docs")
