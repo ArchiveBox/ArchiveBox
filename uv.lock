@@ -144,7 +144,7 @@ wheels = [
 
 [[package]]
 name = "archivebox"
-version = "1.0.0rc234"
+version = "1.0.0rc235"
 source = { editable = "." }
 dependencies = [
     { name = "abx-dl" },
