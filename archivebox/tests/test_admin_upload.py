@@ -206,6 +206,7 @@ def test_upload_browser_and_native_parser(initialized_archive, browser_runtime, 
         cli_env,
         create_admin_and_token,
         get_free_port,
+        run_archivebox_cmd,
         run_queued_crawls,
         start_archivebox_server,
         stop_server,
@@ -218,6 +219,8 @@ def test_upload_browser_and_native_parser(initialized_archive, browser_runtime, 
     files = write_import_format_files(tmp_path)
     port = get_free_port()
     env = cli_env(server=True, port=port, overrides=IMPORT_FORMAT_ENV)
+    # Parsing precedes crawl setup, so an empty collection needs its import tools explicitly installed.
+    run_archivebox_cmd(["install", *env["PLUGINS"].split(",")], cwd=initialized_archive, env=env, check=True, timeout=180)
     create_admin_and_token(initialized_archive)
     try:
         start_archivebox_server(initialized_archive, port=port, env=env)

@@ -106,6 +106,8 @@ def test_add_stdin_import_formats_preserve_metadata_and_crawl_inner_urls(initial
     import_files = write_import_format_files(initialized_archive)
     expected_urls = {case["url"] for case in IMPORT_FORMAT_EXPECTATIONS.values()}
     env = cli_env(overrides=IMPORT_FORMAT_ENV)
+    # Parsing precedes crawl setup, so an empty collection needs its import tools explicitly installed.
+    run_archivebox_cmd(["install", *env["PLUGINS"].split(",")], cwd=initialized_archive, env=env, check=True, timeout=180)
 
     for import_path in import_files.values():
         source_text = import_path.read_text(encoding="utf-8")
