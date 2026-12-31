@@ -320,29 +320,66 @@ def test_queued_binary_resolution_coalesces_identical_installation(initialized_a
         assert Binary.objects.filter(name="archivebox").count() == len(other_identities) + 1
 
 
-@pytest.mark.parametrize("crawl", [False, True])
-@pytest.mark.parametrize("auto_install", [None, False])
-def test_missing_binary_lookup_does_not_queue_an_install(initialized_archive, crawl, auto_install):
-    from abxpkg.binary_service import BinaryRequestEvent
-    from archivebox.services import create_bus, register_services
+def test_missing_binary_lookup_does_not_queue_an_install(initialized_archive, hermetic_lib_dir):
+    # Use the same public resolver as "archivebox version" with the collection's
+    # binary services so a lookup also exercises DB projection and shutdown.
+    script = """
+import asyncio
+from abx_dl.dependencies import resolve_binary_requests
+from archivebox.plugins.discovery import get_plugin_catalog
+from archivebox.services.binary_service import binary_config, binary_services
 
-    async def lookup():
-        bus = create_bus(name=f"test_binary_lookup_{uuid.uuid4().hex[:8]}")
-        _, binaries, _ = register_services(bus, crawl=crawl, lib_dir=initialized_archive / "lib")
-        try:
-            # The real python3 executable cannot satisfy a Python 2 version limit.
-            request = BinaryRequestEvent(name="python3", binproviders="env", max_version="2.7.18", auto_install=auto_install)
-            await bus.emit(request).now()
-            await bus.wait_until_idle()
-            await binaries.flush_missing_finalizers()
-            await request.event_results_list(raise_if_none=False)
-        finally:
-            await bus.destroy(clear=False)
+async def lookup():
+    config, _ = await binary_config()
+    async with binary_services("ArchiveBoxVersionBinaryCheck", 60, config, get_plugin_catalog()) as (bus, _):
+        specs = {"python3": {"name": "python3", "binproviders": "env", "max_version": "2.7.18"}}
+        print(await resolve_binary_requests(bus, specs))
 
+asyncio.run(lookup())
+"""
+    result = run_archivebox_cmd(
+        ["shell", "-c", script],
+        cwd=initialized_archive,
+        env=_runtime_env(initialized_archive, lib_dir=hermetic_lib_dir),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "{'python3': None}" in result.stdout.splitlines()
     with use_archivebox_db(initialized_archive):
-        asyncio.run(lookup())
         assert not Binary.objects.filter(name="python3").exists()
         assert not Process.objects.filter(process_type=Process.TypeChoices.BINARY).exists()
+
+
+def test_missing_binary_lookup_during_crawl(initialized_archive, recursive_test_site, hermetic_lib_dir):
+    from archivebox.core.models import Snapshot
+    from archivebox.tests.conftest import cli_env
+
+    env = cli_env(wget=True, ABXPKG_LIB_DIR=str(hermetic_lib_dir))
+    queued = run_archivebox_cmd(["add", "--bg", "--plugins=wget", recursive_test_site["root_url"]], cwd=initialized_archive, env=env)
+    assert queued.returncode == 0, queued.stderr
+    # A subscriber can probe an optional tool without opting in to installation.
+    # The version limit must also miss on hosts with HTTPie installed.
+    script = """
+import asyncio
+from abx_dl.events import CrawlStartEvent
+from abxpkg.binary_service import BinaryRequestEvent
+from archivebox.crawls.models import Crawl
+from archivebox.workers.runner import CrawlRunner
+
+async def lookup(event: CrawlStartEvent):
+    request = await event.emit(BinaryRequestEvent(name="httpie", binproviders="env", max_version="0.0.1")).now()
+    print(request.name, await request.event_results_list(raise_if_none=False))
+
+runner = CrawlRunner(Crawl.objects.get(), show_progress=False)
+runner.bus.on(CrawlStartEvent, lookup)
+asyncio.run(runner.run())
+"""
+    result = run_archivebox_cmd(["shell", "-c", script], cwd=initialized_archive, env=env, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "httpie []" in result.stdout.splitlines()
+    with use_archivebox_db(initialized_archive):
+        assert Snapshot.objects.filter(archiveresult__plugin="wget", archiveresult__status="succeeded").exists()
+        assert not Binary.objects.filter(name="httpie").exists()
+        assert not Process.objects.filter(process_type=Process.TypeChoices.BINARY, cmd__2="--name=httpie").exists()
 
 
 def test_hook_cache_preserves_python_virtualenv_path(initialized_archive):
