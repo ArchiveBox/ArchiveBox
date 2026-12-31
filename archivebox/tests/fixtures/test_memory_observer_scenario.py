@@ -8,7 +8,7 @@ import mmap
 import os
 import sys
 import time
-from archivebox.workers.memory_observer import MemoryObserver, thread_categories
+from archivebox.workers.memory_observer import MemoryObserver
 
 
 def main():
@@ -85,7 +85,7 @@ def main():
         assert output.getvalue().count("worker_memory_unavailable") == 1
         assert "worker_memory_growth" not in output.getvalue()
     else:
-        assert set(thread_categories()) == {"replay", "search", "export", "render", "database", "view", "plugin", "other", "unobserved"}
+        assert set(MemoryObserver.thread_activity()[0]) == {"replay", "search", "export", "render", "database", "view", "plugin", "other", "unobserved"}
     print(json.dumps({"mode": mode, "elapsed_s": time.monotonic() - start, "logs": output.getvalue()}))
 
 

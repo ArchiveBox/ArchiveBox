@@ -115,7 +115,7 @@ def transaction_on_commit_task_handler(hook: Callable[..., None], **kwargs: Any)
 
 def deliver_webhooks(instance, data, method, *, metadata=None, subscriptions=None, payload=None):
     from archivebox.api.webhook_actions import execute_actions
-    from archivebox.crawls.locks import after_lifecycle_locks
+    from django_model_workers.claims import after_lifecycle_locks
 
     metadata = metadata or {}
     # The package's lookup table knows CRUD/M2M aliases. Additional lifecycle

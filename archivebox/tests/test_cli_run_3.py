@@ -1286,7 +1286,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         Snapshot.objects.create(url="https://blog.sweeting.me", crawl=crawl, status=Snapshot.StatusChoices.QUEUED, retry_at=future)
 
         runner = CrawlRunner(crawl, selected_plugins=[])
-        runner.finalize_run_state()
+        runner.crawl_service.release()
 
         crawl.refresh_from_db()
         assert crawl.status == Crawl.StatusChoices.QUEUED
@@ -1332,7 +1332,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         from archivebox.base_models.models import get_or_create_system_user_pk
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
-        from archivebox.workers.runner import _higher_priority_crawl_waiting
+        from archivebox.crawls.base_algorithm import queue_policy
 
         # Recovery unlocks an interrupted capture with retry_at=now. Queued
         # children keep their original (older) retry_at, so retry_at order
@@ -1365,12 +1365,12 @@ class TestRecoverOrchestratorStateRedFailureModes:
 
         # A running crawl keeps its browser; the interrupted capture resumes
         # first once the outer scheduler picks work (oldest STARTED first).
-        assert _higher_priority_crawl_waiting(str(running.id), []) is False
-        assert _higher_priority_crawl_waiting(str(interrupted.id), []) is False
-        from archivebox.workers.runner import _first_due_id
+        assert queue_policy().higher_priority(str(running.id), []) is False
+        assert queue_policy().higher_priority(str(interrupted.id), []) is False
+        from archivebox.crawls.base_algorithm import queue_policy
 
         due_started = Snapshot.objects.filter(retry_at__lte=timezone.now(), status=Snapshot.StatusChoices.STARTED)
-        assert _first_due_id(due_started) == Snapshot.objects.get(crawl=interrupted).id
+        assert queue_policy().select(due_started) == Snapshot.objects.get(crawl=interrupted).id
 
     def test_newest_queued_crawl_preempts_older_without_reversing_its_urls(self):
         from datetime import timedelta
@@ -1380,7 +1380,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         from archivebox.base_models.models import get_or_create_system_user_pk
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
-        from archivebox.workers.runner import _higher_priority_crawl_waiting, _next_queued_crawl_snapshot_id
+        from archivebox.crawls.base_algorithm import queue_policy
 
         # Newest-first picks which submission goes next; it must not also
         # reverse an imported URL list so its last line is captured first.
@@ -1418,9 +1418,9 @@ class TestRecoverOrchestratorStateRedFailureModes:
             crawl__status__in=Crawl.RUNNABLE_STATES,
             status__in=Snapshot.RUNNABLE_STATES,
         )
-        assert _next_queued_crawl_snapshot_id(active_snapshots) == first.id
-        assert _higher_priority_crawl_waiting(str(older.id), []) is True
-        assert _higher_priority_crawl_waiting(str(imported.id), []) is False
+        assert queue_policy().next_task(active_snapshots) == first.id
+        assert queue_policy().higher_priority(str(older.id), []) is True
+        assert queue_policy().higher_priority(str(imported.id), []) is False
 
     def test_running_crawl_does_not_yield_to_older_backlog_of_another_started_crawl(self):
         from datetime import timedelta
@@ -1430,7 +1430,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         from archivebox.base_models.models import get_or_create_system_user_pk
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
-        from archivebox.workers.runner import _higher_priority_crawl_waiting
+        from archivebox.crawls.base_algorithm import queue_policy
 
         now = timezone.now()
         running = Crawl.objects.create(
@@ -1458,7 +1458,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
             retry_at=now - timedelta(hours=8),
         )
 
-        assert _higher_priority_crawl_waiting(str(running.id), []) is False
+        assert queue_policy().higher_priority(str(running.id), []) is False
 
     def test_crawl_cancel_seals_started_children_and_preserves_unattempted_urls(self):
         from archivebox.workers.models import RETRY_AT_MAX

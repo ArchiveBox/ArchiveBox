@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from abx_dl.events import CrawlCleanupEvent, CrawlCompletedEvent, CrawlSetupEvent, CrawlStartEvent
 from abx_dl.services.base import BaseService
-from archivebox.crawls.locks import crawl_claim_lost
+from django_model_workers.claims import claim_lost
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
 
@@ -28,7 +28,7 @@ class CrawlService(BaseService):
     async def mark_active(self, event: CrawlSetupEvent | CrawlStartEvent | CrawlCleanupEvent) -> None:
         from archivebox.crawls.models import Crawl
 
-        if crawl_claim_lost():
+        if claim_lost():
             return
         # Cleanup releases the delay, but discovery can still add work. Only
         # the completion event can settle the crawl after that work is visible.
@@ -50,7 +50,7 @@ class CrawlService(BaseService):
 
         # Cancellation after a lost renewal can still emit completion events.
         # They must never seal or requeue the successor's crawl.
-        if crawl_claim_lost():
+        if claim_lost():
             return
         crawl = await Crawl.objects.aget(id=self.crawl_id)
         if event.error:
@@ -76,3 +76,63 @@ class CrawlService(BaseService):
             retry_at=None if is_finished else timezone.now(),
             modified_at=timezone.now(),
         )
+
+    def release(self) -> None:
+        from archivebox.crawls.models import Crawl
+        from archivebox.core.models import Snapshot
+
+        crawl = Crawl.objects.get(id=self.crawl_id)
+        if crawl.status == Crawl.StatusChoices.SEALED:
+            return
+        if crawl.is_paused:
+            return
+        # An empty/deduplicated intake never started an execution lifecycle.
+        # Retire that queue row without preparing a browser. For actual captures,
+        # only the CrawlCompleted projector may seal, never this shutdown path.
+        if not crawl.snapshot_set.exists():
+            if crawl.status != Crawl.StatusChoices.SEALED:
+                if crawl.status == Crawl.StatusChoices.STARTED:
+                    crawl.seal()
+                else:
+                    crawl.update_and_requeue(
+                        status=Crawl.StatusChoices.SEALED,
+                        retry_at=None,
+                    )
+            return
+        # This attempt is over. Keep the next child's deadline, including
+        # server cooldowns, instead of leaving the parent's processing lease.
+        remaining = crawl.snapshot_set.filter(status__in=Snapshot.OPEN_STATES)
+        next_retry = remaining.order_by("retry_at").values_list("retry_at", flat=True).first()
+        crawl.safe_update(
+            {"status": Crawl.StatusChoices.QUEUED, "retry_at": next_retry or timezone.now()},
+            extra_filter={"status": crawl.status, "retry_at": crawl.retry_at},
+            refresh=False,
+        )
+
+    def prepare(self, crawl) -> str:
+        from archivebox.api.webhook_events import emit_event
+
+        if crawl.status == crawl.StatusChoices.QUEUED:
+            emit_event(crawl, "BEFORE_QUEUE")
+            crawl.refresh_from_db()
+        urls = crawl.get_urls_list()
+        return urls[0] if urls else ""
+
+    def prepare_output(self, crawl) -> str:
+        from pathlib import Path
+        from django.conf import settings
+
+        # Crawl.output_dir no longer probes for pre-0.9.4 hyphenated dirs (it
+        # is read by request handlers). Link one into place before writing.
+        crawl.migrate_legacy_output_dir()
+        # Crawl hooks also overwrite their own indexes. Only this machine's
+        # existing upload checkpoint authorizes replacing those paths.
+        if "archive_remote" in settings.STORAGES:
+            from archivebox.storage.backends import archive_storage
+            from archivebox.storage.workers import checkpoint_path, prepare_rerun
+
+            if checkpoint_path(archive_storage(), crawl).is_file():
+                prepare_rerun(crawl)
+        directory = str(crawl.output_dir)
+        Path(directory).mkdir(parents=True, exist_ok=True)
+        return directory

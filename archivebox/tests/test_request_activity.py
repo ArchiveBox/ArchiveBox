@@ -10,7 +10,7 @@ from asgiref.testing import ApplicationCommunicator
 from django.core.handlers.asgi import ASGIHandler
 
 from archivebox.tests.test_replay_phase_timing import exchange, replay_scope
-from archivebox.workers.request_activity import RequestActivityObserver, request_activity
+from archivebox.workers.request_activity import request_stats
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -22,12 +22,12 @@ def test_real_request_lifetime(snapshot, ending, caplog):
         scope["headers"].append((b"invalid-private-marker", None))
 
     async def run():
-        client = ApplicationCommunicator(RequestActivityObserver(ASGIHandler()), scope)
+        client = ApplicationCommunicator(request_stats.observe(ASGIHandler()), scope)
         assert not client.future.done()
         # The real handler waits for the first HTTP body message.
         await asyncio.sleep(0)
-        assert sum(request_activity().values()) == 1
-        assert sum(v for k, v in request_activity().items() if k.endswith(".pending")) == 1
+        assert sum(request_stats.counts().values()) == 1
+        assert sum(v for k, v in request_stats.counts().items() if k.endswith(".pending")) == 1
         if ending == "cancel":
             client.future.cancel()
         elif ending == "disconnect":
@@ -39,11 +39,11 @@ def test_real_request_lifetime(snapshot, ending, caplog):
                 await client.wait(timeout=5)
         else:
             await client.wait(timeout=5)
-        assert sum(request_activity().values()) == 0
+        assert sum(request_stats.counts().values()) == 0
 
     asyncio.run(run())
     assert "pending_asgi" not in caplog.text  # No new per-request logging.
-    assert "private-marker" not in json.dumps(request_activity())
+    assert "private-marker" not in json.dumps(request_stats.counts())
 
 
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
@@ -51,12 +51,12 @@ def test_real_response_bytes_and_headers_unchanged(snapshot, method):
     scope = replay_scope(snapshot)
     scope["method"] = method
     plain = asyncio.run(exchange(ASGIHandler(), scope))
-    observed = asyncio.run(exchange(RequestActivityObserver(ASGIHandler()), scope))
+    observed = asyncio.run(exchange(request_stats.observe(ASGIHandler()), scope))
     # Existing replay Server-Timing measures separate executions.
     for messages in (plain, observed):
         messages[0]["headers"] = [(k, v) for k, v in messages[0]["headers"] if k.lower() != b"server-timing"]
     assert plain == observed
-    assert sum(request_activity().values()) == 0
+    assert sum(request_stats.counts().values()) == 0
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -74,11 +74,11 @@ def test_real_stream_send_backpressure_and_cleanup(snapshot, cancel):
                 await release.wait()
             messages.append(message)
 
-        task = asyncio.create_task(RequestActivityObserver(ASGIHandler())(scope, incoming.get, send))
+        task = asyncio.create_task(request_stats.observe(ASGIHandler())(scope, incoming.get, send))
         await incoming.put({"type": "http.request", "body": b"", "more_body": False})
         try:
             await asyncio.wait_for(entered.wait(), 5)
-            counters = request_activity()
+            counters = request_stats.counts()
             assert counters["snapshot_replay.body_started"] == 1
             assert sum(counters.values()) == 1
         finally:
@@ -89,7 +89,7 @@ def test_real_stream_send_backpressure_and_cleanup(snapshot, cancel):
             else:
                 release.set()
                 await asyncio.wait_for(task, 5)
-        assert sum(request_activity().values()) == 0
+        assert sum(request_stats.counts().values()) == 0
         if not cancel:
             assert b"".join(m.get("body", b"") for m in messages) == b"real replay bytes"
 
@@ -97,7 +97,7 @@ def test_real_stream_send_backpressure_and_cleanup(snapshot, cancel):
 
     def profile(frame, event, arg):
         if event == "call" and frame.f_code.co_name == "close" and frame.f_globals.get("__name__") == "django.http.response":
-            closed.append(request_activity())
+            closed.append(request_stats.counts())
 
     previous = threading.getprofile()
     threading.setprofile(profile)
@@ -120,9 +120,9 @@ def test_real_health_exchange_overhead(caplog):
         return time.perf_counter() - start
 
     plain = asyncio.run(measure(ASGIHandler()))
-    observed = asyncio.run(measure(RequestActivityObserver(ASGIHandler())))
+    observed = asyncio.run(measure(request_stats.observe(ASGIHandler())))
     print(f"Real health ASGI 100 exchanges: plain={plain:.6f}s observed={observed:.6f}s")
-    assert sum(request_activity().values()) == 0
+    assert sum(request_stats.counts().values()) == 0
     assert "pending_asgi" not in caplog.text
 
 
@@ -133,7 +133,7 @@ def test_real_progress_exact_route_activity(admin_client):
         messages = []
 
         async def send(message):
-            observations.append(request_activity())
+            observations.append(request_stats.counts())
             messages.append(message)
 
         scope = {
@@ -147,12 +147,12 @@ def test_real_progress_exact_route_activity(admin_client):
             ],
         }
         await incoming.put({"type": "http.request", "body": b"", "more_body": False})
-        await RequestActivityObserver(ASGIHandler())(scope, incoming.get, send)
+        await request_stats.observe(ASGIHandler())(scope, incoming.get, send)
         assert messages[0]["status"] == 200
         assert all(sum(row.values()) == 1 for row in observations)
         assert observations[0]["progress.response_started"] == 1
         assert observations[-1]["progress.body_started"] == 1
-        assert sum(request_activity().values()) == 0
+        assert sum(request_stats.counts().values()) == 0
 
     asyncio.run(run())
 
@@ -163,7 +163,7 @@ def test_real_admin_activity_samples_resolved_route_and_account_without_request_
 
     from archivebox.core.asgi import application
     from archivebox.tests.conftest import ADMIN_TEST_HOST
-    from archivebox.workers.request_activity import sampled_requests
+    from archivebox.workers.request_activity import request_stats
 
     client.force_login(admin_user)
     cookie = client.cookies[settings.SESSION_COOKIE_NAME].output(header="").strip()
@@ -183,7 +183,7 @@ def test_real_admin_activity_samples_resolved_route_and_account_without_request_
         async def send(message):
             if message["type"] == "http.response.start":
                 assert message["status"] == 200
-                rows = sampled_requests()
+                rows = request_stats.sampled_requests()
                 assert rows == [
                     {"route": "admin:core_snapshot_change", "method": "GET", "stage": "response_started", "actor": admin_user.pk},
                 ]
@@ -193,7 +193,7 @@ def test_real_admin_activity_samples_resolved_route_and_account_without_request_
                 assert cookie not in serialized
 
         await application(scope, incoming.get, send)
-        assert sampled_requests() == []
+        assert request_stats.sampled_requests() == []
 
     asyncio.run(run())
 
@@ -202,7 +202,7 @@ def test_bounded_request_sample_keeps_oldest_pending_and_releases_on_close(snaps
     from io import BytesIO
     from weakref import ref
 
-    from archivebox.workers.request_activity import _Activity, _KEY, bind_request_activity, sampled_requests
+    from archivebox.workers.request_activity import request_stats, _KEY
 
     scope = replay_scope(snapshot)
     handler = ASGIHandler()
@@ -210,12 +210,12 @@ def test_bounded_request_sample_keeps_oldest_pending_and_releases_on_close(snaps
     requests = []
 
     def enter(family, method="GET"):
-        activity = _Activity(family)
+        activity = request_stats.begin(family)
         active.append(activity)
         request, error = handler.create_request({**scope, _KEY: activity, "method": method}, BytesIO())
         assert error is None
         requests.append(request)
-        bind_request_activity(request)
+        request_stats.bind(request)
         return activity
 
     try:
@@ -228,19 +228,19 @@ def test_bounded_request_sample_keeps_oldest_pending_and_releases_on_close(snaps
         for _ in range(4):
             enter("opencode")
 
-        rows = sampled_requests()
+        rows = request_stats.sampled_requests()
         assert len(rows) == 64
         assert rows[0] == {"route": "export", "method": "POST", "stage": "pending", "actor": None}
         assert rows[-1] == {"route": "search", "method": "GET", "stage": "pending", "actor": None}
         assert {row["route"] for row in rows} == {"export", "admin", "search"}
-        assert sum(request_activity().values()) == 69
+        assert sum(request_stats.counts().values()) == 69
 
         # This is a weak sample, even while an activity is still pending.
         oldest_request = ref(requests.pop(0))
         assert oldest_request() is None
-        assert all(row["route"] != "export" for row in sampled_requests())
+        assert all(row["route"] != "export" for row in request_stats.sampled_requests())
     finally:
         for activity in active:
             activity.close()
-    assert not sampled_requests()
-    assert sum(request_activity().values()) == 0
+    assert not request_stats.sampled_requests()
+    assert sum(request_stats.counts().values()) == 0

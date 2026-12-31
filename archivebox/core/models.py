@@ -1375,6 +1375,19 @@ class SnapshotManager(models.Manager.from_queryset(SnapshotQuerySet)):  # ty: ig
         return self.get_queryset().delete()
 
 
+def apply_explicit_status(row: "Crawl | Snapshot", status: str | None, *, when: datetime | None = None) -> None:
+    # Use the persisted state before assigning the requested status. A live
+    # owner may still need to stop writers, or a paused parent to wake children.
+    if status == row.StatusChoices.SEALED:
+        row.cancel()
+    elif status == row.StatusChoices.PAUSED:
+        row.pause()
+    elif status == row.StatusChoices.QUEUED and row.is_paused:
+        row.resume(when=when)
+    elif status in row.RUNNABLE_STATES:
+        row.update_and_requeue(status=status, retry_at=when or timezone.now())
+
+
 class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWithNotes, ModelWithHealthStats, ModelWithQueue):
     emoji: str = "📄"
     BROWSER_EXTENSION_UPLOAD_HOOK_NAME = "on_Snapshot__archivebox_browser_extension_upload"
@@ -1712,9 +1725,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # Keyset iteration advances past failed rows, attempting each only once.
         pending = queryset.paged_iterator(chunk_size=batch_size) if drain else list(queryset[:batch_size])
         from archivebox.workers.archive_jobs import (
-            advance_archive_progress,
-            archive_progress,
-            clear_archive_progress,
+            job_queue,
             pending_account_deletion,
         )
         from collections import Counter
@@ -1731,7 +1742,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             for user_id, count in accounts.items():
                 with suppress(DatabaseError):
                     if job := pending_account_deletion(user_id, queryset.db):
-                        advance_archive_progress(job, count)
+                        job_queue.advance(job, count)
             accounts.clear()
 
         # Count once, only after finding work. Throttle progress on large
@@ -1750,7 +1761,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                             if not counts["total"]:
                                 counts["total"] = cls.pending_deletions().count()
                             report_accounts()
-                            archive_progress(
+                            job_queue.report(
                                 cls.DELETING_STATE,
                                 counts,
                                 detail=cls.extract_domain_from_url(snapshot.url),
@@ -1766,9 +1777,9 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         if counts["total"]:
             report_accounts()
             if counts["done"] < counts["total"]:
-                archive_progress(cls.DELETING_STATE, counts, queued=True)
+                job_queue.report(cls.DELETING_STATE, counts, queued=True)
             else:
-                clear_archive_progress(cls.DELETING_STATE)
+                job_queue.clear(cls.DELETING_STATE)
 
     @classmethod
     def crawl_count_subquery(cls, *, status: str | None = None, outer_ref: str = "pk") -> QuerySet:
@@ -2093,6 +2104,19 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
             emit_event(self, "CAPTURE_COMPLETED")
         return updated == 1
+
+    def seal_running(self) -> None:
+        """Revoke a running attempt after the rule verified its outputs are idle."""
+        with transaction.atomic():
+            if self.status != Snapshot.StatusChoices.STARTED or not self.seal():
+                raise ValueError("Snapshot is no longer running.")
+            # A revoked lease can no longer publish a terminal result. Leave
+            # finished outputs intact and close only unfinished attempts.
+            self.archiveresult_set.filter(status=ArchiveResult.StatusChoices.STARTED).update(
+                status=ArchiveResult.StatusChoices.FAILED,
+                end_ts=self.modified_at,
+                modified_at=self.modified_at,
+            )
 
     def advance_lifecycle(self) -> bool:
         """Advance one explicit lifecycle step after the runner claims this row."""
@@ -4384,17 +4408,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         if explicit_status is not None and explicit_status not in Snapshot.StatusChoices.values:
             raise ValueError(f"Invalid snapshot status: {explicit_status}")
 
-        def apply_explicit_status(snapshot):
-            if explicit_status == Snapshot.StatusChoices.SEALED:
-                snapshot.cancel()
-            elif explicit_status == Snapshot.StatusChoices.PAUSED:
-                snapshot.pause()
-            elif explicit_status in Snapshot.RUNNABLE_STATES:
-                if explicit_status == Snapshot.StatusChoices.QUEUED and snapshot.is_paused:
-                    snapshot.resume()
-                else:
-                    snapshot.update_and_requeue(status=explicit_status, retry_at=timezone.now())
-
         # If 'id' is provided, lookup and patch that specific snapshot
         snapshot_id = record.get("id")
         if snapshot_id:
@@ -4424,7 +4437,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 if update_fields:
                     snapshot.save(update_fields=update_fields + ["modified_at"])
 
-                apply_explicit_status(snapshot)
+                apply_explicit_status(snapshot, explicit_status)
                 return snapshot
             except Snapshot.DoesNotExist:
                 # ID not found, fall through to create-by-URL logic
@@ -4574,7 +4587,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             snapshot.save(update_fields=update_fields + ["modified_at"])
 
         if not created:
-            apply_explicit_status(snapshot)
+            apply_explicit_status(snapshot, explicit_status)
         snapshot.ensure_crawl_symlink()
 
         return snapshot

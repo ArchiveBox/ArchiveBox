@@ -242,6 +242,7 @@ def update_crawls(
 
     from archivebox.misc.jsonl import read_stdin, write_record
     from archivebox.crawls.models import Crawl
+    from archivebox.core.models import apply_explicit_status
 
     is_tty = sys.stdout.isatty()
 
@@ -263,17 +264,7 @@ def update_crawls(
                 if status not in Crawl.StatusChoices.values:
                     rprint(f"[red]Invalid crawl status: {status}[/red]", file=sys.stderr)
                     continue
-                if status == Crawl.StatusChoices.SEALED:
-                    crawl.cancel()
-                elif status == Crawl.StatusChoices.PAUSED:
-                    crawl.pause()
-                elif status == Crawl.StatusChoices.QUEUED:
-                    if crawl.status == Crawl.StatusChoices.PAUSED:
-                        crawl.resume()
-                    else:
-                        crawl.update_and_requeue(status=Crawl.StatusChoices.QUEUED, retry_at=timezone.now())
-                elif status == Crawl.StatusChoices.STARTED:
-                    crawl.update_and_requeue(status=Crawl.StatusChoices.STARTED, retry_at=timezone.now())
+                apply_explicit_status(crawl, status)
             if max_depth is not None:
                 crawl.safe_update({"max_depth": max_depth, "modified_at": timezone.now()}, refresh=False)
                 crawl.max_depth = max_depth
@@ -446,9 +437,9 @@ def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id, sn
         Process.objects.filter(pk=process.pk).update(stderr=str(error))
         raise click.ClickException(str(error)) from error
     finally:
-        from archivebox.workers.archive_jobs import clear_archive_progress
+        from archivebox.workers.archive_jobs import job_queue
 
-        clear_archive_progress(process.pk)
+        job_queue.clear(process.pk)
         process.refresh_from_db()
         process.mark_exited(exit_code=code)
 

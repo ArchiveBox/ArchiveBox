@@ -60,17 +60,17 @@ def test_breadth_first_fills_slots_from_different_hosts_at_the_same_depth(crawl)
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": "urls-all-at-once"})
     try:
         runner.load_run_state()
-        assert runner.pending_snapshot_ids([], 2) == [first, other]
-        assert runner.pending_snapshot_ids([first], 1) == [other]
-        assert runner.pending_snapshot_ids([first, other], 1) == [second]
-        assert runner.pending_snapshot_ids([], 4) == [first, other, second, deeper]
+        assert runner.pending([], 2) == [first, other]
+        assert runner.pending([first], 1) == [other]
+        assert runner.pending([first, other], 1) == [second]
+        assert runner.pending([], 4) == [first, other, second, deeper]
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
 
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": "urls-one-by-one"})
     try:
         runner.load_run_state()
-        assert runner.pending_snapshot_ids([], 2) == [first, second]
+        assert runner.pending([], 2) == [first, second]
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
 
@@ -175,14 +175,14 @@ def test_abort_before_first_snapshot_hook_preserves_capture_intent(
         # Cleanup can begin before the watcher polls or while its database work
         # yields. Neither order should reinterpret the stop as takeover.
         if during_cancellation_poll:
-            original = runner.stop_requested_snapshots
+            original = runner.stop_requested_tasks
 
             async def abort_during_poll():
                 await original()
                 await abort()
 
             with monkeypatch.context() as scope:
-                scope.setattr(runner, "stop_requested_snapshots", abort_during_poll)
+                scope.setattr(runner, "stop_requested_tasks", abort_during_poll)
                 await runner.watch_for_cancelled_crawl(event, poll_interval=0)
         else:
             await abort()
@@ -225,7 +225,7 @@ def test_abort_before_first_snapshot_hook_preserves_capture_intent(
             assert error in completed[0].error
             assert error in completed_crawls[0].error
             assert error in crawl.notes
-            assert not runner._user_aborted
+            assert not runner.user_aborted
     else:
         assert snapshot.status in Snapshot.RUNNABLE_STATES, "Takeover must leave the capture resumable"
         assert snapshot.retry_at is not None

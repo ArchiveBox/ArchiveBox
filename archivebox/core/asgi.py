@@ -31,7 +31,7 @@ from archivebox.core.health import HealthCheckView, is_liveness_request
 from archivebox.core.installed_static_assets import REQUEST_CONFIG_MACHINE
 from archivebox.core.replay_admission import DEFER_BUFFERED_RESPONSE, MAX_DEFERRED_RESPONSE_BYTES, ReplayAdmission
 from archivebox.core.replay_timing import ReplayPhaseObserver
-from archivebox.workers.request_activity import RequestActivityObserver, bind_request_activity
+from archivebox.workers.request_activity import request_stats
 from archivebox.plugins.discovery import wrap_plugin_asgi
 
 setup_django(check_db=True)
@@ -144,7 +144,7 @@ class ArchiveBoxASGIHandler(ASGIHandler):
         if request is not None:
             if REQUEST_CONFIG_MACHINE in scope:
                 setattr(request, "_archivebox_config_machine", scope[REQUEST_CONFIG_MACHINE])
-            bind_request_activity(request)
+            request_stats.bind(request)
             return request, None
         assert error is not None
         return None, error
@@ -157,7 +157,7 @@ django_application = ReplayPhaseObserver(CardCache(django_handler))
 liveness_response = convert_exception_to_response(SecurityMiddleware(HealthCheckView.as_view()))
 
 
-@RequestActivityObserver
+@request_stats.observe
 async def django_request(scope, receive, send):
     if is_liveness_request(scope):
         # Keep transport tracing and the existing security response headers,

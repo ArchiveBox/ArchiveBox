@@ -424,7 +424,8 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None, marker=N
 
 @contextmanager
 def storage_claim(job):
-    from archivebox.crawls.locks import renew_process_claim
+    from django_model_workers.claims import renew_process_claim
+    from archivebox.misc.db import collection_read_only
     from archivebox.machine.models import Process
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
@@ -444,7 +445,7 @@ def storage_claim(job):
         yield None
         return
     owner = Process.objects.filter(pk=job.pk, status="queued", started_at=started)
-    with renew_process_claim(owner, name=f"{job.worker_type}-heartbeat", process=job) as lost:
+    with renew_process_claim(owner, read_only=collection_read_only, name=f"{job.worker_type}-heartbeat", process=job) as lost:
         yield lost
         if not lost.is_set():
             owner.filter(retry_at__gt=Now()).update(

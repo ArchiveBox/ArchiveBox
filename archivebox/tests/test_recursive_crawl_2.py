@@ -21,7 +21,7 @@ from archivebox.tests.conftest import run_archivebox_cmd
 from archivebox.tests.test_crawl_memory_admission import fresh_memory_history as fresh_memory_history
 
 from archivebox.tests.test_orm_helpers import use_archivebox_db
-from archivebox.workers.resource_admission import IO_FULL_STALL_PERCENT, IO_SATURATION_PERCENT
+from django_model_workers.resource_admission import IO_FULL_STALL_PERCENT, IO_SATURATION_PERCENT
 from archivebox.workers.runner import CrawlRunner
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -203,14 +203,14 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overla
             stdout=asyncio.subprocess.PIPE,
         )
         task = asyncio.create_task(child.wait())
-        runner.snapshot_tasks[snapshot_id] = task
+        runner.tasks[snapshot_id] = task
         try:
             assert child.stdout is not None
             assert (await asyncio.wait_for(child.stdout.readline(), timeout=10)).strip() == str(allocation_size).encode()
             assert not task.done()
             yield
         finally:
-            runner.snapshot_tasks.pop(snapshot_id)
+            runner.tasks.pop(snapshot_id)
             if child.stdin is not None:
                 child.stdin.close()
             assert await asyncio.wait_for(task, timeout=10) == 0
@@ -218,7 +218,7 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overla
     async def measure_batch(runner, allocations):
         # Exercise the real observer on owned child lifetimes, independent of
         # whether this host's I/O policy currently admits parallel captures.
-        runner._observed_snapshot_cost = resource_admission.observed_snapshot_cost
+        runner._observed_task_cost = resource_admission.observed_task_cost
         runner._memory_baseline = resource_admission.process_tree_memory()
         runner._memory_peak_cost = 0
         runner._memory_peak_sample = None
@@ -226,27 +226,27 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overla
         async with AsyncExitStack() as children:
             for index, allocation_size in allocations:
                 await children.enter_async_context(allocation(runner, index, allocation_size))
-                prior = runner._observed_snapshot_cost
-                assert all(not task.done() for task in runner.snapshot_tasks.values())
-                growth = await runner._observe_snapshot_memory()
+                prior = runner._observed_task_cost
+                assert all(not task.done() for task in runner.tasks.values())
+                growth = await runner._observe_task_memory()
                 assert growth is not None
                 measurements.append(
                     {
                         "index": index,
-                        "active_allocations": len(runner.snapshot_tasks),
+                        "active_allocations": len(runner.tasks),
                         "growth": growth,
                         "previous_cost": prior,
-                        "cost": runner._observed_snapshot_cost,
+                        "cost": runner._observed_task_cost,
                     },
                 )
-        runner._finish_warmup_snapshot(str(snapshots[allocations[-1][0]].id))
+        runner._finish_warmup_task(str(snapshots[allocations[-1][0]].id))
 
     runner = CrawlRunner(crawl, show_progress=False)
     asyncio.run(measure_batch(runner, [(0, size)]))
     # Ensure that the lighter overlap really does lower the average even
     # when one interpreter faults in more pages than another.
     asyncio.run(measure_batch(runner, [(1, size), (2, 3 * size if heavy_overlap else size // 2)]))
-    learned_before_heavy = resource_admission.observed_snapshot_cost
+    learned_before_heavy = resource_admission.observed_task_cost
     capture_started_ns = time.time_ns()
     caplog.clear()
     with caplog.at_level("INFO", logger="archivebox.workers.runner"):
@@ -265,7 +265,7 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overla
     else:
         assert measurements[2]["cost"] == measurements[2]["previous_cost"], measurements
     assert measurements[3]["previous_cost"] == learned_before_heavy, measurements
-    assert runner._observed_snapshot_cost > isolated_cost + size, measurements
+    assert runner._observed_task_cost > isolated_cost + size, measurements
     records = [message for message in caplog.messages if message.startswith("Snapshot admission:")]
     assert len(records) == 1
     fields = dict(item.split("=", 1) for item in records[0].split() if "=" in item)
@@ -275,10 +275,10 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overla
     assert fields["sample_tracked_count"] == "1"
     total_bytes = sum(int(fields[f"sample_{field}_bytes"]) for field in ("pss", "swap", "rss_fallback"))
     growth = total_bytes - int(fields["baseline_bytes"])
-    assert growth == int(fields["sample_growth_bytes"]) == runner._observed_snapshot_cost
+    assert growth == int(fields["sample_growth_bytes"]) == runner._observed_task_cost
 
     # A subsequent automatic crawl reuses the real allocation measurement.
-    learned = resource_admission.observed_snapshot_cost
+    learned = resource_admission.observed_task_cost
     assert learned is not None and learned > size
     next_crawl = Crawl.objects.create(
         urls="https://example.com/next",
@@ -291,7 +291,7 @@ def test_parallel_capture_growth_is_not_reused_as_one_snapshot_cost(heavy_overla
     source.write_text("https://example.com/next-saved\n")
     next_runner = CrawlRunner(next_crawl, show_progress=False)
     observed = []
-    next_runner.bus.on(SnapshotEvent, lambda event: observed.append(next_runner._observed_snapshot_cost))
+    next_runner.bus.on(SnapshotEvent, lambda event: observed.append(next_runner._observed_task_cost))
     asyncio.run(next_runner.run())
     assert observed == [learned]
     assert ArchiveResult.objects.filter(snapshot=next_snapshot, plugin="parse_txt_urls", status="succeeded").count() == 1

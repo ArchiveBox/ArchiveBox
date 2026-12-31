@@ -6,7 +6,7 @@ import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory
 from archivebox.core.views import _visible_replay_snapshots_for_domain
-from archivebox.workers.memory_observer import thread_activity
+from archivebox.workers.memory_observer import MemoryObserver
 
 
 @pytest.mark.django_db
@@ -18,7 +18,7 @@ def test_outer_replay_remains_visible_during_real_database_work(snapshot):
 
     def profile(frame, event, arg):
         if event == "call" and frame.f_code.co_name == "execute" and frame.f_globals.get("__name__", "").startswith("django.db."):
-            observed.append(thread_activity())
+            observed.append(MemoryObserver.thread_activity())
 
     sys.setprofile(profile)
     try:
@@ -57,7 +57,7 @@ def test_real_alternative_dispatch_families(admin_client, snapshot, family):
 
     def profile(frame, event, arg):
         if event == "call" and frame.f_code.co_name in {"execute", "_dispatch"}:
-            observed.append(thread_activity()[1])
+            observed.append(MemoryObserver.thread_activity()[1])
 
     sys.setprofile(profile)
     try:

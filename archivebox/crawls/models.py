@@ -179,6 +179,67 @@ class CrawlSchedule(ModelWithUUID, ModelWithNotes):
 
 
 class CrawlQuerySet(PagedQuerySet):
+    def pause(self) -> int:
+        # Admin changelist actions must stay set-based. Calling crawl.pause()
+        # here fans out into per-crawl and per-snapshot writes and can
+        # hold SQLite behind the request for minutes on large archives. The
+        # Crawl row is the scheduler signal; the runner observes PAUSED and
+        # owns child-row lifecycle work.
+        return self.exclude(status__in=Crawl.INACTIVE_STATES).update(
+            status=Crawl.StatusChoices.PAUSED,
+            retry_at=RETRY_AT_MAX,
+            modified_at=timezone.now(),
+        )
+
+    def resume(self) -> int:
+        from archivebox.core.models import Snapshot
+
+        now = timezone.now()
+        # Requeue paused children before changing their parents' eligibility.
+        # Keep both writes atomic and the selected IDs in SQL: select-all may
+        # span more crawls than SQLite permits bound parameters. Scheduling
+        # preserves capture history; the runner restarts each interrupted
+        # snapshot's hooks, which may overwrite their previous output.
+        with transaction.atomic():
+            paused_crawls = self.filter(status=Crawl.StatusChoices.PAUSED).order_by().values("pk")
+            Snapshot.objects.filter(crawl_id__in=paused_crawls, status=Snapshot.StatusChoices.PAUSED).update(
+                status=Snapshot.StatusChoices.QUEUED,
+                retry_at=now,
+                modified_at=now,
+            )
+            return self.filter(status__in=Crawl.INACTIVE_STATES).update(
+                status=Crawl.StatusChoices.QUEUED,
+                retry_at=now,
+                modified_at=now,
+            )
+
+    def seal(self) -> int | None:
+        from archivebox.core.models import Snapshot
+
+        now = timezone.now()
+        crawl_ids = list(self.exclude(status=Crawl.StatusChoices.SEALED).values_list("pk", flat=True))
+        if not crawl_ids:
+            return None
+
+        Snapshot.objects.filter(
+            crawl_id__in=crawl_ids,
+            status__in=Snapshot.OPEN_STATES,
+        ).filter(
+            Q(retry_at__isnull=True) | Q(retry_at__gt=now),
+        ).update(
+            retry_at=now,
+            modified_at=now,
+        )
+        return (
+            Crawl.objects.filter(pk__in=crawl_ids)
+            .exclude(status=Crawl.StatusChoices.SEALED)
+            .update(
+                status=Crawl.StatusChoices.SEALED,
+                retry_at=now,
+                modified_at=now,
+            )
+        )
+
     def update(self, **kwargs):
         from archivebox.api.webhook_events import track_lifecycle_update
         from archivebox.api.webhook_membership import track_membership

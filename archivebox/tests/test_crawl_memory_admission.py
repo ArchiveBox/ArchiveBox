@@ -17,12 +17,12 @@ from archivebox.workers.runner import CrawlRunner
 def fresh_memory_history():
     from archivebox.workers.resource_admission import resource_admission
 
-    previous = resource_admission.observed_snapshot_cost
-    resource_admission.observed_snapshot_cost = None
+    previous = resource_admission.observed_task_cost
+    resource_admission.observed_task_cost = None
     try:
         yield
     finally:
-        resource_admission.observed_snapshot_cost = previous
+        resource_admission.observed_task_cost = previous
 
 
 @pytest.mark.django_db(transaction=True)
@@ -31,7 +31,7 @@ def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplo
 
     snapshot = Snapshot.objects.create(crawl=crawl, url="https://example.com/measured-warmup")
     runner = CrawlRunner(crawl, show_progress=False)
-    previous_cost = resource_admission.observed_snapshot_cost
+    previous_cost = resource_admission.observed_task_cost
     before = resource_admission.process_tree_memory()
     assert before is not None
     child = subprocess.Popen(
@@ -61,17 +61,17 @@ def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplo
         # the separate real CLI test covers the full capture lifecycle.
         runner._memory_baseline = baseline
         runner._memory_peak_cost = 0
-        runner._observed_snapshot_cost = None
-        runner.max_concurrent_snapshots = 3
-        resource_admission.observed_snapshot_cost = None
+        runner._observed_task_cost = None
+        runner.max_concurrent_tasks = 3
+        resource_admission.observed_task_cost = None
         with caplog.at_level("INFO", logger="archivebox.workers.runner"):
-            runner._finish_warmup_snapshot(str(snapshot.id))
+            runner._finish_warmup_task(str(snapshot.id))
         records = [message for message in caplog.messages if message.startswith("Snapshot admission:")]
         assert len(records) == 1
         assert f"cost_source=baseline_fallback previous_cost_bytes=None baseline_bytes={baseline}" in records[0]
         assert "sample_finished_unix_ns=None" in records[0]
-        assert runner._observed_snapshot_cost == baseline
-        assert resource_admission.observed_snapshot_cost == baseline
+        assert runner._observed_task_cost == baseline
+        assert resource_admission.observed_task_cost == baseline
         assert resource_admission.slots_for_headroom(3, active=0, observed_cost=baseline, available=baseline) == 1
         assert resource_admission.slots_for_headroom(3, active=0, observed_cost=baseline, available=baseline * 2) == 2
     finally:
@@ -79,7 +79,7 @@ def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplo
             assert child.stdin is not None
             child.stdin.close()
             assert child.wait(timeout=10) == 0
-        resource_admission.observed_snapshot_cost = previous_cost
+        resource_admission.observed_task_cost = previous_cost
         asyncio.run(runner.bus.destroy(clear=False))
 
 
@@ -89,7 +89,6 @@ def test_zero_net_growth_warmup_uses_measured_process_tree_baseline(crawl, caplo
 def test_memory_deferral_keeps_durable_work_and_recovers(explicit_snapshots, requirement):
     import psutil
     from django.utils import timezone
-    from archivebox.workers.runner import defer_crawl_for_resources
     from archivebox.workers.resource_admission import resource_admission
 
     crawl = Crawl.objects.create(
@@ -109,7 +108,14 @@ def test_memory_deferral_keeps_durable_work_and_recovers(explicit_snapshots, req
         # entering that same reserve, including the first unmeasured capture.
         crawl.config["MEMORY_MIN_FREE"] = impossible_cost
         crawl.save(update_fields=["config"])
-    assert defer_crawl_for_resources(crawl, required_memory=impossible_cost if requirement == "capture" else 0)
+    runner = CrawlRunner(
+        crawl,
+        snapshot_ids=[str(snapshot.id)] if explicit_snapshots else None,
+        selected_plugins=["parse_txt_urls"],
+        show_progress=False,
+    )
+
+    assert runner.defer(required_memory=impossible_cost if requirement == "capture" else 0)
     snapshot.refresh_from_db()
     crawl.refresh_from_db()
     assert snapshot.status == "queued" and snapshot.downloaded_at is None
@@ -125,20 +131,13 @@ def test_memory_deferral_keeps_durable_work_and_recovers(explicit_snapshots, req
     # still defer admission. Let the foreground runner exercise its normal
     # pressure wait instead of assuming the CI host is idle at this instant.
     assert resource_admission.memory_headroom() > 0
-    runner = CrawlRunner(
-        crawl,
-        snapshot_ids=[str(snapshot.id)] if explicit_snapshots else None,
-        selected_plugins=["parse_txt_urls"],
-        show_progress=False,
-    )
-
     async def run_when_due():
         # The collection scheduler respects the real retry_at written above.
         await asyncio.sleep(max(0, (snapshot.retry_at - timezone.now()).total_seconds()))
         await runner.run()
 
     asyncio.run(run_when_due())
-    assert not runner._resource_deferred
+    assert not runner.resource_deferred
     snapshot.refresh_from_db()
     assert snapshot.status == "sealed" and snapshot.downloaded_at is not None
     assert Snapshot.objects.filter(crawl=crawl).count() == 1
@@ -237,7 +236,7 @@ def test_sealed_plugin_request_survives_resource_deferral(cached_abxpkg_lib_dir)
     asyncio.run(runner.run())
     snapshot.refresh_from_db()
     crawl.refresh_from_db()
-    assert runner._resource_deferred
+    assert runner.resource_deferred
     assert snapshot.retry_at > before and crawl.retry_at > before
     assert snapshot.status == Snapshot.StatusChoices.QUEUED
     assert snapshot.downloaded_at is None
@@ -275,7 +274,7 @@ def test_runner_can_capture_with_a_previous_peak_larger_than_available_memory(ex
 
     previous_peak = psutil.virtual_memory().total + psutil.swap_memory().total + 1
     assert previous_peak > resource_admission.memory_headroom()
-    resource_admission.observed_snapshot_cost = previous_peak
+    resource_admission.observed_task_cost = previous_peak
 
     crawl = Crawl.objects.create(
         urls="https://archivebox.io/",
@@ -310,8 +309,8 @@ def test_runner_can_capture_with_a_previous_peak_larger_than_available_memory(ex
     runner.bus.on(SnapshotCompletedEvent, hold_capture_memory)
     asyncio.run(runner.run())
     snapshot.refresh_from_db()
-    assert not runner._resource_deferred
+    assert not runner.resource_deferred
     assert snapshot.status == "sealed"
     assert ArchiveResult.objects.filter(snapshot=snapshot, plugin="parse_txt_urls", status="succeeded").exists()
     assert len(buffers) == 1
-    assert previous_peak // 2 < resource_admission.observed_snapshot_cost < previous_peak
+    assert previous_peak // 2 < resource_admission.observed_task_cost < previous_peak

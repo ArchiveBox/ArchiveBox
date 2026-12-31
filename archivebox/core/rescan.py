@@ -8,7 +8,6 @@ import re
 import shutil
 import stat
 import tempfile
-import threading
 import time
 import uuid
 from collections import Counter
@@ -27,7 +26,11 @@ from archivebox.config import CONSTANTS
 from archivebox.config.common import SENSITIVE_CONFIG_VALUE_REDACTED
 from archivebox.core.models import ArchiveResult, Snapshot, SnapshotMigrationError
 from archivebox.crawls.models import Crawl
-from archivebox.storage.cleanup import DELETED_AT, read_deletion_marker
+from django_model_workers.scanner import Scanner
+from archivebox.machine.models import Process
+from archivebox.storage.backends import close_thread_storage
+from archivebox.storage.cleanup import DELETED_AT, read_deletion_marker, destination
+from archivebox.workers.resource_admission import resource_admission
 from archivebox.misc.util import parse_date
 from archivebox.misc.progress import current_progress, track
 
@@ -1055,7 +1058,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
     from archivebox.storage.models import File
     from archivebox.storage.backends import archive_storage
     from archivebox.storage.maintenance import pending_deletions, rescan_snapshot
-    from archivebox.workers.archive_jobs import archive_progress
+    from archivebox.workers.archive_jobs import job_queue
 
     storage = archive_storage()
     remote = storage.remote
@@ -1065,7 +1068,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
     counts = dict(done=0, total=len(directories))
 
     def report():
-        archive_progress(process_id, counts, detail=path.parent.name if path.parent != CONSTANTS.ARCHIVE_DIR else "")
+        job_queue.report(process_id, counts, detail=path.parent.name if path.parent != CONSTANTS.ARCHIVE_DIR else "")
 
     for path in directories:
         try:
@@ -1183,7 +1186,7 @@ def scan_plugins(config, scanner, history=None):
     from archivebox.machine.models import Process
     from archivebox.plugins.host import plugin_command_env
     from archivebox.plugins.updates import scan_jobs
-    from archivebox.workers.archive_jobs import enqueue_archive_job, worker_types
+    from archivebox.workers.archive_jobs import enqueue_archive_job, job_queue
 
     if "jobs" not in scanner:
         scanner["jobs"] = scan_jobs(config)
@@ -1191,7 +1194,7 @@ def scan_plugins(config, scanner, history=None):
     if not jobs:
         return 0
     if pending := scanner.get("pending"):
-        active = Process.objects.archive_jobs(worker_types(scanned=True)).filter(pk__in=pending)
+        active = Process.objects.archive_jobs(job_queue.worker_types(scanned=True)).filter(pk__in=pending)
         if active.exclude(status=Process.StatusChoices.EXITED).exists():
             return 0
         scanner.pop("pending")
@@ -1253,7 +1256,7 @@ def reconcile_plugin(task, ids, process_id=None):
     from archivebox.plugins.host import plugin_command_env
     from archivebox.plugins.updates import process_snapshot, scan_jobs
     from archivebox.storage.backends import UploadPending
-    from archivebox.workers.archive_jobs import archive_progress
+    from archivebox.workers.archive_jobs import job_queue
 
     config = get_config()
     job = scan_jobs(config).get(task)
@@ -1266,7 +1269,7 @@ def reconcile_plugin(task, ids, process_id=None):
     # A peer may have finished some or all of this page since discovery.
     counts = dict(done=0, total=len(missing))
     for pk in (pk for pk in ids if pk in missing):
-        archive_progress(process_id, counts)
+        job_queue.report(process_id, counts)
         try:
             process_snapshot(eligible, pk, job["plugin"], task[0], env)
             counts["done"] += 1
@@ -1281,126 +1284,36 @@ def reconcile_plugin(task, ids, process_id=None):
         raise ValueError(f"{errors} snapshot(s) could not be updated")
 
 
-# The daemon can re-enter its loop after a database disconnect. Keep
-# ownership here so a stalled mount cannot accumulate scanner threads.
-_rescan_thread: threading.Thread | None = None
-_rescan_listings: dict[Path, tuple[list[str], bool]] = {}
+def _scans():
+    from archivebox.workers.archive_jobs import archive_jobs, job_queue
+
+    jobs = archive_jobs()
+    return (jobs[kind]["scan"] for kind in job_queue.worker_types(scanned=True) if "task" not in jobs[kind])
 
 
-def start_continuous_rescan(config, state, *, history):
-    global _rescan_thread
-    if _rescan_thread is not None and _rescan_thread.is_alive():
-        return
-    _rescan_thread = threading.Thread(
-        target=continuous_rescan,
-        args=(_rescan_listings,),
-        kwargs={"config": config, "state": state, "history": history},
-        name="snapshot-rescan",
-        daemon=True,
-    )
-    _rescan_thread.start()
-
-
-def continuous_rescan(listings: dict | None = None, *, config=None, state=None, history=True) -> None:
-    """Run one bounded pass in the orchestrator's background thread."""
-    from django.db import DatabaseError, connection, connections
+def _previous_jobs(ids):
     from archivebox.machine.models import Process
-    from archivebox.storage import backends
-    from archivebox.storage.workers import read_checkpoint, save_checkpoint
-    from archivebox.workers.archive_jobs import archive_jobs, worker_types
-    from archivebox.storage.cleanup import destination
+    from archivebox.workers.archive_jobs import job_queue
 
-    checkpoint = CONSTANTS.CACHE_DIR / "storage" / "rescan.json"
-    busy_timeout = None
-    try:
-        from archivebox.workers.resource_admission import resource_admission
+    return Process.objects.archive_jobs(job_queue.worker_types(scanned=True)).filter(pk__in=ids).values("status", "exit_code")
 
-        # Measure on this thread so admission itself cannot delay dispatch.
-        # Leave available RAM for requests and captures, even on swap hosts.
-        if resource_admission.resource_pressure() or not resource_admission.memory_headroom(
-            minimum_free=settings.CONFIG.MEMORY_MIN_FREE,
-            include_swap=False,
-            respect_high=True,
-        ):
-            return
-        # This connection belongs exclusively to this one background tick.
-        # Don't wait for a writer or pool altered settings on another request.
-        with connection.cursor() as cursor:
-            if connection.vendor == "sqlite":
-                busy_timeout = cursor.execute("PRAGMA busy_timeout").fetchone()[0]
-                cursor.execute("PRAGMA busy_timeout = 0")
-            else:
-                cursor.execute("SET lock_timeout = '100ms'")
-                cursor.execute("SET statement_timeout = '250ms'")
-        scanner = state
-        if scanner is not None:
-            # Recent indexing never polls the filesystem checkpoint.
-            if not history or time.monotonic() < scanner.get("storage", 0):
-                scan_plugins(config, scanner)
-                return
-            scanner["storage"] = time.monotonic() + SCAN_INTERVAL
-        state = read_checkpoint(checkpoint)
-        now = time.time()
-        if state.get("next", 0) > now:
-            return
-        # Don't queue duplicate jobs. A primary-key lookup avoids scanning
-        # the entire Process history on every tick.
-        if jobs := state.pop("jobs", {}):
-            with transaction.atomic():
-                previous = list(
-                    Process.objects.archive_jobs(worker_types(scanned=True)).filter(pk__in=jobs.values()).values("status", "exit_code"),
-                )
-            if any(job["status"] != Process.StatusChoices.EXITED for job in previous):
-                return
-            if any(job["exit_code"] != 0 for job in previous):
-                state["since"] = state.get("previous_since", state.get("since", now - SETTLE_SECONDS))
-        # A continuation token belongs to one destination. Never send it
-        # to another account after a storage configuration change.
-        target = destination() if "archive_remote" in settings.STORAGES else None
-        if target != state.get("target"):
-            state.clear()
-            state["target"] = target
-            if listings is not None:
-                listings.clear()
-        state["previous_since"] = state.get("since", now - SETTLE_SECONDS)
-        state["next"] = now + SCAN_INTERVAL
-        # Continuation tokens can expire. Reserve the interval first, but
-        # restart from the root on the next tick if this page fails.
-        save_checkpoint(checkpoint, {k: v for k, v in state.items() if k not in ("token", "offset", "edge")})
-        used = 0
-        if scanner is not None:
-            try:
-                used = scan_plugins(config, scanner, state.setdefault("plugins", {}))
-            except Exception:
-                logger.exception("Background plugin scan failed")
-        # Migration and import share one walk. Run each registered path
-        # scanner once, even when it can enqueue several kinds of work.
-        jobs = archive_jobs()
-        for scan in dict.fromkeys(jobs[kind]["scan"] for kind in worker_types(scanned=True) if "task" not in jobs[kind]):
-            used += scan(state, SCAN_BUDGET - used, listings)
-        if scanner is not None and (jobs := state.get("jobs")):
-            scanner.setdefault("pending", []).extend(jobs.values())
-        save_checkpoint(checkpoint, state)
-        logger.debug("Rescan used %d discovery operations", used)
-    except Exception as error:
-        # A failed enqueue must resume from the durable cursor, not from
-        # the partially consumed in-memory directory names.
-        if listings is not None:
-            listings.clear()
-        if isinstance(error, DatabaseError):
-            logger.warning("Deferring snapshot rescan: %s", error)
-        else:
-            logger.exception("Background snapshot rescan failed")
-    finally:
-        # SQLite may return the raw handle to the orchestrator's idle pool.
-        # Restore the caller's setting even when an insert lost a write race.
-        try:
-            if busy_timeout is not None and connection.connection is not None:
-                connection.connection.execute(f"PRAGMA busy_timeout={int(busy_timeout)}")
-        finally:
-            connections.close_all()
-            with suppress(OSError):
-                backends.close_thread_storage()
+
+continuous_rescan = Scanner(
+    lambda: CONSTANTS.CACHE_DIR / "storage" / "rescan.json",
+    _scans,
+    interval=SCAN_INTERVAL,
+    budget=SCAN_BUDGET,
+    settle_seconds=SETTLE_SECONDS,
+    admission=resource_admission,
+    target=lambda: destination() if "archive_remote" in settings.STORAGES else None,
+    previous_jobs=_previous_jobs,
+    exited=Process.StatusChoices.EXITED,
+    recent=scan_plugins,
+    recent_key="plugins",
+    close=close_thread_storage,
+    name="snapshot-rescan",
+    logger=logger,
+)
 
 
 def rescan_snapshots(wait_for_turn=None, reverse=False, scan_legacy=None):

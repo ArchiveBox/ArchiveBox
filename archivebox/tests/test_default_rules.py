@@ -61,7 +61,7 @@ def test_snapshot_rules(initialized_archive):
     from signal_webhooks.settings import webhook_settings
     from archivebox.api.snapshot_rules import matching_snapshots, tick
     from archivebox.api.webhooks import deliver_webhooks
-    from archivebox.workers.runner import _first_due_id
+    from archivebox.crawls.base_algorithm import queue_policy
     from archivebox.core.models import ArchiveResult, Snapshot, Tag
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Process
@@ -171,8 +171,8 @@ def test_snapshot_rules(initialized_archive):
     retry = Crawl.objects.get(tags_str__contains="retry")
     assert retry.urls == failed.url and retry.max_depth == 2
     assert retry.retry_at == retry.snapshot_set.get().retry_at == old + timedelta(days=4)
-    assert _first_due_id(Crawl.objects.filter(pk=retry.pk)) == retry.pk
-    assert _first_due_id(retry.snapshot_set.all()) == retry.snapshot_set.get().pk
+    assert queue_policy().select(Crawl.objects.filter(pk=retry.pk)) == retry.pk
+    assert queue_policy().select(retry.snapshot_set.all()) == retry.snapshot_set.get().pk
     assert retry.persona_id == persona.pk and retry.created_by_id == admin_user.pk
     assert retry.config == crawl.config
     assert retry.snapshot_set.get().config["PERMISSIONS"] == "private"
@@ -201,8 +201,8 @@ def test_snapshot_rules(initialized_archive):
     for attempt, days in enumerate((16, 64, 180, 180, 180, 180, 180), 2):
         current = attempts.get(status="queued")
         assert current.retry_at == current.crawl.retry_at == old + timedelta(days=days)
-        assert _first_due_id(Crawl.objects.filter(pk=current.crawl_id)) is None
-        assert _first_due_id(attempts.filter(pk=current.pk)) is None
+        assert queue_policy().select(Crawl.objects.filter(pk=current.crawl_id)) is None
+        assert queue_policy().select(attempts.filter(pk=current.pk)) is None
         assert current.crawl.persona_id == persona.pk
         assert current.crawl.created_by_id == admin_user.pk
         assert current.tags.filter(name="retry").exists()

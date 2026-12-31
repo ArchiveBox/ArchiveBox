@@ -2314,7 +2314,7 @@ def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_pa
     from archivebox.machine.models import Process
     from archivebox.storage.workers import reconcile, scan_captures
     from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
-    from archivebox.workers.archive_jobs import archive_job_progress
+    from archivebox.workers.archive_jobs import job_queue
 
     bucket = tmp_path / "bucket"
     settings.STORAGES = {
@@ -2334,7 +2334,7 @@ def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_pa
     assert not File.objects.filter(snapshot=snapshot).exists()
     assert job.cmd[1:] == [f"core.snapshot:{snapshot.pk}"]
     # Queuing a page and even opening a local cache do not imply an upload.
-    assert not archive_job_progress()
+    assert not job_queue.rows()
     # A restart separates discovery from execution. A queued ID grants no
     # right to publish a directory a runner has since reopened for writing.
     snapshot.status = snapshot.StatusChoices.STARTED
@@ -2351,7 +2351,7 @@ def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_pa
     job.refresh_from_db()
     assert (job.status, job.exit_code) == ("exited", 0)
     assert remote.read_bytes() == output.read_bytes()
-    assert not archive_job_progress()
+    assert not job_queue.rows()
 
     # A full pass still inspects the published capture. A checkpoint hit
     # must contribute neither a completed capture nor a pending upload.
@@ -2370,7 +2370,7 @@ def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_pa
         assert remote.with_name(name).read_bytes() == output.read_bytes()
     reconcile(storages["archive"], verified, progress=counts)
     assert (counts["done"], counts["total"]) == (1, 1)
-    assert not archive_job_progress()
+    assert not job_queue.rows()
 
 
 def test_periodic_upload_only_loads_local_captures(crawl):

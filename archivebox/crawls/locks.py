@@ -1,103 +1,21 @@
 from __future__ import annotations
 
-import fcntl
+from django_model_workers.claims import claim_scope, held_claims, lifecycle_lock, lifecycle_locks_held, renew_process_claim
 import logging
-import os
 import sys
 import threading
 import time
 from datetime import timedelta
 from contextlib import ExitStack, contextmanager
-from contextvars import ContextVar
 from pathlib import Path
-from typing import IO
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 
 from archivebox.config.constants import CONSTANTS
 from archivebox.misc.db import collection_read_only, sqlite_immediate_transaction_mode, uses_crawl_claims
 
 
-class _LifecycleLockState:
-    def __init__(self) -> None:
-        self.thread_lock = threading.RLock()
-        self.claim_key: str | None = None
-        self.users = 0
-        self.depth = 0
-        self.file: IO[str] | None = None
-        self.after_release: list[Callable[[], None]] = []
-
-
-_registry_lock = threading.Lock()
-_registry_pid = os.getpid()
-_registry: dict[str, _LifecycleLockState] = {}
-_held_locks: ContextVar[tuple[_LifecycleLockState, ...]] = ContextVar("archivebox.lifecycle_locks", default=())
-
-
-def lifecycle_locks_held() -> bool:
-    return _registry_pid == os.getpid() and any(state.depth for state in _held_locks.get())
-
-
-def after_lifecycle_locks(callback: Callable[[], None]) -> bool:
-    """Defer a committed side effect until this operation releases its locks.
-
-    ContextVars follow sync_to_async, so an ORM callback running on a worker
-    thread still belongs to the outer crawl owner. This is an in-memory release
-    callback, like transaction.on_commit, not another durable task queue.
-    """
-    with _registry_lock:
-        if _registry_pid == os.getpid():
-            for state in _held_locks.get():
-                if state.depth:
-                    state.after_release.append(callback)
-                    return True
-    return False
-
-
 def crawl_lifecycle_lock_path(crawl_id: str) -> Path:
     return CONSTANTS.DEFAULT_TMP_DIR / "crawl-locks" / f"{crawl_id}.lock"
-
-
-@contextmanager
-def _lifecycle_lock(key: str, lock_path: Path) -> Generator[None]:
-    with _registry_lock:
-        state = _registry.setdefault(key, _LifecycleLockState())
-        state.users += 1
-
-    state.thread_lock.acquire()
-    context_token = _held_locks.set((*_held_locks.get(), state))
-    callbacks: list[Callable[[], None]] = []
-    try:
-        if state.depth == 0:
-            lock_path.parent.mkdir(parents=True, exist_ok=True)
-            state.file = lock_path.open("a+", encoding="utf-8")
-            try:
-                fcntl.flock(state.file.fileno(), fcntl.LOCK_EX)
-            except BaseException:
-                state.file.close()
-                state.file = None
-                raise
-        state.depth += 1
-        try:
-            yield
-        finally:
-            with _registry_lock:
-                state.depth -= 1
-                if state.depth == 0 and state.file is not None:
-                    fcntl.flock(state.file.fileno(), fcntl.LOCK_UN)
-                    state.file.close()
-                    state.file = None
-                    callbacks, state.after_release = state.after_release, []
-    finally:
-        state.thread_lock.release()
-        _held_locks.reset(context_token)
-        with _registry_lock:
-            state.users -= 1
-            if state.users == 0 and state.depth == 0 and _registry.get(key) is state:
-                _registry.pop(key, None)
-        # Requests and subprocesses may acquire the same lifecycle lock. Run
-        # them only after both the file lock and owning thread lock are released.
-        for callback in callbacks:
-            callback()
 
 
 def _crawl_owners():
@@ -149,7 +67,7 @@ def owned_crawl_ids(*, live_only=False):
     owners = owners.filter(retry_at__gt=Now(), env__CRAWL_ID__regex=r"^[a-f0-9]{32}$")
     # API deletion settles the cancelled children from inside its own claim.
     if not live_only and lifecycle_locks_held() and (current := Process.current_readonly()):
-        held = [state.claim_key for state in _held_locks.get() if state.depth and state.claim_key]
+        held = held_claims()
         owners = owners.exclude(pk=current.pk, env__CRAWL_ID__in=held).exclude(parent_id=current.pk, env__CRAWL_ID__in=held)
     return owners.annotate(crawl_id=Cast(KT("env__CRAWL_ID"), UUIDField())).values("crawl_id")
 
@@ -395,83 +313,6 @@ def _claim_crawl(key, process, *, temporary, concurrent=False, affinity=None):
         return owners.filter(pk=process.pk) if claimed else None
 
 
-def _renew_claim(owner, stop, lost, process):
-    from django.db import connections
-    from django.db.models.functions import Now
-
-    from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
-
-    # Installation, remote filesystem calls and teardown can block the event
-    # loop. Renew independently using database time, never revive an expired
-    # owner, and close this thread's connection before returning to the queue.
-    try:
-        while not stop.wait(10):
-            # No new work can be claimed while the migration owns the DB.
-            # Stop the old worker if its lease expires before we can renew.
-            if collection_read_only():
-                if not owner.filter(retry_at__gt=Now()).exists():
-                    lost.set()
-                    break
-                continue
-            # A batch can report its latest output on the same guarded
-            # write. A worker that lost its claim cannot overwrite a new
-            # attempt's progress, even if its last upload finally returns.
-            renewed = owner.filter(retry_at__gt=Now()).update(
-                retry_at=Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS),
-                modified_at=Now(),
-                **({"stdout": process.stdout} if process is not None else {}),
-            )
-            if not renewed:
-                lost.set()
-                break
-    except Exception:
-        lost.set()
-        logging.getLogger(__name__).exception("Could not renew process claim for %s", threading.current_thread().name)
-    finally:
-        connections.close_all()
-
-
-@contextmanager
-def renew_process_claim(owner, *, name, process=None):
-    """Renew a specific running Process claim without holding a transaction."""
-    stop = threading.Event()
-    lost = threading.Event()
-    worker = threading.Thread(target=_renew_claim, args=(owner, stop, lost, process), name=name, daemon=True)
-    try:
-        worker.start()
-        yield lost
-    finally:
-        stop.set()
-        if worker.ident is not None:
-            worker.join()
-
-
-_claim_lost: ContextVar[threading.Event | None] = ContextVar("archivebox.crawl_claim_lost", default=None)
-
-
-def _reset_after_fork() -> None:
-    global _registry_pid, _registry_lock
-
-    # A child inherits the context but neither the owner's heartbeat nor
-    # the thread holding a registry mutex. It must acquire its own claim.
-    _registry_lock = threading.Lock()
-    for state in _registry.values():
-        if state.file is not None:
-            state.file.close()
-    _registry.clear()
-    _held_locks.set(())
-    _claim_lost.set(None)
-    _registry_pid = os.getpid()
-
-
-os.register_at_fork(after_in_child=_reset_after_fork)
-
-
-def crawl_claim_lost() -> bool:
-    lost = _claim_lost.get()
-    return lost is not None and lost.is_set()
-
-
 @contextmanager
 def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bool = False, capture: bool = False) -> Generator[bool]:
     from django_compact_uuid import compact_uuid
@@ -482,14 +323,11 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bo
     # callback scope for nested runners, without pinning a thread or file
     # lock while a cold snapshot is materialized.
     key = str(compact_uuid(crawl_id))
-    if any(state.claim_key == key and state.depth for state in _held_locks.get()):
-        yield True
-        return
-    state = _LifecycleLockState()
-    state.claim_key = key
-    state.depth = 1
-    context_token = _held_locks.set((*_held_locks.get(), state))
-    try:
+    with claim_scope(key) as nested:
+        if nested:
+            yield True
+            return
+
         from archivebox.crawls.models import Crawl
         from archivebox.machine.models import Process
         from archivebox.core.shutdown_util import raise_if_shutdown_requested
@@ -531,14 +369,13 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bo
             time.sleep(0.2)
 
         try:
-            with renew_process_claim(owner, name="crawl-heartbeat") as lost:
-                token = _claim_lost.set(lost)
-                try:
-                    yield True
-                    if lost.is_set():
-                        raise RuntimeError(f"Lost ownership of crawl {key}")
-                finally:
-                    _claim_lost.reset(token)
+            with renew_process_claim(
+                owner,
+                read_only=collection_read_only,
+                name="crawl-heartbeat",
+                lost_message=f"Lost ownership of crawl {key}",
+            ):
+                yield True
         finally:
             from django.db import transaction
             from django.db.models.functions import Coalesce, Now
@@ -564,17 +401,11 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bo
                         retry_at=Coalesce("retry_at", Now()),
                         modified_at=Now(),
                     )
-    finally:
-        with _registry_lock:
-            state.depth = 0
-        _held_locks.reset(context_token)
-        for callback in state.after_release:
-            callback()
 
 
 @contextmanager
 def binary_lifecycle_lock(binary_id: str) -> Generator[None]:
     key = str(binary_id)
     lock_path = CONSTANTS.DEFAULT_TMP_DIR / "binary-locks" / f"{key}.lock"
-    with _lifecycle_lock(f"binary:{key}", lock_path):
+    with lifecycle_lock(f"binary:{key}", lock_path):
         yield

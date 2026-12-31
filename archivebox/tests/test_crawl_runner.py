@@ -28,7 +28,7 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
     runner = CrawlRunner(crawl)
     algorithm = AlgorithmURLsAllAtOnce({}, depth=0, window=2, config=get_config(crawl=crawl))
     runner.algorithm = algorithm
-    previous = resource_admission.observed_snapshot_cost
+    previous = resource_admission.observed_task_cost
     children = {}
 
     async def start(name, size):
@@ -45,10 +45,10 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
         async def wait_for_child():
             await child.wait()
 
-        runner.snapshot_tasks[name] = asyncio.create_task(wait_for_child())
+        runner.tasks[name] = asyncio.create_task(wait_for_child())
         assert child.stdout is not None
         assert (await asyncio.wait_for(child.stdout.readline(), 10)).strip() == str(size).encode()
-        growth = await runner._observe_snapshot_memory()
+        growth = await runner._observe_task_memory()
         assert growth
         return growth
 
@@ -56,20 +56,20 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
         child = children[name]
         assert child.stdin is not None
         child.stdin.close()
-        await asyncio.wait_for(runner.snapshot_tasks.pop(name), 10)
+        await asyncio.wait_for(runner.tasks.pop(name), 10)
         assert child.returncode == 0
         del children[name]
         algorithm.finishing.discard(name)
-        runner._finish_warmup_snapshot(name)
+        runner._finish_warmup_task(name)
 
     async def measure():
         try:
             runner._memory_baseline = resource_admission.process_tree_memory()
             assert runner._memory_baseline
-            resource_admission.observed_snapshot_cost = None
+            resource_admission.observed_task_cost = None
             peak = await start("heavy", 96 * 1024 * 1024)
             await finish("heavy")
-            assert runner._observed_snapshot_cost == peak
+            assert runner._observed_task_cost == peak
             # With continuous work a replacement is already running when
             # the capture responsible for the previous peak exits.
             growth = await start("lighter", 32 * 1024 * 1024)
@@ -77,22 +77,22 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
             # Its replacement must not inherit the entire process tree's cost.
             algorithm.finishing.add("lighter")
             combined = await start("replacement", replacement_mb * 1024 * 1024)
-            assert algorithm.capacity(len(runner.snapshot_tasks), 2) == (1, 1)
+            assert algorithm.capacity(len(runner.tasks), 2) == (1, 1)
             assert runner._memory_peak_cost == max(growth, combined // 2)
-            assert runner._observed_snapshot_cost == peak
+            assert runner._observed_task_cost == peak
             # A download can outlive every capture in the adjacent slot.
             # The measured peak must still update in either completion order.
             remaining = "replacement" if first_done == "lighter" else "lighter"
             await finish(first_done)
-            assert not runner.snapshot_tasks[remaining].done()
-            assert growth <= require(runner._observed_snapshot_cost) < peak
-            assert resource_admission.observed_snapshot_cost == runner._observed_snapshot_cost
+            assert not runner.tasks[remaining].done()
+            assert growth <= require(runner._observed_task_cost) < peak
+            assert resource_admission.observed_task_cost == runner._observed_task_cost
             # Finishing the last sibling without any additional growth gives
             # no new measurement. The idle process tree is already resident.
-            learned = runner._observed_snapshot_cost
+            learned = runner._observed_task_cost
             await finish(remaining)
-            assert runner._observed_snapshot_cost == learned
-            assert resource_admission.observed_snapshot_cost == learned
+            assert runner._observed_task_cost == learned
+            assert resource_admission.observed_task_cost == learned
 
             # A later refill can sample the tail of a capture whose earlier
             # peak was already counted. Do not lower the cost again while
@@ -101,23 +101,23 @@ def test_runner_relearns_capture_cost_while_slots_refill(crawl, replacement_mb, 
             await start("large", 128 * 1024 * 1024)
             await start("overlap", 8 * 1024 * 1024)
             await finish("large")
-            learned = require(runner._observed_snapshot_cost)
+            learned = require(runner._observed_task_cost)
             assert learned > 96 * 1024 * 1024
-            assert await runner._observe_snapshot_memory()
+            assert await runner._observe_task_memory()
             await start("next", 8 * 1024 * 1024)
             await finish("overlap")
-            assert runner._observed_snapshot_cost == learned
-            assert resource_admission.observed_snapshot_cost == learned
+            assert runner._observed_task_cost == learned
+            assert resource_admission.observed_task_cost == learned
             await start("last", 8 * 1024 * 1024)
             await finish("next")
-            assert 0 < require(runner._observed_snapshot_cost) < learned
+            assert 0 < require(runner._observed_task_cost) < learned
             await finish("last")
         finally:
             for child in children.values():
                 if child.returncode is None:
                     child.kill()
                 await child.wait()
-            resource_admission.observed_snapshot_cost = previous
+            resource_admission.observed_task_cost = previous
             await runner.bus.destroy(clear=False)
 
     asyncio.run(measure())
@@ -139,7 +139,7 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
     try:
         assert child.stdout is not None
         assert child.stdout.readline().strip() == str(64 * 1024 * 1024)
-        active_memory = async_to_sync(runner._observe_snapshot_memory)()
+        active_memory = async_to_sync(runner._observe_task_memory)()
         assert active_memory is not None
         assert active_memory > 32 * 1024 * 1024
         assert runner._memory_peak_cost == active_memory
@@ -147,11 +147,11 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
         # Reproduce a heavy capture followed by a lighter one. The runner
         # must keep the full new peak, but an old spike should not block two
         # captures for many batches after that memory was returned.
-        previous = resource_admission.observed_snapshot_cost
+        previous = resource_admission.observed_task_cost
         try:
-            resource_admission.observed_snapshot_cost = None
-            runner._finish_warmup_snapshot("heavy")
-            assert resource_admission.observed_snapshot_cost == active_memory
+            resource_admission.observed_task_cost = None
+            runner._finish_warmup_task("heavy")
+            assert resource_admission.observed_task_cost == active_memory
             require(child.stdin).close()
             assert child.wait(timeout=10) == 0
             runner._memory_peak_cost = 0
@@ -164,10 +164,10 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
             try:
                 assert smaller.stdout is not None
                 assert smaller.stdout.readline().strip() == str(16 * 1024 * 1024)
-                growth = async_to_sync(runner._observe_snapshot_memory)()
+                growth = async_to_sync(runner._observe_task_memory)()
                 assert growth is not None and 0 < growth < active_memory
-                runner._finish_warmup_snapshot("lighter")
-                learned = resource_admission.observed_snapshot_cost
+                runner._finish_warmup_task("lighter")
+                learned = resource_admission.observed_task_cost
                 assert learned is not None and growth <= learned < active_memory
                 assert resource_admission.slots_for_headroom(2, 0, learned, active_memory + growth) == 2
             finally:
@@ -175,11 +175,11 @@ def test_runner_measures_active_growth_without_crediting_idle_memory(crawl):
                 smaller.stdin.close()
                 assert smaller.wait(timeout=10) == 0
         finally:
-            resource_admission.observed_snapshot_cost = previous
+            resource_admission.observed_task_cost = previous
         # Starting overlapping captures invalidates the isolated baseline. Do
         # not credit the whole runner/browser footprint as active allocation.
         runner._memory_baseline = None
-        assert async_to_sync(runner._observe_snapshot_memory)() is None
+        assert async_to_sync(runner._observe_task_memory)() is None
     finally:
         assert child.stdin is not None
         child.stdin.close()
@@ -1143,9 +1143,9 @@ def test_wait_for_snapshot_tasks_surfaces_already_failed_task():
 
         task = asyncio.create_task(fail())
         await asyncio.sleep(0)
-        crawl_runner.snapshot_tasks["snap-1"] = task
+        crawl_runner.tasks["snap-1"] = task
         with pytest.raises(RuntimeError, match="snapshot failed"):
-            await crawl_runner.wait_for_snapshot_tasks()
+            await crawl_runner.wait_for_tasks()
 
     asyncio.run(run_test())
 
@@ -1164,9 +1164,9 @@ def test_wait_for_snapshot_tasks_returns_after_completed_tasks_are_pruned():
     async def run_test():
         task = asyncio.create_task(asyncio.sleep(0))
         await task
-        crawl_runner.snapshot_tasks["snap-1"] = task
-        await asyncio.wait_for(crawl_runner.wait_for_snapshot_tasks(), timeout=0.5)
-        assert crawl_runner.snapshot_tasks == {}
+        crawl_runner.tasks["snap-1"] = task
+        await asyncio.wait_for(crawl_runner.wait_for_tasks(), timeout=0.5)
+        assert crawl_runner.tasks == {}
 
     asyncio.run(run_test())
 
@@ -1473,7 +1473,7 @@ def test_deferred_snapshot_releases_owned_lease(crawl):
 
     from archivebox.core.models import Snapshot
     from archivebox.workers.runner import run_due_snapshot
-    from archivebox.workers.resource_admission import RESOURCE_RECHECK_SECONDS
+    from django_model_workers.resource_admission import RESOURCE_RECHECK_SECONDS
 
     reserve = psutil.virtual_memory().total + psutil.swap_memory().total + 1
     crawl.status = crawl.StatusChoices.STARTED
@@ -1506,13 +1506,13 @@ def test_deferred_snapshot_releases_owned_lease(crawl):
 
 @pytest.mark.parametrize("change", ["lease", "paused", "excluded", "no_claim"])
 def test_resource_deferral_preserves_unowned_snapshot_lease(crawl, change):
+    from archivebox.workers.runner import CrawlRunner
     from datetime import timedelta
 
     import psutil
     from django.utils import timezone
 
     from archivebox.core.models import Snapshot
-    from archivebox.workers.runner import defer_crawl_for_resources
 
     crawl.status = crawl.StatusChoices.STARTED
     crawl.save()
@@ -1528,11 +1528,9 @@ def test_resource_deferral_preserves_unowned_snapshot_lease(crawl, change):
     # A due sibling keeps genuine admission relevant even when this row pauses.
     Snapshot.objects.create(crawl=crawl, url="https://example.com/due", status=Snapshot.StatusChoices.QUEUED, retry_at=timezone.now())
     reserve = psutil.virtual_memory().total + psutil.swap_memory().total + 1
-    assert defer_crawl_for_resources(
-        crawl,
-        config_overrides={"MEMORY_MIN_FREE": reserve},
-        claimed_snapshot=None if change == "no_claim" else claim,
-        excluded_snapshot_ids=[snapshot.pk] if change == "excluded" else (),
+    assert CrawlRunner(crawl, config_overrides={"MEMORY_MIN_FREE": reserve}).defer(
+        claimed=None if change == "no_claim" else claim,
+        excluded=[snapshot.pk] if change == "excluded" else (),
     )
     snapshot.refresh_from_db()
     assert (snapshot.status, snapshot.retry_at) == expected

@@ -89,9 +89,8 @@ def _run_shipped_snapshot_hook(
     bus = create_bus(name=f"test_real_{plugin}_{snapshot.id}")
     hook_process_service = HookProcessService(bus, emit_jsonl=False, interactive_tty=False)
     HookArchiveResultService(bus, emit_jsonl=False)
-    PersistedProcessService(bus)
-    if not cancel_result_write:
-        ArchiveResultService(bus)
+    projection = None if cancel_result_write else ArchiveResultService(bus)
+    PersistedProcessService(bus, on_started=projection.started if projection else None)
 
     async def run() -> None:
         try:
@@ -309,7 +308,7 @@ def test_archiveresult_event_retry_updates_existing_hook_row(tmp_path, hermetic_
     snapshot_dir = Path(snapshot.output_dir)
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     (snapshot_dir / "source.txt").write_text("first input", encoding="utf-8")
-    _, first_result = _run_shipped_snapshot_hook(
+    first_process, first_result = _run_shipped_snapshot_hook(
         snapshot,
         plugin="hashes",
         hook_name="on_Snapshot__93_hashes.py",
@@ -321,7 +320,7 @@ def test_archiveresult_event_retry_updates_existing_hook_row(tmp_path, hermetic_
     assert first_result.status == ArchiveResult.StatusChoices.SKIPPED
 
     (snapshot_dir / "source.txt").write_text("retry input", encoding="utf-8")
-    _, retry_result = _run_shipped_snapshot_hook(
+    retry_process, retry_result = _run_shipped_snapshot_hook(
         snapshot,
         plugin="hashes",
         hook_name="on_Snapshot__93_hashes.py",
@@ -329,6 +328,9 @@ def test_archiveresult_event_retry_updates_existing_hook_row(tmp_path, hermetic_
         env={"HASHES_ENABLED": "True"},
     )
     assert retry_result is not None
+    assert first_result.process_id == first_process.pk
+    assert retry_process.pk != first_process.pk
+    assert retry_result.process_id == retry_process.pk
     assert retry_result.id == first_result_id
     assert retry_result.status == ArchiveResult.StatusChoices.SUCCEEDED
     assert ArchiveResult.objects.filter(snapshot=snapshot, plugin="hashes", hook_name="on_Snapshot__93_hashes.py").count() == 1
@@ -1036,8 +1038,8 @@ def test_result_consumer_timeout_surfaces_after_real_hook_completion(tmp_path, h
         bus = create_bus(name="test_result_consumer_sqlite_contention")
         HookProcessService(bus, emit_jsonl=False, interactive_tty=False)
         HookResultService(bus, emit_jsonl=False)
-        ProcessService(bus)
-        ArchiveResultService(bus)
+        results = ArchiveResultService(bus)
+        ProcessService(bus, on_started=results.started)
         writer = await asyncio.to_thread(sqlite3.connect, db_path, check_same_thread=False)
         try:
             snapshot_event = SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=str(snapshot_dir))
@@ -1096,6 +1098,7 @@ def test_result_consumer_timeout_surfaces_after_real_hook_completion(tmp_path, h
     process = Process.objects.filter(pwd=str(output_dir)).latest("created_at")
     result = ArchiveResult.objects.get(snapshot=snapshot, plugin="hashes", hook_name=hook.name)
     assert process.exit_code == 0
+    assert result.process_id == process.pk
     assert result.status == ArchiveResult.StatusChoices.STARTED
     assert result.output_size == 0
     hashes = json.loads((output_dir / "hashes.json").read_text())

@@ -346,7 +346,7 @@ from asgiref.testing import ApplicationCommunicator
 from archivebox.core.asgi import application
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.workers.request_activity import request_activity
+from archivebox.workers.request_activity import request_stats
 from opentelemetry.trace import get_current_span
 
 url = 'https://news.ycombinator.com/'
@@ -379,14 +379,14 @@ async def run():
         client = ApplicationCommunicator(application, dict(scope))
         assert not client.future.done()
         await asyncio.sleep(0)
-        assert sum(request_activity().values()) == 1
+        assert sum(request_stats.counts().values()) == 1
         if cancel:
             client.future.cancel()
         else:
             await client.send_input({'type': 'http.disconnect'})
         await client.wait(timeout=5)
         assert client.output_queue.empty()
-        assert sum(request_activity().values()) == 0
+        assert sum(request_stats.counts().values()) == 0
 
     spans = []
     for cancel in (False, True):
@@ -407,7 +407,7 @@ async def run():
             await asyncio.wait_for(entered.wait(), 5)
             assert spans[-1].is_recording()
             assert messages[0]['status'] == 200
-            assert sum(request_activity().values()) == 1
+            assert sum(request_stats.counts().values()) == 1
         finally:
             if cancel:
                 task.cancel()
@@ -421,7 +421,7 @@ async def run():
                 release.set()
                 await asyncio.wait_for(task, 5)
         assert not spans[-1].is_recording()
-        assert sum(request_activity().values()) == 0
+        assert sum(request_stats.counts().values()) == 0
         assert get_current_span().get_span_context() == caller_context
         if not cancel:
             body = b''.join(m.get('body', b'') for m in messages)

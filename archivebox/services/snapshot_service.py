@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -10,15 +11,18 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 from abx_dl.events import (
     ArchiveResultEvent,
-    CrawlAbortEvent,
+    CrawlStartEvent,
     ProcessCompletedEvent,
-    ProcessStdoutEvent,
     SnapshotCleanupEvent,
     SnapshotCompletedEvent,
     SnapshotEvent,
 )
-from abx_dl.services.snapshot_service import SnapshotService as HookSnapshotService
+from abx_dl.services.snapshot_service import SnapshotServices
 from django_abxbus import LeasedProjection
+
+if TYPE_CHECKING:
+    from abx_dl.catalog import PluginCatalog
+    from abx_dl.services.snapshot_service import SnapshotService as DownloadSnapshotService
 
 
 def _load_discovery_context(snapshot_id: str):
@@ -224,88 +228,118 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         self.bus.on(SnapshotEvent, self.on_SnapshotEvent)
         self.bus.on(SnapshotCompletedEvent, self.on_SnapshotCompletedEvent)
         self.stopping: set[str] = set()
-        self._active: dict[str, HookSnapshotService] = {}
-        self._by_dir: dict[Path, HookSnapshotService] = {}
+        from archivebox.core.recovery_util import is_postgres_disconnect
+
+        self.executions = SnapshotServices(
+            bus,
+            cleanup=self.on_SnapshotCleanupEvent,
+            output=self.record_output,
+            interrupted=interrupted,
+            retryable=is_postgres_disconnect,
+        )
         self._known_outputs: dict[str, set[str]] = {}
         self._output_dirs: dict[str, dict] = {}
-        self._prepare: dict[str, Callable] = {}
-        self._listening = False
+        self.previews = {}
 
-    def _listen(self) -> None:
-        # Install once, after the runner's startup listeners. In particular,
-        # cancellation must be observable between claiming and launching.
-        self.bus.on(SnapshotEvent, self.prepare)
-        for event in HookSnapshotService.LISTENS_TO:
-            if event is CrawlAbortEvent:
-                self.bus.on(CrawlAbortEvent, self.abort)
-            else:
-                self.bus.on(event, self.route)
-        # Keep publication after producer cleanup, inside the same serial
-        # failure boundary and before abx-dl emits the terminal event.
-        self.bus.on(SnapshotCleanupEvent, self.on_SnapshotCleanupEvent)
-        self._listening = True
+    async def record_output(self, snapshot_id: str, event: ArchiveResultEvent | ProcessCompletedEvent) -> None:
+        known = self._known_outputs[snapshot_id]
+        if isinstance(event, ArchiveResultEvent):
+            # Readiness can precede exit. Expose declared paths without walking
+            # the output directory while the producer is still writing.
+            for output in event.output_files:
+                known.add(output.path if getattr(output, "root_relative", False) else f"{event.plugin}/{output.path}")
+        elif (
+            event.hook_name.startswith("on_Snapshot")
+            and event.pid
+            and not event.cancelled
+            and event.status != "skipped"
+            and snapshot_id not in self.stopping
+        ):
+            from archivebox.storage.inventory import discover_hook_files
 
-    def attach(self, service: HookSnapshotService, prepare: Callable) -> None:
-        # abx-dl subscribes each instance on construction. Remove those
-        # handlers before yielding so unrelated captures never see its events.
-        service.close()
-        if not self._listening:
-            self._listen()
-        self._active[service.snapshot.id] = self._by_dir[service.output_dir] = service
-        self._prepare[service.snapshot.id] = prepare
-        self._known_outputs[service.snapshot.id] = set()
-        self._output_dirs[service.snapshot.id] = {}
+            await discover_hook_files(snapshot_id, event, known, self._output_dirs[snapshot_id])
 
-    def detach(self, service: HookSnapshotService) -> None:
-        del self._known_outputs[service.snapshot.id], self._output_dirs[service.snapshot.id]
-        del self._active[service.snapshot.id], self._by_dir[service.output_dir], self._prepare[service.snapshot.id]
-        service.close()
+    async def run(
+        self,
+        parent: CrawlStartEvent,
+        payload: dict[str, Any],
+        *,
+        config: dict[str, Any],
+        derived: dict[str, Any],
+        configure: Callable[[dict[str, Any]], dict[str, Any]],
+        catalog: PluginCatalog,
+        factory: Callable[..., DownloadSnapshotService],
+        timeout: float,
+        publish_config: bool,
+        abort_requested: Callable[[], Awaitable[bool]],
+    ) -> bool:
+        from abx_dl.config import GlobalConfig, RuntimeConfig
+        from abx_dl.models import Snapshot
+        from abx_dl.orchestrator import publish_config_events
+        from archivebox.services.snapshot_preview import SnapshotPreview
 
-    async def prepare(self, event: SnapshotEvent) -> None:
-        if prepare := self._prepare.get(event.snapshot_id):
-            await prepare(event)
+        key = payload["id"]
+        output_dir = Path(payload["output_dir"])
+        self._known_outputs[key] = set()
+        self._output_dirs[key] = {}
 
-    async def route(self, event) -> None:
-        if isinstance(event, SnapshotEvent):
-            from archivebox.core.recovery_util import is_postgres_disconnect
+        async def abort():
+            return key in self.stopping or await abort_requested()
 
-            # A disconnect during preparation leaves the lease for recovery.
-            # No hook has started. Let the runner re-raise the original event
-            # error instead of emitting completion and sealing an empty capture.
-            if any(is_postgres_disconnect(result.error) for result in event.event_results.values()):
+        async def prepare(service: DownloadSnapshotService) -> None:
+            if key in self.stopping:
                 return
-        # Process events carry the plugin directory instead of a snapshot ID.
-        if isinstance(event, (ProcessCompletedEvent, ProcessStdoutEvent)):
-            owner = self._by_dir.get(Path(event.output_dir).parent)
-        else:
-            owner = self._active.get(event.snapshot_id)
-        if owner:
-            if isinstance(event, ArchiveResultEvent):
-                # A daemon can report readiness long before exit. Make its
-                # explicit paths visible immediately and never walk on stdout.
-                known = self._known_outputs[event.snapshot_id]
-                for output in event.output_files:
-                    known.add(output.path if getattr(output, "root_relative", False) else f"{event.plugin}/{output.path}")
-            elif (
-                isinstance(event, ProcessCompletedEvent)
-                and event.hook_name.startswith("on_Snapshot")
-                and event.pid
-                and not event.cancelled
-                and event.status != "skipped"
-                and owner.snapshot.id not in self.stopping
-            ):
-                from archivebox.storage.inventory import discover_hook_files
+            # Re-read permissions after the lease is claimed. An external
+            # change before execution can still veto sharing this URL.
+            prepared = await asyncio.to_thread(payload["_prepare"])
+            config.clear()
+            config.update(configure(prepared))
+            service.config = RuntimeConfig(user=GlobalConfig(**config), derived=derived)
+            if publish_config:
+                await publish_config_events(self.bus, config)
 
-                # Process completion is the first point at which unreported
-                # side files belong to a finished writer. Count them against
-                # the existing size limit before admitting the next hook.
-                snapshot_id = owner.snapshot.id
-                await discover_hook_files(snapshot_id, event, self._known_outputs[snapshot_id], self._output_dirs[snapshot_id])
-            await getattr(owner, f"on_{type(event).__name__}")(event)
+            def publish_input():
+                from django.db import close_old_connections
 
-    async def abort(self, event: CrawlAbortEvent) -> None:
-        for owner in tuple(self._active.values()):
-            await owner.on_CrawlAbortEvent(event)
+                try:
+                    row = prepared["_snapshot"]
+                    row.refresh_from_db()
+                    row.reconcile_filesystem_links()
+                    row.write_index_jsonl(output_dir=output_dir)
+                finally:
+                    close_old_connections()
+
+            preview = self.previews[key] = SnapshotPreview(service)
+            await preview.start(service)
+            await asyncio.to_thread(publish_input)
+
+        try:
+            completed = await self.executions.run(
+                parent,
+                snapshot=Snapshot(id=key, url=payload["url"], depth=int(payload["depth"]), crawl_id=self.crawl_id),
+                output_dir=output_dir,
+                catalog=catalog,
+                config=config,
+                derived=derived,
+                timeout=timeout,
+                factory=factory,
+                prepare=prepare,
+                publish_config=publish_config,
+                abort_requested=abort,
+                defer_output_scan=True,
+                stopped=lambda: key in self.stopping,
+            )
+            if completed is None:
+                return False
+            if not completed.error and config.get("HASHES_COLLECTION_DEDUP") is True:
+                from archivebox.core.collection_dedupe import deduplicate_sealed
+
+                await asyncio.to_thread(deduplicate_sealed, key)
+            return True
+        finally:
+            if preview := self.previews.pop(key, None):
+                preview.close()
+            del self._known_outputs[key], self._output_dirs[key]
 
     async def on_SnapshotEvent(self, event: SnapshotEvent) -> None:
         from archivebox.core.models import Snapshot
@@ -320,7 +354,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
                 await sync_to_async(snapshot.refresh_from_db, thread_sensitive=True)()
             if snapshot.status != Snapshot.StatusChoices.STARTED:
                 return
-            if owner := self._active.get(event.snapshot_id):
+            if owner := self.executions.active.get(event.snapshot_id):
                 from archivebox.config.constants import CONSTANTS
                 from archivebox.storage.inventory import manifest_files
                 from archivebox.storage.models import File
@@ -364,7 +398,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         )
 
     def _publish_snapshot(self, snapshot_id: str, snapshot, retry_plugins: list[str]) -> datetime:
-        service = self._active.get(snapshot_id)
+        service = self.executions.active.get(snapshot_id)
         cancelled = snapshot_id in self.stopping or bool(service and service.abort_requested)
         inventory = snapshot.finalize_output_metadata(cancelled=cancelled)
         snapshot.refresh_from_db()

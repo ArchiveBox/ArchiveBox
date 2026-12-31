@@ -394,7 +394,7 @@ def test_busy_crawl_does_not_report_snapshot_progress(initialized_archive):
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
-    from archivebox.workers.runner import _run_due_snapshot_id
+    from archivebox.workers.runner import snapshot_queue
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
     with use_archivebox_db(initialized_archive):
@@ -406,7 +406,7 @@ def test_busy_crawl_does_not_report_snapshot_progress(initialized_archive):
             retry_at=timezone.now() + timedelta(minutes=1),
         )
         snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, retry_at=timezone.now())
-        assert _run_due_snapshot_id(str(snapshot.id), lock_seconds=60, interactive_interrupts=False, runtime_config=None) is False
+        assert snapshot_queue().run_id(str(snapshot.id)) is False
 
 
 @pytest.mark.django_db(transaction=True)

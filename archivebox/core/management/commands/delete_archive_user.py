@@ -38,10 +38,8 @@ from archivebox.workers.archive_jobs import (
     DELETE_WORKER_TYPE,
     TRANSFER_WORKER_TYPE,
     enqueue_crawl_owner_transfer,
-    advance_archive_progress,
-    archive_progress,
     archive_jobs,
-    clear_archive_progress,
+    job_queue,
     pending_account_deletion,
 )
 from archivebox.workers.models import RETRY_AT_MAX
@@ -237,7 +235,7 @@ def delete_archive_user(
     with suppress(OSError, DatabaseError):
         if not resume or not caches["progress"].get(f"archive-job:{process.pk}"):
             total = snapshots.count() + crawls.count() + personas.count() + 1
-            archive_progress(process.pk, dict(done=0, total=total), detail=user.get_username())
+            job_queue.report(process.pk, dict(done=0, total=total), detail=user.get_username())
     if snapshots.exists():
         # The runner drains new snapshot requests before the next account
         # job. Yield until then, backing off only if work is still blocked.
@@ -252,7 +250,7 @@ def delete_archive_user(
     for crawl in crawls.select_related("created_by").order_by("pk").paged_iterator(chunk_size=100):
         with crawl_lifecycle_lock(str(crawl.pk), blocking=False) as claimed:
             if not claimed or not crawls.filter(pk=crawl.pk).exists() or crawl.snapshot_set.exists():
-                advance_archive_progress(process.pk, done)
+                job_queue.advance(process.pk, done)
                 return retry_at
             paths = crawl.output_paths_for_delete()
             if any(archive_path_owner(CONSTANTS.USERS_DIR, path) != user.username for path in paths):
@@ -262,14 +260,14 @@ def delete_archive_user(
             crawl.delete(using=using)
             done += 1
             if monotonic() >= report_at:
-                advance_archive_progress(process.pk, done)
+                job_queue.advance(process.pk, done)
                 done = 0
                 report_at = monotonic() + 1
     # Persona pre_delete queues the profile by UUID before the row disappears.
     for persona in personas:
         persona.delete(using=using)
         done += 1
-    advance_archive_progress(process.pk, done)
+    job_queue.advance(process.pk, done)
     if (
         process.children.filter(worker_type__in=["storage-delete", "persona-delete-local"])
         .exclude(status=Process.StatusChoices.EXITED, exit_code=0)
@@ -351,7 +349,7 @@ class Command(BaseCommand):
                 if not resume and User.objects.filter(pk=options["user_id"], is_active=True).exists():
                     next_command = args
                 if retry_at is not None and retry_at > timezone.now():
-                    advance_archive_progress(process.pk, 0, queued=True)
+                    job_queue.advance(process.pk, 0, queued=True)
                 Process.objects.filter(pk=process.pk).update(
                     cmd=next_command,
                     status=Process.StatusChoices.QUEUED,
@@ -361,6 +359,6 @@ class Command(BaseCommand):
                     retry_at=retry_at,
                 )
             else:
-                clear_archive_progress(process.pk)
+                job_queue.clear(process.pk)
                 process.refresh_from_db()
                 process.mark_exited(exit_code=code)

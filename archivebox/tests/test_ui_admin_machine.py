@@ -62,8 +62,8 @@ def real_projected_hash_result(snapshot, cached_abxpkg_lib_dir):
     bus = create_bus(name=f"test_admin_hashes_{snapshot.id}")
     HookProcessService(bus, emit_jsonl=False, interactive_tty=False)
     HookArchiveResultService(bus, emit_jsonl=False)
-    PersistedProcessService(bus)
-    ArchiveResultService(bus)
+    results = ArchiveResultService(bus)
+    PersistedProcessService(bus, on_started=results.started)
 
     async def run() -> None:
         try:

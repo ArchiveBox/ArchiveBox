@@ -18,7 +18,7 @@ from ninja import Router, Schema
 from ninja.errors import HttpError
 from pydantic import Field, StrictBool, StrictInt
 
-from archivebox.core.models import Folder, Snapshot
+from archivebox.core.models import Folder, Snapshot, apply_explicit_status
 from archivebox.core.permissions import permits_snapshot_link
 from archivebox.config.common import get_config
 from archivebox.crawls.models import Crawl
@@ -391,14 +391,12 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
 
             # STARTED is a worker lease. Never manufacture one by assigning
             # status directly or disturb an active worker for a metadata edit.
-            if action == "cancel":
-                crawl.cancel()
-            elif action == "pause":
-                crawl.pause()
-            elif crawl.is_paused and (paused_here or action in ("resume", "unpause")):
-                crawl.resume(when=data.retry_at)
-            elif crawl.status == Crawl.StatusChoices.SEALED and (delete or data.status in Crawl.RUNNABLE_STATES):
-                crawl.update_and_requeue(status=Crawl.StatusChoices.QUEUED, retry_at=data.retry_at or timezone.now())
+            if action in ("cancel", "pause"):
+                apply_explicit_status(crawl, Crawl.StatusChoices.SEALED if action == "cancel" else Crawl.StatusChoices.PAUSED)
+            elif (crawl.is_paused and (paused_here or action in ("resume", "unpause"))) or (
+                crawl.status == Crawl.StatusChoices.SEALED and (delete or data.status in Crawl.RUNNABLE_STATES)
+            ):
+                apply_explicit_status(crawl, Crawl.StatusChoices.QUEUED, when=data.retry_at)
             elif action == "start" or (data.status == "started" and crawl.status == "queued" and "retry_at" not in data.model_fields_set):
                 if not crawl.start_now():
                     raise HttpError(409, "Crawl is no longer queued")

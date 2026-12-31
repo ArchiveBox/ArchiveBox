@@ -174,7 +174,7 @@ def prepare_crawl_owner_transfer(
     from archivebox.config import CONSTANTS
     from archivebox.core.models import Snapshot
     from django_compact_uuid import compact_uuid
-    from archivebox.workers.archive_jobs import archive_progress
+    from archivebox.workers.archive_jobs import job_queue
 
     destination = destination.resolve(strict=True)
     archive_dir = CONSTANTS.ARCHIVE_DIR.resolve()
@@ -228,7 +228,7 @@ def prepare_crawl_owner_transfer(
             raise ValidationError("Crawl and Snapshot paths must not contain symlinks.")
         if not source.exists():
             continue
-        archive_progress(process_id, counts, detail=new_owner.get_username())
+        job_queue.report(process_id, counts, detail=new_owner.get_username())
         work = destination / str(len(prepared))
         work.mkdir()
         fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -301,7 +301,7 @@ def transfer_inactive_crawl_owner(
     from archivebox.crawls.locks import crawl_lifecycle_lock
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import archive_progress
+    from archivebox.workers.archive_jobs import job_queue
 
     if connection.in_atomic_block:
         raise ValidationError("Run the ownership transfer outside a database transaction.")
@@ -400,7 +400,7 @@ def transfer_inactive_crawl_owner(
                                 raise OSError(f"Upload in progress for {key}")
 
                         check()
-                        archive_progress(process_id, counts, detail=new_owner.get_username())
+                        job_queue.report(process_id, counts, detail=new_owner.get_username())
                         objects = move_snapshot(remote, [dest, prefix], check=check, require_index=False, staged=staged)
                         index_key = dest + CONSTANTS.JSONL_INDEX_FILENAME
                         changed = None

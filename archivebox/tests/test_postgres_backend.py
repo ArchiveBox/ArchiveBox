@@ -1737,7 +1737,7 @@ def test_web_only_archive_jobs(request, tmp_path, engine):
     nodes, common = _storage_nodes(request, tmp_path, engine)
     web, worker = nodes[:2]
     common += """
-from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE, enqueue_crawl_owner_transfer, pending_archive_jobs
+from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE, enqueue_crawl_owner_transfer, job_queue
 from archivebox.machine.models import Process
 from django.contrib.auth import get_user_model
 Process.current()
@@ -1747,14 +1747,14 @@ with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
     crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/", status="sealed")
     owner = get_user_model().objects.create_user(username="archivebox")
     job = enqueue_crawl_owner_transfer(crawl, owner.pk)
-    assert pending_archive_jobs().get().pk == job.pk
+    assert job_queue.pending().get().pk == job.pk
 """
     run_archivebox_cmd(["manage", "shell", "-c", submit], cwd=web[0], env=web[1], check=True)
     dispatch = common + """
 assert not Process.objects.archive_jobs([TRANSFER_WORKER_TYPE]).exists()
-assert pending_archive_jobs().get().worker_type == TRANSFER_WORKER_TYPE
+assert job_queue.pending().get().worker_type == TRANSFER_WORKER_TYPE
 with override_settings(STORAGES={"default": settings.STORAGES["default"]}):
-    assert not pending_archive_jobs().exists()
+    assert not job_queue.pending().exists()
 """
     run_archivebox_cmd(["manage", "shell", "-c", dispatch], cwd=worker[0], env=worker[1], check=True)
 
@@ -1816,14 +1816,14 @@ assert File.objects.filter(snapshot=snapshot, path__endswith="/title/title.txt")
             common
             + """
 import time
-from archivebox.workers.archive_jobs import archive_job_progress
+from archivebox.workers.archive_jobs import job_queue
 from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
 from archivebox.storage.workers import queued_captures
 from archivebox.machine.models import Process
 with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
     deadline = time.monotonic() + 22
     while True:
-        rows = archive_job_progress(live=True)
+        rows = job_queue.rows(live=True)
         if rows:
             break
         assert time.monotonic() < deadline, rows
@@ -1850,8 +1850,8 @@ with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
     completed = (
         common
         + """
-from archivebox.workers.archive_jobs import archive_job_progress
-assert not archive_job_progress(live=True)
+from archivebox.workers.archive_jobs import job_queue
+assert not job_queue.rows(live=True)
 assert File.objects.filter(path__endswith="/title/title.txt").count() == 2
 """
     )
@@ -2528,7 +2528,7 @@ def test_independent_sonic_indexes_follow_the_same_collection(
         PLUGINS="wget,search_backend_sonic",
         **sonic_env,
     )
-    server.wait_for_workers(("worker_sonic", "worker_runner"))
+    server.wait_for_workers(("worker_sonic", "worker_runner", "worker_maintenance"))
     peer = tmp_path / "writer"
     peer.mkdir()
     for folder in ("archive", "sonic"):
@@ -2556,7 +2556,7 @@ def test_independent_sonic_indexes_follow_the_same_collection(
     run_archivebox_cmd(["add", "--plugins=wget,search_backend_sonic", url, other], cwd=peer, env=env, check=True, timeout=120)
     assert len(list((peer / "sonic").glob("*/config.cfg"))) == 2
     supervisor(
-        "assert s.stopProcess('worker_runner', True); assert s.startProcess('worker_sonic', True); assert s.startProcess('worker_runner', True)",
+        "assert s.stopProcess('worker_maintenance', True); assert s.startProcess('worker_sonic', True); assert s.startProcess('worker_maintenance', True)",
     )
 
     # A URL/metadata match would hide a missing full-text posting.
@@ -2580,8 +2580,10 @@ for result in ArchiveResult.objects.filter(plugin='search_backend_sonic').select
 """
     before = dict(line.split() for line in _run_archivebox_manage_shell(peer, env, inspect).splitlines() if line.startswith("http"))
     assert set(before) == {url, other}
+    # The maintenance worker remembers which recent snapshots it has scanned.
+    # Restart it after flushing Sonic so it checks the same snapshots again.
+    supervisor("assert s.stopProcess('worker_maintenance', True)")
     # An existing posting wins even when the archived text has changed.
-    supervisor("assert s.stopProcess('worker_runner', True)")
     _run_archivebox_manage_shell(
         peer,
         env,
@@ -2611,7 +2613,7 @@ for snapshot in Snapshot.objects.all():
     wait_for_search("pomegranate", url, server.data_dir, server.env)
     assert search("discovery", environ=server.env) == []
     assert not run_archivebox_cmd(["list", "--search=contents", "--csv=url", "pomegranate"], cwd=peer, env=env, check=True).stdout.strip()
-    supervisor("assert s.startProcess('worker_runner', True)")
+    supervisor("assert s.startProcess('worker_maintenance', True)")
     wait_for_search("discovery", other, server.data_dir, server.env)
     contact = recursive_test_site["root_url"].rstrip("/") + "/contact"
     run_archivebox_cmd(["add", "--plugins=wget,search_backend_sonic", contact], cwd=peer, env=env, check=True, timeout=120)

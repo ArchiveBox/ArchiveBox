@@ -614,22 +614,21 @@ def test_process_admin_kill_actions_only_terminate_running_processes(running_pro
     assert any("Skipped 1 process" in msg for msg in messages)
 
 
-def test_process_admin_object_kill_action_redirects_and_skips_exited(real_hook_result):
-    from archivebox.machine.admin import ProcessAdmin
+def test_process_admin_object_kill_action_redirects_and_skips_exited(real_hook_result, admin_client):
     from archivebox.machine.models import Process
+    from archivebox.tests.conftest import ADMIN_TEST_HOST
 
     _, process, _ = real_hook_result
 
-    admin = ProcessAdmin(Process, AdminSite())
-    request = _admin_post_request(f"/admin/machine/process/{process.pk}/change/")
-
-    response = admin.kill_process(request, process)
+    # The action checks the signed-in user's permission on this process.
+    action_url = reverse("admin:machine_process_actions", kwargs={"pk": process.pk, "tool": "kill_process"})
+    response = admin_client.post(action_url, HTTP_HOST=ADMIN_TEST_HOST)
 
     assert response.status_code == 302
     assert response.url == reverse("admin:machine_process_change", args=[process.pk])
     process.refresh_from_db()
     assert process.status == Process.StatusChoices.EXITED
-    messages = [message.message for message in get_messages(request)]
+    messages = [message.message for message in get_messages(response.wsgi_request)]
     assert any("Skipped 1 process" in msg for msg in messages)
 
 

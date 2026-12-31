@@ -124,12 +124,12 @@ def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, 
     Process.current()
     scanner = {}
     assert scan_plugins(get_config(), scanner, history={}) == 1
-    from archivebox.workers.archive_jobs import archive_job_progress, archive_jobs
+    from archivebox.workers.archive_jobs import job_queue, archive_jobs
 
     job = Process.objects.get(worker_type="search_backend_sqlite")
     registered = archive_jobs()[job.worker_type]
     assert callable(registered["scan"]) and callable(registered["run"])
-    row = next(row for row in archive_job_progress() if row["label"] == "Updating SQLite FTS5 index")
+    row = next(row for row in job_queue.rows() if row["label"] == "Updating SQLite FTS5 index")
     assert (row["queued"], row["done"], row["total"]) == (True, 0, 1)
     assert job.cmd[-1:] == [snapshot.pk.hex]
     assert scan_plugins(get_config(), scanner, history={}) == 0
