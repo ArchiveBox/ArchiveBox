@@ -1067,9 +1067,10 @@ def run_due_snapshot(
                 schedule_all_crawls=schedule_all_crawls,
             )
         else:
-            if snapshot.status == Snapshot.StatusChoices.QUEUED:
-                snapshot.start_processing()
-                snapshot.refresh_from_db()
+            # start_processing refreshes the row even on a lost claim. A
+            # STARTED row may now belong to the worker that won the race.
+            if snapshot.status == Snapshot.StatusChoices.QUEUED and not snapshot.start_processing():
+                return False
             if snapshot.status != Snapshot.StatusChoices.STARTED:
                 return True
             options.update(
