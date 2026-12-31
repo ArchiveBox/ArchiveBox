@@ -1,23 +1,25 @@
 __package__ = "archivebox.progressmonitor"
 
 from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 import os
 import re
 import socket
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import lru_cache
 from hashlib import sha256
 from itertools import chain
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import DatabaseError
-from django.db.models import Case, CharField, Count, Exists, Max, OuterRef, Q, Value, When
-from django.db.models.functions import Cast, Substr
+from django.db.models import Case, Count, Exists, Max, OuterRef, Q, QuerySet, Value, When
+from django.db.models.functions import Substr
+from django_live_progress.tree import DisplayedTasks, ProcessSteps, Row, StepProgress, StepResults, TaskWindow, job_window
 from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
@@ -52,6 +54,66 @@ from archivebox.workers.models import RETRY_AT_MAX
 
 
 _SEED_PREVIEW_LENGTH = 4096
+
+
+class Preview(NamedTuple):
+    rank: int
+    started_at: datetime
+    source: str
+    machine: str
+
+
+class Previews:
+    """Select one live source per task and retain the latest saved image between batches."""
+
+    def __init__(self, sources: Iterable[str]):
+        self._order = {name: -rank for rank, name in enumerate(sources)}
+        self.running: dict[str, Preview] = {}
+        self.latest: dict[str, tuple[datetime, str]] = {}
+        self.images: dict[str, tuple[str, str]] = {}
+        self.loaded_at: dict[str, float] = {}
+
+    def record(self, key: str, source: str, started: datetime, machine: str, *, label: str | None = None) -> None:
+        if label is not None and (key not in self.latest or started > self.latest[key][0]):
+            self.latest[key] = (started, label)
+        if source in self._order:
+            preview = Preview(self._order[source], started, source, machine)
+            self.running[key] = max(preview, self.running.get(key, preview))
+
+    def image(self, key: str, saved: datetime, source: str, path: Callable[[], str | None]) -> None:
+        if key in self.running and saved < self.running[key].started_at:
+            return
+        if (image_path := path()) and saved.timestamp() > self.loaded_at.get(key, 0):
+            self.loaded_at[key] = saved.timestamp()
+            self.images[key] = (source, image_path)
+
+    @property
+    def ids(self) -> set[str]:
+        ids = set(self.running)
+        if self.images:
+            ids.add(max(self.images, key=self.loaded_at.__getitem__))
+        return ids
+
+    @property
+    def live_ids(self) -> set[str]:
+        # One saved image must never suppress live updates from other tabs.
+        return self.running.keys() - self.images.keys()
+
+    def loaded(self, key: str, at: datetime) -> None:
+        if at >= self.running[key].started_at:
+            self.loaded_at[key] = at.timestamp()
+
+    def tabs(self, displayed: DisplayedTasks, tasks: QuerySet, *, fields: Sequence[str]) -> Iterable[tuple[str, Row]]:
+        # A live tab can fall outside the task window. Fetch only its label
+        # and link fields, in a single query against the authorized scope.
+        missing = self.ids - displayed.by_id.keys()
+        if missing:
+            for row in tasks.filter(pk__in=missing).values("id", "status", *fields):
+                displayed.by_id[str(row["id"])] = row
+        for key in sorted(self.ids):
+            row = displayed.by_id.get(key)
+            if row and (row["status"] == "started" or key in self.images):
+                yield key, row
 
 
 def _crawl_domains(seed: str) -> str:
@@ -439,25 +501,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
         if not is_admin:
             header_crawl_scope, header_snapshot_scope, header_archiveresult_scope = crawl_scope, snapshot_scope, archiveresult_scope
 
-        def is_current_run_timestamp(event_ts, run_started_at) -> bool:
-            if run_started_at is None:
-                return True
-            if event_ts is None:
-                return False
-            return event_ts >= run_started_at
-
-        def archiveresult_matches_current_run(ar, run_started_at) -> bool:
-            if run_started_at is None:
-                return True
-            if ar.status in (
-                ArchiveResult.StatusChoices.QUEUED,
-                ArchiveResult.StatusChoices.STARTED,
-                ArchiveResult.StatusChoices.BACKOFF,
-            ):
-                return True
-            event_ts = ar.end_ts or ar.start_ts or ar.modified_at or ar.created_at
-            return is_current_run_timestamp(event_ts, run_started_at)
-
         def snapshot_output_url(snapshot, output_path: str) -> str:
             return build_snapshot_url(str(snapshot["id"]), output_path, request=request, config=request_config)
 
@@ -521,13 +564,11 @@ def live_progress_view(request, *, authorized_snapshot=None):
             if not route.strip():
                 raise ValueError(f"{name}: snapshot_live_preview_route must name a registered route")
             preview_routes[name] = route
-        preview_order = {name: rank for rank, name in enumerate(preview_routes)}
-        running_previews = {}
+        previews = Previews(preview_routes)
         navigating = set()
-        latest_hook = {}
 
         def screencast_frame_url(snapshot_id: str) -> str:
-            preview = running_previews.get(snapshot_id)
+            preview = previews.running.get(snapshot_id)
             if preview is None:
                 return ""
             _rank, started_at, plugin, machine = preview
@@ -632,6 +673,20 @@ def live_progress_view(request, *, authorized_snapshot=None):
             .order_by()
             .values("snapshot__crawl_id")
         )
+        expanded_crawl = request.GET.get("expanded_crawl")
+        if expanded_crawl is not None:
+            # A collapsed header only needs the beginning of a potentially large import.
+            crawl_scope = crawl_scope.annotate(seed=Substr("urls", 1, _SEED_PREVIEW_LENGTH + 1))
+        queued_scope = crawl_scope.filter(status=Crawl.StatusChoices.QUEUED)
+        if expanded_crawl is not None and is_admin:
+            # Submissions can create queued rows before any work starts. Check
+            # the indexed status first, then look for interrupted attempts.
+            children = snapshot_scope.filter(crawl_id=OuterRef("pk"))
+            started_children = children.filter(status__in=[Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.SEALED])
+            interrupted = children.filter(Q(downloaded_at__isnull=False) | Q(archiveresult__start_ts__isnull=False))
+            queued_scope = queued_scope.annotate(
+                has_started=Case(When(Exists(started_children), then=Value(True)), default=Exists(interrupted)),
+            )
         crawl_sections = (
             (Crawl.StatusChoices.STARTED, crawl_scope.filter(status=Crawl.StatusChoices.STARTED), crawls_active),
             (
@@ -641,16 +696,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 ),
                 None,
             ),
-            (Crawl.StatusChoices.QUEUED, crawl_scope.filter(status=Crawl.StatusChoices.QUEUED), crawls_queued),
+            (Crawl.StatusChoices.QUEUED, queued_scope, crawls_queued),
         )
-        # The interactive tree needs every running header, but only one set
-        # of URLs, config, snapshot cards and hook history. Keep the original
-        # bounded window for API clients which request all details together.
-        expanded_crawl = request.GET.get("expanded_crawl")
-        header_fields = ("id", "created_at", "created_by_id", "created_by__username", "status", "label", "schedule_id", "seed")
-        active_crawls_list = []
-        hidden_crawls = []
-        queued_crawls = []
 
         def retry_deadline(row):
             # A parked queue uses a sentinel rather than a scheduled retry.
@@ -659,93 +706,30 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 return int(due.timestamp() * 1000)
             return None
 
-        def add_section(status, section_scope, section_total):
-            nonlocal queued_crawls
-            limit = max(0, max_displayed_crawls - len(active_crawls_list))
-            if expanded_crawl is not None:
-                # Only read the start of a potentially huge import for the
-                # collapsed headers, in the same query as the counts' IDs.
-                section_scope = section_scope.annotate(seed=Substr("urls", 1, _SEED_PREVIEW_LENGTH + 1))
-            if expanded_crawl is not None and status == Crawl.StatusChoices.STARTED:
-                # Heartbeats change modified_at. Keep parallel rows stationary under the pointer.
-                active_crawls_list.extend(section_scope.values(*header_fields).order_by("id"))
-                return
-            fields = header_fields if expanded_crawl is not None else active_crawl_fields
-            if status == Crawl.StatusChoices.QUEUED and expanded_crawl is not None and is_admin:
-                # Limit IDs before reading seeds or probing history. Editing a job
-                # changes modified_at, but shouldn't move it between the two ends.
-                queue_ids = section_scope.order_by("-created_at", "-id").values_list("id", flat=True)
-                # The normal cards take their slots from the same ten queued
-                # jobs. Only the split between detailed and sparse data varies.
-                window = list(queue_ids[:11])
-                # A cached header count can lag the tree. Look ahead one ID so
-                # short queues need neither a second slice nor a "more" link.
-                if len(window) > 10:
-                    newest = window[:5]
-                    oldest = list(queue_ids.reverse().exclude(id__in=newest)[:5])
-                    window = newest + oldest[::-1]
-                    if cache_detail:
-                        section_total = section_scope.count()
-                else:
-                    section_total = len(window)
-                # Submission may create queued snapshots before any work starts.
-                # Recovery can put them back in that state after a hook ran.
-                children = snapshot_scope.filter(crawl_id=OuterRef("pk"))
-                started_children = children.filter(status__in=[Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.SEALED])
-                interrupted = children.filter(Q(downloaded_at__isnull=False) | Q(archiveresult__start_ts__isnull=False))
-                # Short-circuit on the (crawl, status) index before considering
-                # hook history, even for a very large partially finished import.
-                headers = section_scope.filter(pk__in=window).annotate(
-                    has_started=Case(When(Exists(started_children), then=Value(True)), default=Exists(interrupted)),
-                )
-                by_id = {row["id"]: row for row in headers.values(*fields, "has_started", "retry_at")}
-                ordered = [by_id[pk] for pk in window if pk in by_id]
-                rows = ordered[:limit]
-                # Keep the preview in its original slot. Only the selected
-                # row joins the detail query, without consuming another slot.
-                active_crawls_list.extend(row for row in ordered[limit:] if str(row["id"]) == expanded_crawl)
-                queued_crawls = [
-                    {
-                        "id": str(row["id"]),
-                        "domains": _crawl_domains(row["seed"]),
-                        "source": _crawl_source(row),
-                        "created_by": row["created_by__username"],
-                        "started": row["created_at"].isoformat(),
-                        "has_started": row["has_started"],
-                        "retry_at": retry_deadline(row),
-                    }
-                    for row in ordered[limit:]
-                ]
-            else:
-                rows = list(section_scope.values(*fields).order_by("-modified_at")[:limit]) if limit else []
-            active_crawls_list.extend(rows)
-            if len(rows) == limit and not crawl_id_filter and not scoped_snapshot:
-                # Paused crawls have no stored count, and counting them scans every
-                # due snapshot; the "N hidden" note may trail by a few seconds.
-                if section_total is None:
-                    scope_key = f"{request.user.pk}:{is_admin}:{crawl_id_filter}:{scoped_snapshot.pk if scoped_snapshot else ''}"
-                    section_total = cache.get_or_set(f"progress-paused-crawls:{scope_key}", section_scope.count, timeout=10)
-                assert section_total is not None
-                hidden = section_total - len(rows)
-                if status == Crawl.StatusChoices.QUEUED:
-                    hidden -= len(queued_crawls)
-                if hidden > 0:
-                    hidden_crawls.append(
-                        {"status": status, "count": hidden, "url": f"/admin/crawls/crawl/?status__exact={status}"},
-                    )
-
-        if include_tree:
-            for section in crawl_sections:
-                add_section(*section)
-        if expanded_crawl is not None and active_crawls_list:
-            running = [row for row in active_crawls_list if row["status"] == Crawl.StatusChoices.STARTED]
-            ids = {str(row["id"]) for row in active_crawls_list}
-            if expanded_crawl and expanded_crawl not in ids:
-                expanded_crawl = str(active_crawls_list[0]["id"]) if len(running) <= 1 else ""
-            if expanded_crawl:
-                details = crawl_scope.filter(pk=expanded_crawl).values(*active_crawl_fields).first()
-                if details:
-                    next(row for row in active_crawls_list if str(row["id"]) == expanded_crawl).update(details)
+        active_crawls_list, queued_rows, hidden_crawls = job_window(
+            crawl_scope,
+            crawl_sections if include_tree else (),
+            expanded=expanded_crawl,
+            limit=max_displayed_crawls,
+            fields=active_crawl_fields,
+            header_fields=("id", "created_at", "created_by_id", "created_by__username", "status", "label", "schedule_id", "seed"),
+            queue_fields=("has_started", "retry_at") if is_admin else (),
+            hidden_url=None if crawl_id_filter or scoped_snapshot else lambda status: f"/admin/crawls/crawl/?status__exact={status}",
+            count_key=f"progress-paused-crawls:{request.user.pk}:{is_admin}:{crawl_id_filter}:{scoped_snapshot.pk if scoped_snapshot else ''}",
+            refresh_total=cache_detail,
+        )
+        queued_crawls = [
+            {
+                "id": str(row["id"]),
+                "domains": _crawl_domains(row["seed"]),
+                "source": _crawl_source(row),
+                "created_by": row["created_by__username"],
+                "started": row["created_at"].isoformat(),
+                "has_started": row["has_started"],
+                "retry_at": retry_deadline(row),
+            }
+            for row in queued_rows
+        ]
         for crawl in active_crawls_list:
             crawl["id"] = str(crawl["id"])
             if crawl.get("persona_id"):
@@ -767,25 +751,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 persona_details_by_id[str(persona.id)] = persona_details
                 persona_details_by_name[persona.name] = persona_details
         active_crawl_ids = [crawl["id"] for crawl in active_crawls_list]
-        snapshot_counts_by_crawl: dict[str, dict[str, int]] = {str(crawl_id): {} for crawl_id in active_crawl_ids}
-        hidden_snapshots_by_crawl: dict[str, list[dict[str, object]]] = {str(crawl_id): [] for crawl_id in active_crawl_ids}
-        active_snapshot_scope = snapshot_scope.filter(crawl_id__in=active_crawl_ids)
-        if active_crawl_ids:
-            # The existing (crawl, status, modified_at) index covers these counts.
-            # Byte totals and cancellation details require table reads, so sample
-            # those separately and share cached values between viewer tabs.
-            for row in active_snapshot_scope.order_by().values("crawl_id", "status").annotate(count=Count("*")):
-                crawl_id = str(row["crawl_id"])
-                snapshot_counts_by_crawl[crawl_id][row["status"]] = row["count"]
-
         crawl_process_pids: dict[str, int] = {}
         snapshot_process_pids: dict[str, int] = {}
-        process_records_by_crawl: dict[str, list[tuple[dict[str, object], object | None]]] = {}
-        process_records_by_snapshot: dict[str, list[tuple[dict[str, object], object | None]]] = {}
+        crawl_steps = ProcessSteps(machine_id)
+        snapshot_steps = ProcessSteps(machine_id)
         seen_process_records: set[str] = set()
         crawls_by_id = {str(crawl["id"]): crawl for crawl in active_crawls_list}
         started_snapshot_fields = (
-            "id_str",
             "depth",
             "config__RETRY_PLUGINS",
             "config__PLUGINS",
@@ -794,19 +766,14 @@ def live_progress_view(request, *, authorized_snapshot=None):
             "url",
             "timestamp",
             "bookmarked_at",
-            "crawl_id_str",
             "title",
             "downloaded_at",
             "fs_version",
-            "status",
             "retry_at",
         )
         queued_snapshot_fields = (
-            "id_str",
             "url",
-            "crawl_id_str",
             "title",
-            "status",
             "retry_at",
             # A QUEUED row whose hooks already spawned (or ?all_plugins=1) gets
             # the full payload, whose view_url needs the archive path columns.
@@ -815,37 +782,18 @@ def live_progress_view(request, *, authorized_snapshot=None):
             "bookmarked_at",
             "created_at",
         )
-        # Reserve space for started URLs first. Fetch the queued tail now
-        # because hooks can spawn before their snapshot leaves QUEUED.
-        started_windows = []
-        queued_snapshots = []
-        remaining_snapshots = max_displayed_snapshots
-        for status in (Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.QUEUED):
-            for crawl_id in detailed_crawl_ids:
-                total = snapshot_counts_by_crawl[crawl_id].get(status, 0)
-                expanded = expanded_snapshot_bucket == f"{crawl_id}:{status}"
-                limit = min(total, remaining_snapshots + (max_displayed_snapshots if expanded else 0))
-                remaining_snapshots = max(0, remaining_snapshots - limit)
-                if total > limit:
-                    hidden_snapshots_by_crawl[crawl_id].append(
-                        {
-                            "status": status,
-                            "count": total - limit,
-                            "url": f"/admin/core/snapshot/?crawl_id__exact={crawl_id}&snapshot_status={status}",
-                        },
-                    )
-                if not limit:
-                    continue
-                rows = active_snapshot_scope.filter(crawl_id=crawl_id, status=status).annotate(
-                    id_str=Cast("id", CharField()),
-                    crawl_id_str=Cast("crawl_id", CharField()),
-                )
-                if status == Snapshot.StatusChoices.STARTED:
-                    started_windows.append((rows, limit, total))
-                else:
-                    queued_snapshots.extend(
-                        sorted(rows.values(*queued_snapshot_fields).order_by("modified_at")[:limit], key=lambda row: row["id_str"]),
-                    )
+        snapshot_window = TaskWindow(
+            snapshot_scope,
+            job_field="crawl_id",
+            job_ids=active_crawl_ids,
+            detailed_ids=detailed_crawl_ids,
+            queued_fields=queued_snapshot_fields,
+            expanded=expanded_snapshot_bucket,
+            limit=max_displayed_snapshots,
+            # Worker directories use the compact form even when PostgreSQL casts a UUID with hyphens.
+            format_id=lambda value: value.replace("-", ""),
+            hidden_url=lambda key, status: f"/admin/core/snapshot/?crawl_id__exact={key}&snapshot_status={status}",
+        )
 
         # Worker counts and screencasts cover every started crawl/snapshot, not
         # just the displayed window (and still work when the tree is skipped).
@@ -853,7 +801,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             str(snapshot_id).replace("-", ""): str(crawl_id).replace("-", "")
             for snapshot_id, crawl_id in header_snapshot_scope.filter(status=Snapshot.StatusChoices.STARTED).values_list("id", "crawl_id")
         }
-        worker_snapshot_crawls.update((row["id_str"].replace("-", ""), row["crawl_id_str"].replace("-", "")) for row in queued_snapshots)
+        worker_snapshot_crawls.update((row["id"], row["crawl_id"]) for row in snapshot_window.queued)
         # The running crawl heartbeats modified_at, so it is always among the
         # displayed started crawls; no separate started-crawl query needed.
         worker_crawl_ids = set(worker_snapshot_crawls.values()) | set(crawls_by_id)
@@ -910,16 +858,19 @@ def live_progress_view(request, *, authorized_snapshot=None):
         setup_dirs = {}
         setup_runners = {}
 
+        def process_ids(pwd, snapshot_crawls, crawl_ids):
+            # The web and worker machines can mount the collection at different
+            # paths. Match the innermost ID from the authorized rows.
+            if not pwd:
+                return "", ""
+            parts = [part.replace("-", "") for part in reversed(Path(pwd).parts)]
+            snapshot_id = next((part for part in parts if part in snapshot_crawls), "")
+            if snapshot_id:
+                return snapshot_crawls[snapshot_id], snapshot_id
+            return next((part for part in parts if part in crawl_ids), ""), ""
+
         for proc in running_processes.iterator(chunk_size=64):
-            if not proc["pwd"]:
-                continue
-            path_parts = [path_part.replace("-", "") for path_part in reversed(Path(proc["pwd"]).parts)]
-            snapshot_id = next((path_part for path_part in path_parts if path_part in worker_snapshot_crawls), "")
-            crawl_id = (
-                worker_snapshot_crawls[snapshot_id]
-                if snapshot_id
-                else next((path_part for path_part in path_parts if path_part in worker_crawl_ids), "")
-            )
+            crawl_id, snapshot_id = process_ids(proc["pwd"], worker_snapshot_crawls, worker_crawl_ids)
             if not crawl_id:
                 continue
             workers.record(
@@ -942,20 +893,19 @@ def live_progress_view(request, *, authorized_snapshot=None):
             if not include_tree or crawl_id not in crawls_by_id or (scoped_snapshot and snapshot_id != str(scoped_snapshot.pk)):
                 continue
             _plugin, _label, phase, _hook_name = _process_label(proc["cmd"])
-            if admin_previews and phase == "snapshot" and snapshot_id and proc["started_at"]:
+            if snapshot_id and proc["started_at"]:
+                show_step = admin_previews and phase == "snapshot"
                 # The recorder starts on about:blank. Navigation may paint
                 # before its result is saved, even on a slow or failed load.
-                if _plugin == "chrome" and "chrome_navigate" in _hook_name:
+                if show_step and _plugin == "chrome" and "chrome_navigate" in _hook_name:
                     navigating.add(snapshot_id)
-                if snapshot_id not in latest_hook or proc["started_at"] > latest_hook[snapshot_id][0]:
-                    latest_hook[snapshot_id] = (proc["started_at"], _label)
-            if _plugin in preview_routes and snapshot_id and proc["started_at"]:
-                # CDP sends frames only when the page changes. Keep a still
-                # frame visible for its live capture, never for a previous run.
-                # This query already selects RUNNING rows; trust the runner's
-                # recorded state instead of probing its PID during every poll.
-                preview = (-preview_order[_plugin], proc["started_at"], _plugin, proc["machine__guid"][:8])
-                running_previews[snapshot_id] = max(preview, running_previews.get(snapshot_id, preview))
+                previews.record(
+                    snapshot_id,
+                    _plugin,
+                    proc["started_at"],
+                    proc["machine__guid"][:8] if _plugin in preview_routes else "",
+                    label=_label if show_step else None,
+                )
             # Only the producing node owns this PID. Frame requests can use
             # the producer's machine directory on a shared collection.
             if proc["machine_id"] != machine_id:
@@ -965,40 +915,12 @@ def live_progress_view(request, *, authorized_snapshot=None):
             if phase == "snapshot" and snapshot_id and proc["pid"]:
                 snapshot_process_pids.setdefault(snapshot_id, proc["pid"])
 
-        # Use the same live processes as the header. In a breadth-first
-        # crawl, newer URLs waiting for a tab can fill the entire window.
-        # Only rank when the window overflows. Heartbeats must never
-        # reorder visible rows under the pointer.
-        snapshots = []
-        for rows, limit, total in started_windows:
-            if total > limit and workers.task_ids:
-                rows = rows.alias(live=Q(pk__in=workers.task_ids)).order_by("-live", "id")
-                # A tab can be outside the 20-card window on a busy node.
-                # Keep the selected snapshot inside the same bounded window.
-                if focus_snapshot in running_previews:
-                    rows = rows.alias(focused=Q(pk=focus_snapshot)).order_by("-focused", "-live", "id")
-            else:
-                rows = rows.order_by("id" if expanded_crawl is not None else "-modified_at")
-            snapshots.extend(sorted(rows.values(*started_snapshot_fields)[:limit], key=lambda row: row["id_str"]))
-        snapshots.extend(queued_snapshots)
-        for snapshot in snapshots:
-            # Process.pwd points at Snapshot.output_dir, which uses CompactUUID
-            # hex path components. Keep progress IDs compact too so process rows
-            # can be matched without carrying dashed/undashed variants.
-            snapshot["id"] = str(snapshot.pop("id_str")).replace("-", "")
-            snapshot["crawl_id"] = str(snapshot.pop("crawl_id_str")).replace("-", "")
-        snapshots_by_id = {str(snapshot["id"]): snapshot for snapshot in snapshots}
-        displayed_snapshots_by_crawl: dict[str, list[dict]] = {str(crawl_id): [] for crawl_id in active_crawl_ids}
-        # Within each group keep ID order across lease heartbeats. Put
-        # active URLs above the fold even with many parked siblings.
-        snapshots.sort(key=lambda row: row["id"] not in workers.task_ids)
-        for snapshot in snapshots:
-            crawl_snapshots = displayed_snapshots_by_crawl.setdefault(str(snapshot["crawl_id"]), [])
-            crawl_snapshots.append(snapshot)
-        displayed_snapshot_ids = [
-            snapshot["id"] for crawl_snapshots in displayed_snapshots_by_crawl.values() for snapshot in crawl_snapshots
-        ]
-        detailed_snapshot_ids = [snapshot["id"] for snapshot in snapshots if snapshot["status"] != Snapshot.StatusChoices.QUEUED]
+        displayed_snapshots = snapshot_window.display(
+            started_snapshot_fields,
+            active_ids=workers.task_ids,
+            focus=focus_snapshot if focus_snapshot in previews.running else "",
+            order_by="id" if expanded_crawl is not None else "-modified_at",
+        )
         # A setup daemon can span days. Exact plugin directories use the
         # (process_type, worker_type, pwd, started_at) index on any web node
         # without widening the rolling snapshot history to the whole crawl.
@@ -1018,16 +940,18 @@ def live_progress_view(request, *, authorized_snapshot=None):
             .order_by("-started_at")
         )
         recent_processes = (
-            process_scope(displayed_snapshot_ids)
+            process_scope(displayed_snapshots.ids)
             .filter(machine_id=machine_id, modified_at__gte=now - timedelta(minutes=10))
             .values(*process_value_fields)
             .order_by("-modified_at")
         )
 
-        archiveresults_by_snapshot: dict[str, list[ArchiveResult]] = {str(snapshot_id): [] for snapshot_id in detailed_snapshot_ids}
-        if detailed_snapshot_ids:
+        archiveresults_by_snapshot: dict[str, list[ArchiveResult]] = {
+            str(snapshot_id): [] for snapshot_id in displayed_snapshots.detail_ids
+        }
+        if displayed_snapshots.detail_ids:
             displayed_archiveresults = (
-                archiveresult_scope.filter(snapshot_id__in=detailed_snapshot_ids)
+                archiveresult_scope.filter(snapshot_id__in=displayed_snapshots.detail_ids)
                 .select_related("process")
                 .only(
                     "id",
@@ -1054,38 +978,15 @@ def live_progress_view(request, *, authorized_snapshot=None):
             for archiveresult in displayed_archiveresults:
                 archiveresults_by_snapshot.setdefault(str(archiveresult.snapshot_id), []).append(archiveresult)
 
-        def find_snapshot_for_process(proc_pwd: Path) -> dict | None:
-            for path_part in reversed(proc_pwd.parts):
-                snapshot = snapshots_by_id.get(path_part.replace("-", ""))
-                if snapshot:
-                    return snapshot
-            return None
-
-        def find_crawl_for_process(proc_pwd: Path) -> dict | None:
-            for path_part in reversed(proc_pwd.parts):
-                crawl = crawls_by_id.get(path_part.replace("-", ""))
-                if crawl:
-                    return crawl
-            return None
-
+        displayed_snapshot_crawls = {key: row["crawl_id"] for key, row in displayed_snapshots.by_id.items()}
         chrome_ready = {}
         for proc in chain(setup_processes.iterator(chunk_size=64), recent_processes.iterator(chunk_size=64)):
             # The event catalog builds capture schemas. A server with no
             # process history should not load it just to render the admin.
             from abx_dl.events import PROCESS_EXIT_SKIPPED
 
-            if not proc["pwd"]:
-                continue
-            proc_pwd = Path(proc["pwd"])
-            matched_snapshot = find_snapshot_for_process(proc_pwd)
-            matched_crawl = (
-                crawls_by_id.get(str(matched_snapshot["crawl_id"])) if matched_snapshot is not None else find_crawl_for_process(proc_pwd)
-            )
-            if matched_snapshot is not None:
-                crawl_id, snapshot_id = str(matched_snapshot["crawl_id"]), str(matched_snapshot["id"])
-            elif matched_crawl is not None:
-                crawl_id, snapshot_id = str(matched_crawl["id"]), ""
-            else:
+            crawl_id, snapshot_id = process_ids(proc["pwd"], displayed_snapshot_crawls, crawls_by_id)
+            if not crawl_id:
                 continue
 
             plugin, label, phase, hook_name = _process_label(proc["cmd"])
@@ -1124,34 +1025,18 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 elif label == "chrome launch" and status in ("started", "succeeded") and crawl_id in chrome_ready:
                     status = "succeeded"
                     ended_at = chrome_ready[crawl_id]
-            payload: dict[str, object] = {
-                "id": str(proc["id"]),
-                "plugin": plugin,
-                "label": label,
-                "hook_name": hook_name,
-                "status": status,
-                "phase": phase,
-                "source": "process",
-                "process_id": str(proc["id"]),
-            }
-            if status == "started" and proc["pid"] and proc["machine_id"] == machine_id:
-                payload["pid"] = proc["pid"]
-            # Badge width encodes hook duration. Running hooks get their start
-            # so the browser grows them between polls; finished ones a fixed span.
-            if status == "started" and proc["started_at"]:
-                payload["started_at"] = proc["started_at"].isoformat()
-            elif proc["started_at"] and ended_at:
-                payload["elapsed"] = round(max(0.0, (ended_at - proc["started_at"]).total_seconds()), 1)
-            proc_started_at = proc["started_at"] or proc["modified_at"]
-            proc_run_at = (
-                proc_started_at
-                if proc["status"] == Process.StatusChoices.RUNNING
-                else (proc["ended_at"] or proc["modified_at"] or proc_started_at)
+            steps = snapshot_steps if phase == "snapshot" and snapshot_id else crawl_steps
+            steps.add(
+                record_scope,
+                proc,
+                running=proc["status"] == Process.StatusChoices.RUNNING,
+                status=status,
+                ended_at=ended_at,
+                plugin=plugin,
+                label=label,
+                hook_name=hook_name,
+                phase=phase,
             )
-            if phase == "snapshot" and snapshot_id:
-                process_records_by_snapshot.setdefault(snapshot_id, []).append((payload, proc_run_at))
-            elif crawl_id:
-                process_records_by_crawl.setdefault(crawl_id, []).append((payload, proc_run_at))
 
         # Collection totals and per-crawl totals share one background worker
         # slot. Give an explicitly requested collection total first chance so
@@ -1162,7 +1047,11 @@ def live_progress_view(request, *, authorized_snapshot=None):
         # The list's provisional title, image and hook count arrive before
         # the dedicated extractors. Read only the bounded expanded cards from
         # scratch cache, never the archive or any of its output files.
-        live_previews = caches["thumbnails"].get_many([f"live:{key}" for key in detailed_snapshot_ids]) if detailed_snapshot_ids else {}
+        live_previews = (
+            caches["thumbnails"].get_many([f"live:{key}" for key in displayed_snapshots.detail_ids])
+            if displayed_snapshots.detail_ids
+            else {}
+        )
         badge_icons = {}
         total_workers = len(workers.worker_ids)
         # The header's "active" means captures in progress. STARTED rows also
@@ -1185,7 +1074,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
 
         def render_crawl(crawl):
             crawl_id = str(crawl["id"])
-            crawl_snapshot_counts = snapshot_counts_by_crawl.get(crawl_id, {})
+            crawl_snapshot_counts = snapshot_window.counts.get(crawl_id, {})
             total_snapshots = sum(crawl_snapshot_counts.values())
             completed_snapshots = crawl_snapshot_counts.get(Snapshot.StatusChoices.SEALED, 0)
             started_snapshots = crawl_snapshot_counts.get(Snapshot.StatusChoices.STARTED, 0)
@@ -1235,59 +1124,31 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     header["has_started"] = crawl["has_started"]
             if "config" not in crawl:
                 return {**header, "collapsed": True, "active_snapshots": []}
-            crawl_run_started_at = crawl["created_at"]
-            crawl_setup_plugins = [
-                payload
-                for payload, proc_started_at in process_records_by_crawl.get(crawl_id, [])
-                if is_current_run_timestamp(proc_started_at, crawl_run_started_at)
-            ]
-            crawl_setup_total = len(crawl_setup_plugins)
-            crawl_setup_completed = sum(1 for item in crawl_setup_plugins if item.get("status") == "succeeded")
-            crawl_setup_failed = sum(1 for item in crawl_setup_plugins if item.get("status") == "failed")
-            crawl_setup_pending = sum(1 for item in crawl_setup_plugins if item.get("status") == "queued")
+            setup = StepProgress(crawl_steps.for_run(crawl_id, crawl["created_at"]))
             crawl_screencast_url = ""
             crawl_screencast_link = ""
 
             # Get active snapshots for this crawl (already prefetched)
             active_snapshots_for_crawl = []
             default_selection = parse_plugin_selection(crawl["config"].get("PLUGINS")) or get_enabled_plugins(config=crawl["config"])
-            displayed = displayed_snapshots_by_crawl[crawl_id]
+            displayed = displayed_snapshots.by_job[crawl_id]
             retry_history = {}
             if is_admin and scoped_snapshot is None:
                 queued_rows = [row for row in displayed if row["status"] == Snapshot.StatusChoices.QUEUED]
                 if queued_rows:
                     retry_history = snapshot_retry_history(crawl, queued_rows, now)
             for snapshot in displayed:
-                snapshot_run_started_at = snapshot.get("downloaded_at") or snapshot.get("created_at")
-                snapshot_process_started_at = snapshot.get("created_at")
-                # Get archive results only for displayed active snapshots. Large crawls can
-                # contain thousands of sealed snapshots, and prefetching all their results
-                # makes the progress endpoint compete with the runner.
-                snapshot_results = [
-                    ar
-                    for ar in archiveresults_by_snapshot.get(str(snapshot["id"]), [])
-                    if archiveresult_matches_current_run(ar, snapshot_run_started_at)
-                ]
-                if snapshot["status"] == Snapshot.StatusChoices.QUEUED:
-                    snapshot_results = []
-                attempt_started_at = workers.started_at.get(str(snapshot["id"]))
-                if attempt_started_at is not None:
-                    # Every capture reruns all hooks from scratch. An unfinished
-                    # row older than every live hook was left by an interrupted
-                    # attempt and is superseded; finished rows keep showing the
-                    # outputs on disk until this attempt overwrites them.
-                    snapshot_results = [
-                        ar
-                        for ar in snapshot_results
-                        if ar.status in ArchiveResult.FINAL_STATES or ar.start_ts is None or ar.start_ts >= attempt_started_at
-                    ]
-
-                # Keep earlier successful outputs available for previews, but
-                # count and display just the latest result for each hook.
-                latest_results = {(ar.plugin, ar.hook_name): ar for ar in snapshot_results}
-                successful = [result for result in snapshot_results if result.status == ArchiveResult.StatusChoices.SUCCEEDED]
-                favicon_result, icon_path = next(get_snapshot_role_outputs(successful, "list_icon"), (None, None))
-                screenshot_result, image_path = next(get_snapshot_role_outputs(successful, "primary_preview"), (None, None))
+                attempt_started_at = workers.started_at.get(snapshot["id"])
+                results = StepResults(
+                    archiveresults_by_snapshot.get(snapshot["id"], ()) if snapshot["status"] != Snapshot.StatusChoices.QUEUED else (),
+                    key=lambda ar: (ar.plugin, ar.hook_name),
+                    since=snapshot.get("downloaded_at") or snapshot.get("created_at"),
+                    attempt_started_at=attempt_started_at,
+                    active=(ArchiveResult.StatusChoices.QUEUED, ArchiveResult.StatusChoices.STARTED, ArchiveResult.StatusChoices.BACKOFF),
+                    final=ArchiveResult.FINAL_STATES,
+                )
+                favicon_result, icon_path = next(get_snapshot_role_outputs(results.successful, "list_icon"), (None, None))
+                screenshot_result, image_path = next(get_snapshot_role_outputs(results.successful, "primary_preview"), (None, None))
 
                 # Share each path within this response; subsequent requests read
                 # fresh rows, including partial saves that do not touch modified_at.
@@ -1298,18 +1159,16 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     ar.id: ar.embed_path_db(output_file_map=ar.output_files)
                     if ar.output_files or ar.status == ArchiveResult.StatusChoices.SUCCEEDED
                     else None
-                    for ar in latest_results.values()
+                    for ar in results.latest.values()
                 }
                 for preview, selected in ((favicon_result, icon_path), (screenshot_result, image_path)):
                     if preview is not None and (selected or preview.id not in output_paths):
                         output_paths[preview.id] = selected or preview.embed_path_db(output_file_map=preview.output_files)
 
-                plugin_progress_values: list[int] = []
-                all_plugins: list[dict[str, object]] = []
                 # Report only the network code. Hook text may also contain a
                 # signed destination URL, credentials or a full traceback.
                 navigation_error = ""
-                for result in latest_results.values():
+                for result in results.latest.values():
                     if (
                         result.status == ArchiveResult.StatusChoices.FAILED
                         and result.plugin == "chrome"
@@ -1318,7 +1177,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         if match := NAVIGATION_ERROR.search(result.output_str or ""):
                             navigation_error = match[1]
                             break
-                seen_process_ids = {str(ar.process_id) for ar in snapshot_results if ar.process_id}
                 snapshot_title = (
                     str(snapshot["title"] or "")
                     if snapshot["status"] == Snapshot.StatusChoices.QUEUED
@@ -1336,7 +1194,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 snapshot_screencast_url = ""
                 snapshot_screencast_link = ""
                 snapshot_fallback_urls: list[str] = []
-                title_result = get_snapshot_role_result(snapshot_results, "title_source")
+                title_result = get_snapshot_role_result(results.current, "title_source")
                 if not snapshot_title and title_result is not None:
                     snapshot_title = Snapshot._normalize_title_candidate(title_result.output_str, snapshot_url=snapshot["url"])
                 snapshot_title = snapshot_title or early_title
@@ -1368,40 +1226,10 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         crawl_screencast_url = snapshot_screencast_url
                         crawl_screencast_link = snapshot_screencast_link
 
-                def plugin_sort_key(ar):
-                    status_order = {
-                        ArchiveResult.StatusChoices.STARTED: 0,
-                        ArchiveResult.StatusChoices.QUEUED: 1,
-                        ArchiveResult.StatusChoices.SUCCEEDED: 2,
-                        ArchiveResult.StatusChoices.NORESULTS: 3,
-                        ArchiveResult.StatusChoices.FAILED: 4,
-                    }
-                    return (status_order.get(ar.status, 5), ar.plugin, ar.hook_name or "")
-
-                for ar in sorted(latest_results.values(), key=plugin_sort_key):
+                steps = StepProgress(expected=expected_hooks, final=("succeeded", "failed", "skipped", "noresults"))
+                for ar in results.ordered(("started", "queued", "succeeded", "noresults", "failed")):
                     status = ar.status
                     process = ar.process_record
-                    progress_value = 0
-                    started_at = None
-                    if status in (
-                        ArchiveResult.StatusChoices.SUCCEEDED,
-                        ArchiveResult.StatusChoices.FAILED,
-                        ArchiveResult.StatusChoices.SKIPPED,
-                        ArchiveResult.StatusChoices.NORESULTS,
-                    ):
-                        progress_value = 100
-                    elif status == ArchiveResult.StatusChoices.STARTED:
-                        started_at = ar.start_ts or (process.started_at if process else None)
-                        timeout = process.timeout if process else 120
-                        if started_at and timeout:
-                            elapsed = max(0.0, (now - started_at).total_seconds())
-                            progress_value = int(min(99, max(1, (elapsed / float(timeout)) * 100)))
-                        else:
-                            progress_value = 1
-                    else:
-                        progress_value = 0
-
-                    plugin_progress_values.append(progress_value)
                     plugin, label, phase, hook_name = _hook_details(ar.hook_name or ar.plugin, plugin=ar.plugin)
 
                     plugin_payload = {
@@ -1429,45 +1257,29 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         plugin_payload["output_url"] = snapshot_view_url(snapshot, output_path)
                     if status == ArchiveResult.StatusChoices.STARTED and process:
                         plugin_payload["pid"] = process.pid
-                    if status == ArchiveResult.StatusChoices.STARTED:
-                        plugin_payload["progress"] = progress_value
-                        plugin_payload["timeout"] = process.timeout if process else 120
-                        if started_at:
-                            plugin_payload["started_at"] = started_at.isoformat()
-                    elif ar.start_ts and ar.end_ts:
-                        plugin_payload["elapsed"] = round(max(0.0, (ar.end_ts - ar.start_ts).total_seconds()), 1)
                     plugin_payload["source"] = "archiveresult"
-                    all_plugins.append(plugin_payload)
+                    steps.add(
+                        plugin_payload,
+                        started_at=ar.start_ts
+                        or (process.started_at if status == ArchiveResult.StatusChoices.STARTED and process else None),
+                        ended_at=ar.end_ts,
+                        timeout=process.timeout if process else 120,
+                        now=now,
+                    )
 
-                for proc_payload, proc_started_at in process_records_by_snapshot.get(str(snapshot["id"]), []):
-                    if not is_current_run_timestamp(proc_started_at, snapshot_process_started_at):
-                        continue
+                for proc_payload in snapshot_steps.for_run(snapshot["id"], snapshot.get("created_at")):
                     # Process commands include the executable extension, while
                     # abx-dl reports the hook's filename stem.
                     name = str(proc_payload["hook_name"])
                     plugin = proc_payload["plugin"]
                     if (
-                        proc_payload["process_id"] in seen_process_ids
-                        or (plugin, name) in latest_results
-                        or (plugin, name.rsplit(".", 1)[0]) in latest_results
+                        proc_payload["process_id"] in results.process_ids
+                        or (plugin, name) in results.latest
+                        or (plugin, name.rsplit(".", 1)[0]) in results.latest
                     ):
                         continue
-                    all_plugins.append(proc_payload)
+                    steps.add(proc_payload)
 
-                    proc_status = proc_payload.get("status")
-                    if proc_status in ("succeeded", "failed", "skipped"):
-                        plugin_progress_values.append(100)
-                    elif proc_status == "started":
-                        plugin_progress_values.append(1)
-                    else:
-                        plugin_progress_values.append(0)
-
-                total_plugins = max(expected_hooks, len(all_plugins))
-                completed_plugins = sum(1 for item in all_plugins if item.get("status") == "succeeded")
-                failed_plugins = sum(1 for item in all_plugins if item.get("status") == "failed")
-                pending_plugins = total_plugins - len(all_plugins) + sum(1 for item in all_plugins if item.get("status") == "queued")
-
-                snapshot_progress = int(sum(plugin_progress_values) / total_plugins) if total_plugins else 0
                 worker_state = workers.task_state(
                     str(snapshot["id"]),
                     started=snapshot["status"] == Snapshot.StatusChoices.STARTED,
@@ -1517,18 +1329,18 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         header["rate_limited_until"] = until
                     elif until:
                         snapshot_payload["rate_limited_until"] = until
-                if snapshot["status"] != Snapshot.StatusChoices.QUEUED or all_plugins or snapshot_process_pids.get(str(snapshot["id"])):
+                if snapshot["status"] != Snapshot.StatusChoices.QUEUED or steps.items or snapshot_process_pids.get(str(snapshot["id"])):
                     snapshot_payload.update(
                         {
                             "view_url": snapshot_view_url(snapshot),
                             "started": attempt_started_at.isoformat() if attempt_started_at else None,
-                            "progress": snapshot_progress,
-                            "total_plugins": total_plugins,
-                            "completed_plugins": completed_plugins,
-                            "failed_plugins": failed_plugins,
+                            "progress": steps.progress,
+                            "total_plugins": steps.total,
+                            "completed_plugins": steps.completed,
+                            "failed_plugins": steps.failed,
                             "navigation_error": navigation_error,
-                            "pending_plugins": pending_plugins,
-                            "all_plugins": all_plugins,
+                            "pending_plugins": steps.pending,
+                            "all_plugins": steps.items,
                         },
                     )
                     if snapshot_preview_url:
@@ -1619,7 +1431,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 and not workers.worker_ids
                 and not retry_at_future
                 and bool(started_snapshots or pending_snapshots)
-                and not any(row.get("retry_at") and row["retry_at"] > now for row in displayed_snapshots_by_crawl[crawl_id])
+                and not any(row.get("retry_at") and row["retry_at"] > now for row in displayed_snapshots.by_job[crawl_id])
             )
 
             return {
@@ -1648,15 +1460,15 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 if avg_snapshot_size is not None
                 else "…",
                 "tags": crawl_tags,
-                "setup_plugins": crawl_setup_plugins,
-                "setup_total_plugins": crawl_setup_total,
-                "setup_completed_plugins": crawl_setup_completed,
-                "setup_failed_plugins": crawl_setup_failed,
-                "setup_pending_plugins": crawl_setup_pending,
+                "setup_plugins": setup.items,
+                "setup_total_plugins": setup.total,
+                "setup_completed_plugins": setup.completed,
+                "setup_failed_plugins": setup.failed,
+                "setup_pending_plugins": setup.pending,
                 "screencast_url": crawl_screencast_url,
                 "screencast_link": crawl_screencast_link,
                 "active_snapshots": active_snapshots_for_crawl,
-                "hidden_snapshots": hidden_snapshots_by_crawl.get(crawl_id, []),
+                "hidden_snapshots": snapshot_window.hidden.get(crawl_id, []),
                 "can_start": can_start,
                 "urls_preview": urls_preview,
                 "retry_at_future": retry_at_future,
@@ -1693,9 +1505,6 @@ def live_progress_view(request, *, authorized_snapshot=None):
             # A saved screenshot often outlives the Chrome tab. Keep the most
             # recent one between batches, but never scan a crawl's history or
             # open image files on the polling path.
-            preview_ids = set(running_previews)
-            loaded_at = {}
-            screenshots = {}
             if screenshots_only and active_crawl_ids:
                 images = (
                     archiveresult_scope.filter(
@@ -1709,18 +1518,15 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     .order_by("-start_ts")[:max_displayed_snapshots]
                 )
                 for result in images:
-                    key = str(result.snapshot_id)
-                    if key in running_previews and result.end_ts < running_previews[key][1]:
-                        continue
-                    path = result.embed_path_db(output_file_map=result.output_files) or get_plugin_default_output_path(result.plugin)
-                    if path and result.end_ts.timestamp() > loaded_at.get(key, 0):
-                        loaded_at[key] = result.end_ts.timestamp()
-                        screenshots[key] = (result.plugin, path)
-                if screenshots:
-                    preview_ids.add(max(loaded_at, key=loaded_at.__getitem__))
-            # A recently saved screenshot in one crawl must not suppress
-            # navigation events from every other Chrome tab in the cluster.
-            live_ids = running_previews.keys() - screenshots.keys()
+                    previews.image(
+                        str(result.snapshot_id),
+                        result.end_ts,
+                        result.plugin,
+                        lambda result=result: (
+                            result.embed_path_db(output_file_map=result.output_files) or get_plugin_default_output_path(result.plugin)
+                        ),
+                    )
+            live_ids = previews.live_ids
             if live_ids:
                 # A cast starts before Chrome navigates. Even with every crawl
                 # collapsed, fetch just the last successful load per live tab.
@@ -1737,34 +1543,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     .values("snapshot_id")
                     .annotate(loaded_at=Max("end_ts"))
                 )
-                loaded_at.update(
-                    {
-                        str(row["snapshot_id"]): row["loaded_at"].timestamp()
-                        for row in navigations
-                        if row["loaded_at"] >= running_previews[str(row["snapshot_id"])][1]
-                    },
-                )
+                for row in navigations:
+                    previews.loaded(str(row["snapshot_id"]), row["loaded_at"])
 
-            # The 20-card window must never hide a live tab. Project missing
-            # labels in one scoped query, without loading their hook histories.
-            missing = preview_ids - snapshots_by_id.keys()
-            if missing:
-                for row in snapshot_scope.filter(pk__in=missing).values(
-                    "id",
-                    "crawl_id",
-                    "url",
-                    "title",
-                    "fs_version",
-                    "timestamp",
-                    "bookmarked_at",
-                    "created_at",
-                    "status",
-                ):
-                    snapshots_by_id[str(row["id"])] = row
-            if preview_ids:
+            if previews.ids:
                 # Collapsed crawls omit card results. Fetch just the icon
                 # manifests for the remaining tabs in one scoped query.
-                missing_icons = preview_ids - archiveresults_by_snapshot.keys()
+                missing_icons = previews.ids - archiveresults_by_snapshot.keys()
                 if missing_icons:
                     for icon in (
                         archiveresult_scope.filter(
@@ -1777,32 +1562,39 @@ def live_progress_view(request, *, authorized_snapshot=None):
                     ):
                         archiveresults_by_snapshot.setdefault(str(icon.snapshot_id), []).append(icon)
                 payload["screencasts"] = []
-                for key in sorted(preview_ids):
-                    row = snapshots_by_id.get(key)
-                    if not row or (row["status"] != Snapshot.StatusChoices.STARTED and key not in screenshots):
-                        continue
+                for key, row in previews.tabs(
+                    displayed_snapshots,
+                    snapshot_scope,
+                    fields=("crawl_id", "url", "title", "fs_version", "timestamp", "bookmarked_at", "created_at"),
+                ):
                     image_url = ""
-                    if key in screenshots:
-                        plugin, path = screenshots[key]
+                    if key in previews.images:
+                        plugin, path = previews.images[key]
                         image_url = (
                             reverse(
                                 "admin:core_snapshot_preview",
                                 args=(key, plugin, path.removeprefix(f"{plugin}/")),
-                                query={"thumbnail": 1, "v": loaded_at[key]},
+                                query={"thumbnail": 1, "v": previews.loaded_at[key]},
                             )
                             if admin_previews
-                            else snapshot_output_url(row, path) + f"?v={loaded_at[key]}"
+                            else snapshot_output_url(row, path) + f"?v={previews.loaded_at[key]}"
                         )
                     # Wget can publish a page cover well before Chrome's
                     # listeners attach. Fetch it on demand, never in this poll.
                     cover_url = ""
-                    preview = running_previews.get(key)
+                    preview = previews.running.get(key)
                     icon_url = favicon_url(row, get_snapshot_role_result(archiveresults_by_snapshot.get(key, ()), "list_icon"))
-                    if admin_previews and preview and preview[2] == "chrome_screencast" and key not in loaded_at and key not in navigating:
+                    if (
+                        admin_previews
+                        and preview
+                        and preview.source == "chrome_screencast"
+                        and key not in previews.loaded_at
+                        and key not in navigating
+                    ):
                         cover_url = reverse(
                             "admin:core_snapshot_preview",
                             args=(key,),
-                            query={"after": preview[1].timestamp()},
+                            query={"after": preview.started_at.timestamp()},
                         )
                     payload["screencasts"].append(
                         {
@@ -1811,13 +1603,13 @@ def live_progress_view(request, *, authorized_snapshot=None):
                             "title": row["title"] or live_previews.get(f"live:{key}", (0, "", ""))[1],
                             "url": row["url"],
                             "favicon_url": icon_url,
-                            "active": key in running_previews,
+                            "active": key in previews.running,
                             "status": row["status"],
                             "screencast_url": "" if image_url else screencast_frame_url(key),
                             "preview_url": image_url,
                             "cover_url": cover_url,
-                            "hook": latest_hook[key][1] if key in latest_hook else "",
-                            "loaded_at": loaded_at.get(key),
+                            "hook": previews.latest[key][1] if key in previews.latest else "",
+                            "loaded_at": previews.loaded_at.get(key),
                             "screencast_link": snapshot_view_url(row),
                         },
                     )

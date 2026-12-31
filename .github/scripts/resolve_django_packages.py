@@ -21,7 +21,7 @@ for requirement in config["project"]["dependencies"]:
         continue
     # Keep the existing disconnect UI until the last-ping change is adopted.
     # A subsequent dependency update resumes normal main-branch tracking.
-    if name == "django-live-progress" and "/eebd4cac6fb0" in requirement:
+    if name == "django-live-progress" and "/9eccc93aaa0e" in requirement:
         continue
     # Only switch to the registry once we have verified ownership and declared
     # the package there. An unrelated PyPI upload can claim an unused name.

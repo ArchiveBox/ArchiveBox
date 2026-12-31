@@ -29,7 +29,6 @@ abx-dl = "2100-01-01T00:00:00Z"
 abx-plugins = "2100-01-01T00:00:00Z"
 abxbus = { timestamp = "0001-01-01T00:00:00Z", span = "PT1S" }
 abxpkg = "2100-01-01T00:00:00Z"
-django-abx-search = { timestamp = "0001-01-01T00:00:00Z", span = "PT1S" }
 django-compact-uuid = { timestamp = "0001-01-01T00:00:00Z", span = "PT1S" }
 django-record-picker = { timestamp = "0001-01-01T00:00:00Z", span = "PT1S" }
 django-rules-engine = { timestamp = "0001-01-01T00:00:00Z", span = "PT1S" }
@@ -342,7 +341,7 @@ requires-dist = [
     { name = "django", specifier = ">=6.1.4" },
     { name = "django-abx-config", url = "https://github.com/ArchiveBox/django-abx-config/archive/ad2407aec98119501a8a487aefa08d6fa47862f7.tar.gz" },
     { name = "django-abx-plugins", url = "https://github.com/ArchiveBox/django-abx-plugins/archive/6d42db99ab8d2de8b74730f60a2e55a8c4b6a516.tar.gz" },
-    { name = "django-abx-search", specifier = ">=0.1.0" },
+    { name = "django-abx-search", url = "https://github.com/ArchiveBox/django-abx-search/archive/3474fd46bfeefd6e3f5b27392847e022eae5aa27.tar.gz" },
     { name = "django-abxbus", url = "https://github.com/ArchiveBox/django-abxbus/archive/ba59656c6c9a2f183ef6715aed3fbc76b4feee63.tar.gz" },
     { name = "django-admin-change-form", url = "https://github.com/ArchiveBox/django-admin-change-form/archive/831da9bfdb6b30bc8b3748cfbfd36c74ccc5dab7.tar.gz" },
     { name = "django-admin-data-views", specifier = ">=0.4.1" },
@@ -356,7 +355,7 @@ requires-dist = [
     { name = "django-extensions", specifier = ">=3.2.3" },
     { name = "django-folder-sidebar", url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/62d9ac6b84638f20b458619058daac92b1e2df8f.tar.gz" },
     { name = "django-key-value-editor", url = "https://github.com/ArchiveBox/django-key-value-editor/archive/cf04dcb8b3aee377f789918a1e0056415329abc1.tar.gz" },
-    { name = "django-live-progress", url = "https://github.com/ArchiveBox/django-live-progress/archive/eebd4cac6fb09deae993971d0ad3a10f273f5ff5.tar.gz" },
+    { name = "django-live-progress", url = "https://github.com/ArchiveBox/django-live-progress/archive/9eccc93aaa0ea1f2751108aeced32f6f4cbea28e.tar.gz" },
     { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/7c4f37b0eaaa4eb70cfffe59b0e90921c1df3498.tar.gz" },
     { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/75929ee5f9fb95772374c3db6b7e004e8a9d35cd.tar.gz" },
     { name = "django-model-workers", url = "https://github.com/ArchiveBox/django-model-workers/archive/4fda7e8e30c4fba1b08714665ee617832c2d0fab.tar.gz" },
@@ -1212,14 +1211,14 @@ provides-extras = ["admin", "config"]
 [[package]]
 name = "django-abx-search"
 version = "0.1.0"
-source = { registry = "https://pypi.org/simple" }
+source = { url = "https://github.com/ArchiveBox/django-abx-search/archive/3474fd46bfeefd6e3f5b27392847e022eae5aa27.tar.gz" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/20/ed/afb976c28e23c9f42526de4acfdea9ae700dd08559641911505180de5476/django_abx_search-0.1.0.tar.gz", hash = "sha256:cefe763ef030b4121be53289f720b35fd32d47acce4f249f385014c3530d7e9b", size = 88883, upload-time = "2026-12-31T12:56:29.31Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/86/5e/d8732621958542c0aa92f648c9f721ff871decc628c6b86ad16f467b6f35/django_abx_search-0.1.0-py3-none-any.whl", hash = "sha256:67ac7bcd31863dffbfe0e595da9904e7824acb7015193607f2413adff116e7df", size = 109194, upload-time = "2026-12-31T12:56:28.368Z" },
-]
+sdist = { hash = "sha256:583f9ea79eabd1ac11afe3ce4b487b56b63b3c06bf51f30ccf3920cea127993d" }
+
+[package.metadata]
+requires-dist = [{ name = "django", specifier = ">=5.2" }]
 
 [[package]]
 name = "django-abxbus"
@@ -1388,12 +1387,12 @@ requires-dist = [{ name = "django", specifier = ">=5.2" }]
 [[package]]
 name = "django-live-progress"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-live-progress/archive/eebd4cac6fb09deae993971d0ad3a10f273f5ff5.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-live-progress/archive/9eccc93aaa0ea1f2751108aeced32f6f4cbea28e.tar.gz" }
 dependencies = [
     { name = "django" },
     { name = "psutil" },
 ]
-sdist = { hash = "sha256:d99c5998ccfed9696185e40b328fc717845c097c2a55f38d50ab8fbb79c9de3d" }
+sdist = { hash = "sha256:69a2418f37da4c6e4ee35be1d825637ad339c5d496e2d7bf7f1740da51e5298c" }
 
 [package.metadata]
 requires-dist = [

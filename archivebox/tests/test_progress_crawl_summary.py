@@ -155,3 +155,54 @@ def test_crawl_summary_aggregates_sealed_rows_once(crawl, scope):
         assert crawl_summary(crawl.pk, snapshot_id=snapshot_id) == summary
     assert len(cached_queries) == 0
     cache.clear()
+
+
+def test_preview_priority_and_recent_images_are_independent_per_tab():
+    from archivebox.progressmonitor.views import Previews
+
+    started = timezone.now()
+    recent = started + timedelta(seconds=2)
+    previews = Previews(["stream", "frames"])
+    previews.record("es", "stream", started, "local", label="Open preview")
+    previews.record("es", "frames", recent, "local", label="Export")
+    previews.record("fr", "stream", recent, "local")
+    assert previews.running["es"].source == "stream"
+    assert previews.latest["es"][1] == "Export"
+    previews.image("es", started, "preview", lambda: "es.png")
+    previews.image("fr", started, "preview", lambda: "fr.png")
+    previews.image("it", recent, "preview", lambda: "it.png")
+    assert previews.ids == {"es", "fr", "it"}
+    assert previews.live_ids == {"fr"}
+    previews.loaded("fr", started)
+    assert "fr" not in previews.loaded_at
+    previews.loaded("fr", recent)
+    assert previews.loaded_at["fr"] == recent.timestamp()
+    assert previews.images["es"] == ("preview", "es.png")
+    assert previews.ids == {"es", "fr", "it"}
+
+
+@pytest.mark.django_db
+def test_collapsed_tabs_fetch_labels_from_authorized_tasks_only(snapshot, django_assert_num_queries):
+    from django_live_progress.tree import TaskWindow
+    from archivebox.progressmonitor.views import Previews
+
+    visible = snapshot
+    hidden = Snapshot.objects.create(crawl=snapshot.crawl, url="https://docs.djangoproject.com/", status=Snapshot.StatusChoices.STARTED)
+    authorized = Snapshot.objects.filter(pk=visible.pk)
+    tasks = TaskWindow(
+        authorized,
+        job_ids=[str(snapshot.crawl_id)],
+        detailed_ids=[],
+        queued_fields=("url",),
+        hidden_url=lambda key, status: f"?crawl={key}&status={status}",
+        job_field="crawl_id",
+    )
+    displayed = tasks.display(("language",), active_ids=set())
+    assert displayed.ids == []
+    previews = Previews(["stream"])
+    for task in (visible, hidden):
+        previews.record(str(task.pk), "stream", timezone.now(), "local")
+    with django_assert_num_queries(1):
+        tabs = list(previews.tabs(displayed, authorized, fields=("url",)))
+    assert [(key, row["url"]) for key, row in tabs] == [(str(visible.pk), visible.url)]
+    assert displayed.ids == []
