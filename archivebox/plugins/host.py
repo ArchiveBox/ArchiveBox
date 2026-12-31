@@ -57,34 +57,6 @@ def plugin_command_env(config=None) -> dict[str, str]:
     return BinProvider.build_exec_env(base_env=PluginEnv.model_validate(dict(os.environ)).to_env(), extra_env=env)
 
 
-PROCESS_RECORD_FIELDS = (
-    "id",
-    "pid",
-    "parent_id",
-    "status",
-    "process_type",
-    "worker_type",
-    "cmd__0",
-    "started_at",
-    "ended_at",
-    "exit_code",
-    "archiveresult__id",
-    "archiveresult__start_ts",
-    "archiveresult__plugin",
-    "archiveresult__snapshot__url",
-    "archiveresult__snapshot_id",
-    "archiveresult__hook_name",
-    "archiveresult__output_size",
-    "archiveresult__snapshot__title",
-    "archiveresult__snapshot__crawl_id",
-    "archiveresult__snapshot__crawl__label",
-    "iface__iface",
-    "iface__ip_local",
-    "iface__ip_public",
-    "iface__modified_at",
-)
-
-
 class ArchiveBoxHost:
     @property
     def machine_id(self):
@@ -921,31 +893,26 @@ class ArchiveBoxHost:
             if key
         ]
 
-    def process_records(self, request, *, after=None, ids=(), limit=128):
-        """Bounded current-machine processes plus newly created lifecycle rows."""
+    def process_records(self, request, *, limit=128):
+        """Only sample PIDs owned by hooks running on this machine."""
         from archivebox.machine.models import Machine, Process
 
         require_superuser(request)
-        limit = min(max(limit, 1), 128)
-        processes = Process.objects.filter(machine=Machine.current_readonly())
-        fields = PROCESS_RECORD_FIELDS
-        if after:
-            # Advance a bounded primary-key window before filtering by machine.
-            # Sorting all historical rows for one machine would grow with the collection.
-            keys = list(Process.objects.filter(pk__gt=UUID(after)).order_by("pk").values_list("pk", flat=True)[:limit])
-            rows = list(processes.filter(pk__in=keys).values(*fields))
-            cursor = str(keys[-1]) if keys else after
-        else:
-            # Uses the existing (machine, process_type, -modified_at) index.
-            rows = list(processes.filter(process_type=Process.TypeChoices.HOOK).order_by("-modified_at").values(*fields)[:limit])
-            cursor = str(max(row["id"] for row in rows)) if rows else None
-        active = list(processes.filter(status="running").order_by().values(*fields)[:limit])
-        tracked = list(processes.filter(pk__in=[UUID(value) for value in ids[:128]]).values(*fields))
-        records = list({str(row["id"]): row for row in [*rows, *tracked, *active]}.values())
-        snapshot_ids = list(
-            dict.fromkeys(row["archiveresult__snapshot_id"] for row in [*active, *rows, *tracked] if row["archiveresult__snapshot_id"]),
-        )[:16]
-        return {"records": records, "cursor": cursor, "output_dirs": self._snapshot_output_dirs(snapshot_ids)}
+        machine = Machine.current_readonly()
+        if not machine:
+            return []
+        rows = Process.objects.filter(machine=machine, status="running", process_type=Process.TypeChoices.HOOK)
+        return list(
+            rows.order_by().values_list(
+                "pid",
+                "started_at",
+                "archiveresult__plugin",
+                "archiveresult__snapshot__crawl_id",
+                "iface__iface",
+                "iface__ip_local",
+                "iface__ip_public",
+            )[: min(max(1, limit), 128)]
+        )
 
     @staticmethod
     def _snapshot_output_dirs(snapshot_ids):
@@ -967,18 +934,6 @@ class ArchiveBoxHost:
             )
         }
 
-    def process_history_records(self, request, *, before=None, since=None, limit=128):
-        """Page recorded downloads for the collection across machine identities."""
-        require_superuser(request)
-        reporters = self.download_reporters(request, self.plugin_catalog())
-        return self._process_history_page(request, reporters, before, since, limit)
-
-    def process_artifact_history_records(self, request, *, plugin, before=None, since=None, limit=32):
-        """Page completed plugin captures with their saved output directories."""
-        page = self._process_history_page(request, (plugin,), before, since, limit)
-        page["output_dirs"] = self._snapshot_output_dirs({row["archiveresult__snapshot_id"] for row in page["records"]})
-        return page
-
     @staticmethod
     def _result_history(request, before, since, *, starts=False):
         from archivebox.core.models import ArchiveResult
@@ -986,9 +941,9 @@ class ArchiveBoxHost:
         require_superuser(request)
         results = ArchiveResult.objects.all()
         if starts:
-            # Admission counts real hook starts only. A URL filter decision
-            # can have a result but never launches a process.
-            results = results.filter(start_ts__isnull=False, process__isnull=False)
+            # Filter process-less decisions after LIMIT. Otherwise even a
+            # small sample can scan millions of consecutive skipped rows.
+            results = results.filter(start_ts__isnull=False)
         if since:
             results = results.filter(start_ts__gt=since)
         if since or starts:
@@ -1014,124 +969,50 @@ class ArchiveBoxHost:
 
         limit = min(max(limit, 1), 2048)
         results = self._result_history(request, before, since, starts=True)
-        rows = list(results.values_list("pk", "start_ts", "process__iface__ip_public", "snapshot__reversed_domain")[: limit + 1])
-        domains = {key: domain_label_from_key(key) for key in {row[3] for row in rows} if key}
+        rows = list(
+            results.values_list("pk", "start_ts", "process_id", "process__iface__ip_public", "snapshot__reversed_domain")[: limit + 1]
+        )
+        domains = {key: domain_label_from_key(key) for key in {row[4] for row in rows} if key}
         return {
-            "starts": [(start.timestamp(), ip or "", domains[key]) for _, start, ip, key in rows[:limit] if key],
+            "starts": [(start.timestamp(), ip or "", domains[key]) for _, start, process, ip, key in rows[:limit] if process and key],
             "cursor": str(rows[limit - 1][0]) if len(rows) > limit else None,
         }
 
     def archive_result_sizes(self, request, *, before=None, since=None, limit=2048):
-        """Page saved output and timing independently of process and log retention."""
+        """Read one indexed page, including files retained after process cleanup."""
         from django.db.models.functions import Substr
-
+        from archivebox.core.domain_grouping import domain_label_from_key
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
 
         limit = min(max(limit, 1), 2048)
         results = self._result_history(request, before, since)
-        # Bound work even for pages of skipped hooks. Read each label once,
-        # not once for every result in a crawl.
         rows = list(
-            results.values_list(
-                "pk",
-                "start_ts",
-                "snapshot__crawl_id",
-                "plugin",
-                "output_size",
-                "snapshot_id",
-                "end_ts",
-                "hook_name",
-                "process_id",
-            )[: limit + 1],
+            results.values_list("pk", "start_ts", "snapshot_id", "plugin", "output_size", "end_ts", "hook_name", "process_id")[: limit + 1]
         )
-        sizes, activity, crawls = [], [], set()
-        for pk, start, crawl, plugin, size, snapshot, end, hook, process in rows[:limit]:
-            if not plugin or not (size or process):
+        # Fetch labels once per snapshot/crawl. Joining large URL lists to
+        # each result multiplies both database traffic and string allocations.
+        ids = {row[2] for row in rows[:limit] if row[3] and (row[4] or row[7])}
+        snapshots = Snapshot.objects.filter(pk__in=ids).order_by().values_list("pk", "crawl_id", Substr("url", 1, 256), "reversed_domain")
+        meta = {pk: (str(crawl), url, domain_label_from_key(domain)) for pk, crawl, url, domain in snapshots}
+        crawls = {crawl for crawl, _, _ in meta.values()}
+        labels = Crawl.objects.filter(pk__in=crawls).order_by().values_list("pk", Substr("label", 1, 256), Substr("urls", 1, 256))
+        sizes, activity = [], []
+        for pk, start, snapshot, plugin, size, end, hook, process in rows[:limit]:
+            if snapshot not in meta or not plugin or not (size or process):
                 continue
-            crawls.add(crawl)
-            stamp = start.timestamp() if start else 0
+            key = (str(pk), start.timestamp() if start else 0, meta[snapshot][0], plugin)
             if size:
-                sizes.append((str(pk), stamp, str(crawl), plugin, size))
-            if start or size:
-                elapsed = max(0, (end - start).total_seconds()) if start and end and ".bg." not in (hook or "") else 0
-                activity.append((str(pk), stamp, str(crawl), plugin, str(snapshot), elapsed))
-        # Crawl input may contain a long list of URLs. Only the first line
-        # is useful for distinguishing otherwise identical command labels.
-        labels = Crawl.objects.filter(pk__in=crawls).order_by().values_list("pk", "label", Substr("urls", 1, 256))
-        snapshots = Snapshot.objects.filter(pk__in={row[4] for row in activity}).order_by().values_list("pk", "url")
+                sizes.append((*key, size))
+            elapsed = max(0, (end - start).total_seconds()) if start and end and ".bg." not in (hook or "") else 0
+            activity.append((*key, str(snapshot), elapsed, str(process) if process and start else ""))
         return {
-            "snapshots": {str(pk): url for pk, url in snapshots},
+            "snapshots": {str(pk): url for pk, (_, url, _) in meta.items()},
+            "domains": {str(pk): domain for pk, (_, _, domain) in meta.items()},
             "sizes": sizes,
             "activity": activity,
             "labels": {str(pk): (label, (urls or "").partition("\n")[0]) for pk, label, urls in labels},
             "cursor": str(rows[limit - 1][0]) if len(rows) > limit else None,
-        }
-
-    def process_groups(self, request, *, before=None, limit=256):
-        """Page the collection's crawl, plugin, and interface identities."""
-        from archivebox.core.models import ArchiveResult
-        from archivebox.crawls.models import Crawl
-        from archivebox.machine.models import NetworkInterface
-
-        require_superuser(request)
-        limit = min(max(limit, 1), 256)
-        crawls = Crawl.objects.order_by("-pk")
-        if before:
-            crawls = crawls.filter(pk__lt=UUID(before))
-        rows = list(crawls.values_list("pk", "label")[: limit + 1])
-        plugins, interfaces = [], {}
-        if not before:
-            plugins = list(ArchiveResult.objects.exclude(plugin="").order_by("plugin").values_list("plugin", flat=True).distinct())
-            for name, local, wan in (
-                NetworkInterface.objects.exclude(iface="").order_by("-modified_at", "-pk").values_list("iface", "ip_local", "ip_public")
-            ):
-                interfaces.setdefault(name, {"local": local, "wan": wan})
-        return {
-            "crawls": [(str(pk), label) for pk, label in rows[:limit]],
-            "plugins": plugins,
-            "interfaces": interfaces,
-            "cursor": str(rows[limit - 1][0]) if len(rows) > limit else None,
-        }
-
-    def _process_history_page(self, request, plugins, before, since, limit):
-        from datetime import timedelta
-
-        from django.utils import timezone
-
-        from archivebox.core.models import ArchiveResult
-        from archivebox.machine.models import Machine, Process
-
-        require_superuser(request)
-        limit = min(max(limit, 1), 128)
-        before_id = UUID(before) if before else None
-        complete = Process.objects.filter(status=Process.StatusChoices.EXITED, ended_at__isnull=False)
-        if since:
-            complete = complete.filter(ended_at__gt=since)
-        if since and timezone.now() - since <= timedelta(days=1, seconds=1):
-            # Hook completion updates modified_at. Use the existing recent
-            # machine/process index before joining archive results or logs.
-            recent = Process.objects.filter(
-                machine_id__in=Machine.objects.values("pk"),
-                process_type=Process.TypeChoices.HOOK,
-                modified_at__gt=since,
-            ).order_by()
-            if before_id:
-                recent = recent.filter(pk__lt=before_id)
-            query = complete.filter(pk__in=recent.values("pk"), archiveresult__plugin__in=plugins)
-            ids = list(query.order_by("-pk").values_list("pk", flat=True)[: limit + 1])
-        else:
-            # Select a bounded page of actual reporter results before reading
-            # Process rows. Old or incomplete captures can yield an empty page.
-            reports = ArchiveResult.objects.filter(plugin__in=plugins, process_id__isnull=False)
-            if before_id:
-                reports = reports.filter(process_id__lt=before_id)
-            ids = list(reports.order_by("-process_id").values_list("process_id", flat=True)[: limit + 1])
-        rows = list(complete.filter(pk__in=ids[:limit]).order_by("-pk").values(*PROCESS_RECORD_FIELDS))
-        return {
-            "records": rows,
-            "output_dirs": {},
-            "cursor": str(ids[limit - 1]) if len(ids) > limit else None,
         }
 
     def download_reporters(self, request, plugins):

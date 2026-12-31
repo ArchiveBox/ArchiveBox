@@ -144,6 +144,26 @@ def test_bandwidth_disk_history_without_processes(admin_client, crawl):
     assert last["sizes"] == results[1:] and last["cursor"] is None
 
 
+def test_hook_start_history_bounds_skipped_results(admin_client, crawl):
+    from datetime import timedelta
+    from django.utils import timezone
+    from archivebox.core.models import ArchiveResult
+    from archivebox.machine.models import Process
+    from archivebox.plugins.host import host
+
+    # An arbitrarily long run of filter decisions must not turn a small
+    # sample into an unbounded search for the last launched process.
+    start = timezone.now() - timedelta(minutes=1)
+    snapshot = Snapshot.objects.create(crawl=crawl, url="https://news.ycombinator.com/")
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="title", process=Process.current(), start_ts=start)
+    skip = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="skipped", start_ts=timezone.now())
+    request = admin_client.get("/admin/bandwidth/", HTTP_HOST=ADMIN_TEST_HOST).wsgi_request
+    assert host.hook_start_history(request, limit=1) == {"starts": [], "cursor": str(skip.pk)}
+    page = host.hook_start_history(request, before=str(skip.pk), limit=1)
+    assert [(time, domain) for time, _, domain in page["starts"]] == [(start.timestamp(), "ycombinator.com")]
+    assert page["cursor"] is None
+
+
 def test_graph_stream_counts_every_capture_once(admin_client, crawl):
     parent = Snapshot.objects.create(crawl=crawl, url="https://news.google.co.uk/stream")
     Snapshot.objects.create(crawl=crawl, url="https://amazon.com/stream", parent_snapshot=parent)
