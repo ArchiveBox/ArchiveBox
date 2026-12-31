@@ -62,7 +62,15 @@ def test_admin_sort_pages_hydrate_only_displayed_snapshot_ids(admin_client, admi
     assert '"url"' not in selected_columns, "Sorting and skipping rows must not read their payload columns"
     assert '"crawl_id"' not in selected_columns
     crawl_reads = [query["sql"] for query in queries if 'FROM "crawls_crawl"' in query["sql"] and " IN " in query["sql"]]
-    assert len(crawl_reads) == 1
+    # Before the first progress poll the Library also probes runnable statuses.
+    # That query may return one flag, but only the page query may fetch crawl IDs.
+    progress = [sql for sql in crawl_reads if '"crawls_crawl"."status" IN ' in sql]
+    assert len(progress) <= 1
+    if progress:
+        assert progress[0].endswith("LIMIT 1")
+        assert '"crawls_crawl"."id"' not in progress[0]
+    assert len(crawl_reads) == 1 + len(progress)
+    assert sum('"crawls_crawl"."id"' in sql for sql in crawl_reads) == 1
 
 
 def test_snapshot_page_does_not_count_all_matches(admin_client, admin_user):

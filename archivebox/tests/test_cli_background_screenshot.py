@@ -83,6 +83,14 @@ def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_
                 if algorithm == "urls-all-at-once":
                     assert results[plugin][1] < results["chrome"][1]
                 assert results[plugin][2] <= results["hashes"][1]
+        # Setup installs dependencies before either algorithm starts capturing.
+        # Cache entries projected after cleanup record 'abxpkg run' instead.
+        installs = db.execute(
+            "SELECT pwd, ended_at, exit_code FROM machine_process WHERE process_type='binary' AND json_extract(cmd, '$[1]')='install'",
+        ).fetchall()
+        assert any(pwd.endswith("/chrome") for pwd, _, _ in installs)
+        first_capture = min(start for start, _ in intervals)
+        assert all(code == 0 and end and end <= first_capture for _, end, code in installs), installs
     if algorithm == "urls-all-at-once":
         for earlier, later in pairwise(sorted(intervals)):
             assert earlier[1] <= later[0]
@@ -91,10 +99,6 @@ def test_downloads_are_hashed_after_cleanup(initialized_archive, recursive_test_
             assert db.execute(
                 "SELECT (SELECT min(start_ts) FROM core_archiveresult WHERE plugin='wget') < "
                 "(SELECT min(ended_at) FROM machine_process WHERE cmd LIKE '%on_CrawlSetup__91_chrome_wait%')",
-            ).fetchone() == (1,)
-            assert db.execute(
-                "SELECT (SELECT min(start_ts) FROM core_archiveresult WHERE plugin='wget') < "
-                "(SELECT min(started_at) FROM machine_process WHERE process_type='binary' AND pwd LIKE '%/chrome')",
             ).fetchone() == (1,)
     manifests = list((initialized_archive / "archive" / "users").glob("*/snapshots/**/hashes/hashes.json"))
     assert len(manifests) == len(urls)
