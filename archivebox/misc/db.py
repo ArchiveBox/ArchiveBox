@@ -487,7 +487,9 @@ def _guard_write(execute, sql, params, many, context):
     # Django sends transaction control through the same wrapper. Include
     # bulk writes, raw DML and writable CTEs, which bypass model signals.
     words = str(sql)[:64].split(None, 1)
-    command = words[0].upper() if words else ""
+    # PostgreSQL wraps each SELECT of a Django UNION in parentheses. Treating
+    # that read as a write blocks the Library during a rolling upgrade.
+    command = words[0].lstrip("(").upper() if words else ""
     if getattr(db, "_migration_owner", None) is db.connection or command in {
         "SELECT",
         "COMMIT",
