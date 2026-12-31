@@ -71,6 +71,58 @@ from django_model_workers.claims import after_lifecycle_locks, claim_lost
 from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
 
 
+def parse_crawl_input(source: str, output_dir: Path, config, *, parser_name="auto", derived_config=None, preview=False):
+    import re
+
+    from abx_dl.orchestrator import parse_input
+
+    # Only select the format here. The parser hook owns every field, including
+    # the URL. Scanning article bodies as prose would queue unrelated links.
+    explicit = parser_name not in {"auto", "url_list"}
+    if parser_name == "auto":
+        header = source[:8192].lstrip("\ufeff \t\r\n")
+        if re.match(r'\[?\s*\{\s*"', header):
+            parser_name = "json"
+        elif match := re.match(r"(?:<\?xml[^>]*>\s*)?<(feed|rss)(?=[\s>])", header, re.I):
+            parser_name = "atom" if match[1].lower() == "feed" else "rss"
+        elif re.search(r'(^|[,;])"?url"?(?:[,;]|$)', header.split("\n", 1)[0].strip(), re.I):
+            parser_name = "csv"
+            if preview:
+                from io import StringIO
+                from itertools import islice
+
+                # The Add form displays 100 URLs and checks for one more.
+                # Bound the input sample before the hook emits thousands of
+                # events. The crawl always gets the complete uploaded text.
+                source = "".join(islice(StringIO(source), 102))
+        elif preview:
+            # Plain text already has an inline preview in the Add form.
+            return None, []
+
+    catalog = get_plugin_catalog()
+    runtime_config = normalize_runtime_config(config)
+    if parser_name not in {"auto", "url_list"}:
+        parser = {"json": "jsonl", "atom": "rss", "wallabag_atom": "rss", "csv": "txt", "tsv": "txt"}.get(parser_name, parser_name)
+        catalog = catalog.select([parser if parser.startswith("parse_") else f"parse_{parser}_urls"])
+        if explicit:
+            # PARSER selects input interpretation independently of the capture PLUGINS selector.
+            enable_requested_plugins(runtime_config, catalog)
+
+    snapshots = asyncio.run(
+        parse_input(
+            source,
+            catalog,
+            output_dir,
+            config=runtime_config,
+            derived_config=normalize_runtime_config(derived_config),
+            runtime="archivebox",
+            emit_jsonl=False,
+            env_filter=filter_crawl_env,
+        ),
+    )
+    return parser_name, snapshots
+
+
 def _runner_short_id(identifier) -> str:
     return str(identifier).replace("-", "")[-8:]
 
@@ -676,8 +728,6 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         return snapshot_ids
 
     def create_initial_snapshots(self) -> list:
-        from abx_dl.orchestrator import parse_input
-
         if self.group.snapshot_set.exists():
             return []
 
@@ -693,43 +743,18 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
                 depth=0,
             )
 
-        parser_catalog = self.catalog
-        if parser_name == "auto":
-            from archivebox.plugins.discovery import plugin_modules
-
-            # Use the upload preview's parser for structured exports. Scanning
-            # the saved article HTML as prose also queues images, navigation
-            # links and private feed URLs. Loose JSON lines still allow nested URLs.
-            source = self.group.urls
-            for name, module in plugin_modules("bookmarks").items():
-                if hasattr(module, "iter_bookmarks") and module.bookmark_input_format(source, strict=True):
-                    parser_catalog = self.catalog.select([name])
-                    break
-        elif parser_name != "url_list":
-            parser_name = {"json": "jsonl", "atom": "rss", "wallabag_atom": "rss", "csv": "txt", "tsv": "txt"}.get(parser_name, parser_name)
-            requested = parser_name if parser_name.startswith("parse_") else f"parse_{parser_name}_urls"
-            parser_catalog = self.catalog.select([requested])
         assert isinstance(self.base_config, ArchiveBoxBaseConfig)
         runtime_config = self.base_config.for_crawl_runtime(
             crawl=self.group,
             persona=self.profile.persona,
             crawl_output_dir=self.group.output_dir,
         )
-        if parser_name not in {"auto", "url_list"}:
-            # PARSER selects input interpretation independently of the capture
-            # PLUGINS selector, which may have disabled every parser hook.
-            enable_requested_plugins(runtime_config, parser_catalog)
-        discovered = asyncio.run(
-            parse_input(
-                self.group.urls,
-                parser_catalog,
-                self.group.output_dir / "input",
-                config=normalize_runtime_config(runtime_config),
-                derived_config=normalize_runtime_config(self.derived_config),
-                runtime="archivebox",
-                emit_jsonl=False,
-                env_filter=filter_crawl_env,
-            ),
+        _, discovered = parse_crawl_input(
+            self.group.urls,
+            self.group.output_dir / "input",
+            runtime_config,
+            parser_name=parser_name,
+            derived_config=self.derived_config,
         )
         records = [snapshot.model_dump(mode="json") for snapshot in discovered]
         created = self.group.create_discovered_snapshots(None, records, depth=0)

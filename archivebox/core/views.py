@@ -2663,7 +2663,9 @@ class AddView(UserPassesTestMixin, FormView):
         return redirect(build_snapshot_detail_url(snapshot, request=request))
 
     def preview_input(self, request, *args, **kwargs):
-        from itertools import islice
+        from tempfile import TemporaryDirectory
+
+        from archivebox.workers.runner import parse_crawl_input
 
         if workbook := request.FILES.get("workbook"):
             return self.preview_workbook(request, workbook)
@@ -2687,7 +2689,7 @@ class AddView(UserPassesTestMixin, FormView):
             if len(request.FILES.getlist("url")) != 1:
                 return JsonResponse({}, status=400)
             if source.size > limit + 3:
-                raise RequestDataTooBig("Bookmark preview exceeded DATA_UPLOAD_MAX_MEMORY_SIZE.")
+                raise RequestDataTooBig("URL preview exceeded DATA_UPLOAD_MAX_MEMORY_SIZE.")
 
             # Match the textarea and multipart text's UTF-8 and newline handling.
             parts = []
@@ -2696,24 +2698,15 @@ class AddView(UserPassesTestMixin, FormView):
                     chunk = chunk.replace("\n", "\r\n")
                     limit -= len(chunk.encode())
                     if limit < 0:
-                        raise RequestDataTooBig("Bookmark preview exceeded DATA_UPLOAD_MAX_MEMORY_SIZE.")
+                        raise RequestDataTooBig("URL preview exceeded DATA_UPLOAD_MAX_MEMORY_SIZE.")
                     parts.append(chunk)
             text = "".join(parts)
 
-        # Keep format detection and record decoding with the same importer.
-        for module in plugin_modules("bookmarks").values():
-            detect = getattr(module, "bookmark_input_format", None)
-            if detect and (input_format := detect(text)):
-                if hasattr(module, "iter_bookmarks"):
-                    entries = module.iter_bookmarks(text)
-                else:
-                    entries = (
-                        entry
-                        for record in module.iter_json_records(text)
-                        if isinstance(record, dict) and (entry := module.json_object_to_entry(record))
-                    )
-                return JsonResponse({"format": input_format, "urls": [entry["url"] for entry in islice(entries, 101)]})
-        return JsonResponse({"format": None, "urls": []})
+        # Run the same parser hooks as a crawl. Their files exist only for
+        # this request and the preview never persists the discovered Snapshots.
+        with TemporaryDirectory() as directory:
+            input_format, snapshots = parse_crawl_input(text, Path(directory), settings.CONFIG, preview=True)
+        return JsonResponse({"format": input_format, "urls": [snapshot.url for snapshot in snapshots[:101]]})
 
     def preview_workbook(self, request, workbook):
         from tempfile import NamedTemporaryFile

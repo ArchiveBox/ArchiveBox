@@ -479,7 +479,32 @@ def test_add_view_rejects_fractional_crawl_size_before_creation(client, admin_us
     assert Crawl.objects.count() == count
 
 
-def test_add_view_preserves_escaped_bookmark_urls(client, admin_user):
+def test_add_view_previews_feed_items(client, admin_user):
+    client.force_login(admin_user)
+    # The feed URL and the comments link are both in the source. Only the
+    # article link is a Snapshot emitted by the feed parser.
+    source = """<rss version="2.0">
+<channel>
+<title>Hacker News</title>
+<link>https://news.ycombinator.com/</link>
+<description>Links for the intellectually curious, ranked by readers.</description>
+<item>
+<title>River-1-Base: 2.66T-parameter open-weight model</title>
+<link>https://river.ai/river-1-base</link>
+<pubDate>Thu, 31 Dec 2026 18:35:42 +0000</pubDate>
+<comments>https://news.ycombinator.com/item?id=51136885</comments>
+<description>
+<![CDATA[<a href="https://news.ycombinator.com/item?id=51136885">Comments</a>]]>
+</description>
+</item>
+</channel>
+</rss>"""
+    preview = client.post(reverse("add"), {"preview": "1", "url": source}, HTTP_HOST=ADMIN_HOST)
+    assert preview.json() == {"format": "rss", "urls": ["https://river.ai/river-1-base"]}
+    assert not Crawl.objects.exists()
+
+
+def test_add_view_preserves_escaped_json_urls(client, admin_user):
     client.force_login(admin_user)
     url = "https://www.brendangregg.com/blog//2026-12-29/performance-prompts.html"
     source = json.dumps([{"title": "Performance Prompts", "url": url, "tags": ["performance engineering"]}]).replace("/", r"\/")
