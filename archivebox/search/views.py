@@ -411,6 +411,10 @@ def snapshot_search_stream_response(
         assert list_request is not None
         request, list_url = list_request
         allowed = (reverse("public-index"),) if public else (reverse("admin:core_snapshot_changelist"), reverse("admin:grid"))
+        # A missing fragment sends the stream's normal error message. Keep
+        # useful rows from other servers even if a slower provider failed.
+        if not cursor and not external and getattr(request, "_archivebox_external_error", False):
+            return None
         fragment = copy(request)
         fragment._archivebox_search_preview = indexed_match
         fragment._archivebox_external = external
