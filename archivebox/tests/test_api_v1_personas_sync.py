@@ -50,7 +50,7 @@ def test_extension_updates_plugin_cookies_on_next_snapshot(client, api_headers, 
                 assert Path(file).read_text() == expected
 
     try:
-        runner.load_run_state()
+        async_to_sync(runner.load)()
         check(snapshots[0], None)
         jar = "# Netscape HTTP Cookie File\nhttpbingo.org\tFALSE\t/\tTRUE\t0\tcolor\tblue\n"
         cookie = {"domain": "httpbingo.org", "path": "/", "name": "color", "value": "blue", "httpOnly": True, "secure": True}

@@ -1,13 +1,12 @@
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from asgiref.sync import async_to_sync
 from django.contrib.auth.models import Permission
 from django.urls import reverse
 
 from archivebox.crawls.models import Crawl
 from archivebox.personas.models import Persona
-from archivebox.workers.runner import CrawlRunner, run_crawl
+from archivebox.workers.runner import run_crawl
 from archivebox.tests.conftest import ADMIN_TEST_HOST
 
 
@@ -118,16 +117,13 @@ def test_persona_test_capture_uses_add_form_and_native_crawl_results(admin_clien
     crawl = Crawl.objects.get()
     assert crawl.persona_id == persona.pk
     assert response.url == crawl.admin_change_url
-    runner = CrawlRunner(crawl, selected_plugins=["wget"], show_progress=False)
-    snapshot_ids = runner.load_run_state()
-    snapshot = crawl.snapshot_set.get(pk=snapshot_ids[0])
-    assert snapshot.url == recursive_test_site["root_url"]
-    config = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.pk)).config
-    assert config["ACTIVE_PERSONA"] == persona.name
-    assert config["WGET_TIMEOUT"] == 75
-    assert config["PERMISSIONS"] == "private"
     run_crawl(str(crawl.pk), selected_plugins=["wget"], show_progress=False)
-    snapshot.refresh_from_db()
-    assert snapshot.archiveresult_set.filter(plugin="wget", status="succeeded").exists()
+    snapshot = crawl.snapshot_set.get()
+    assert snapshot.url == recursive_test_site["root_url"]
+    # Inspect the configuration of the process that actually captured the page.
+    result = snapshot.archiveresult_set.get(plugin="wget", status="succeeded")
+    assert result.process.env["ACTIVE_PERSONA"] == persona.name
+    assert result.process.env["WGET_TIMEOUT"] == "75"
+    assert result.process.config_set.parent.get_config()["PERMISSIONS"] == snapshot.permissions == "private"
     assert any("Root" in file.read_text(errors="ignore") for file in (snapshot.output_dir / "wget").rglob("*.html"))
     assert admin_client.get(response.url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200

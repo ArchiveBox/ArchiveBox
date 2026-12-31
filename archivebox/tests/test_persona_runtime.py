@@ -149,7 +149,7 @@ def test_empty_duplicate_crawl_does_not_prepare_persona_runtime(initialized_arch
         )
         runner = CrawlRunner(crawl)
         try:
-            snapshot_ids = runner.load_run_state()
+            snapshot_ids = asyncio.run(runner.load())
             print(json.dumps({
                 'snapshot_ids': snapshot_ids,
                 'new_snapshots': crawl.snapshot_set.count(),
@@ -505,6 +505,7 @@ def test_persona_cleanup_runtime_for_crawl_removes_only_runtime_copy(initialized
 def test_crawl_runner_respects_chrome_isolation_config(initialized_archive):
     script = textwrap.dedent(
         """
+        import asyncio
         import json
         import os
 
@@ -516,15 +517,15 @@ def test_crawl_runner_respects_chrome_isolation_config(initialized_archive):
         from archivebox.workers.runner import CrawlRunner
 
         crawl_default = Crawl.objects.create(urls='https://example.com')
-        runner_default = CrawlRunner(crawl_default)
-        runner_default.load_run_state()
+        runner_default = CrawlRunner(crawl_default, selected_plugins=[], show_progress=False)
+        asyncio.run(runner_default.run())
 
         crawl_snapshot = Crawl.objects.create(
             urls='https://example.com/explicit',
             config={'CHROME_ISOLATION': 'snapshot'},
         )
-        runner_snapshot = CrawlRunner(crawl_snapshot)
-        runner_snapshot.load_run_state()
+        runner_snapshot = CrawlRunner(crawl_snapshot, selected_plugins=[], show_progress=False)
+        asyncio.run(runner_snapshot.run())
 
         print(json.dumps({
             'default_isolation': runner_default.base_config.get('CHROME_ISOLATION'),
@@ -620,6 +621,7 @@ def test_get_config_resolves_parent_scopes_for_snapshot_runtime(initialized_arch
         import django
         django.setup()
 
+        from asgiref.sync import async_to_sync
         from archivebox.config import CONSTANTS
         from archivebox.config.common import get_config
         from archivebox.core.models import ArchiveResult, Snapshot
@@ -664,8 +666,7 @@ def test_get_config_resolves_parent_scopes_for_snapshot_runtime(initialized_arch
         override_config = get_config(snapshot=snapshot, overrides={'TIMEOUT': 77, 'CHROME_BINARY': 'override-chrome'})
         os.environ['PLUGINS'] = 'title'
         runner = CrawlRunner(crawl, show_progress=False)
-        runner.load_run_state()
-        from asgiref.sync import async_to_sync
+        async_to_sync(runner.load)()
         payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
         assert runner.selected_plugins == payload.selected_plugins(runner.requested_plugins, runner.default_plugins) == ['title']
         runtime_config = payload.config

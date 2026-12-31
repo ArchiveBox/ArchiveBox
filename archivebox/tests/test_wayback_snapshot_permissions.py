@@ -114,7 +114,7 @@ def test_prepared_payload_reloads_persisted_permissions():
     snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, config={"PERMISSIONS": "public"})
     runner = CrawlRunner(crawl, show_progress=False)
     try:
-        runner.load_run_state()
+        async_to_sync(runner.load)()
         initial = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id), prepare=False)
         assert initial.snapshot.permissions == "public"
         Snapshot.objects.filter(pk=snapshot.pk).update(config={"PERMISSIONS": "private"})

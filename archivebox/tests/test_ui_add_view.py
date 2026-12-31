@@ -22,7 +22,7 @@ from archivebox.core.models import Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Binary, Machine
 from archivebox.personas.models import Persona
-from archivebox.workers.runner import CrawlRunner
+from archivebox.workers.runner import CrawlRunner, run_crawl
 from archivebox.workers.models import RETRY_AT_MAX
 
 pytestmark = pytest.mark.django_db
@@ -878,8 +878,9 @@ def test_add_view_local_path_tokens_never_import_file_contents(client, admin_use
     assert response.status_code == 302, response.content
     crawl = Crawl.objects.latest("created_at")
     assert crawl.urls == submitted
-    runner = CrawlRunner(crawl, selected_plugins=["parse_txt_urls"], show_progress=False)
-    runner.load_run_state()
+    run_crawl(str(crawl.pk), selected_plugins=["parse_txt_urls"], show_progress=False)
+    crawl.refresh_from_db()
+    assert crawl.status == Crawl.StatusChoices.SEALED
     assert set(crawl.snapshot_set.values_list("url", flat=True)) == {"https://example.com/safe"}
     source = crawl.output_dir / "input" / "staticfile" / "stdin.txt"
     assert source.read_text() == submitted
@@ -919,7 +920,7 @@ def test_add_view_selected_persona_wins_over_stale_config_override(client, admin
     assert "ACTIVE_PERSONA" not in crawl.config
     assert crawl.resolve_persona() == private_persona
     runner = CrawlRunner(crawl, selected_plugins=["title"], show_progress=False)
-    snapshot_ids = runner.load_run_state()
+    snapshot_ids = async_to_sync(runner.load)()
     snapshot = crawl.snapshot_set.get(id=snapshot_ids[0], url="https://example.com/private")
     runtime_config = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id)).config
     assert crawl.permissions == snapshot.permissions == "unlisted"

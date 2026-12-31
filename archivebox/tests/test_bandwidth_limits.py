@@ -47,7 +47,7 @@ def test_bandwidth_refills_from_another_site(crawl, algorithm, domain, scope, wi
     )
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": algorithm})
     try:
-        runner.load_run_state()
+        asyncio.run(runner.load())
         expected = {"*": {MINUTE: 2000}}
         expected.setdefault(target, {})[scope] = 1
         assert runner.base_config["DOMAIN_RATE_LIMITS"] == expected
@@ -229,7 +229,7 @@ def test_admission_looks_past_full_window_of_limited_hosts(crawl, algorithm):
     other = Snapshot.objects.create(crawl=crawl, url="https://www.pythonanywhere.com/", retry_at=now)
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": algorithm})
     try:
-        runner.load_run_state()
+        asyncio.run(runner.load())
         assert runner.pending([], 1) == [rows[0].pk]
         assert runner.pending([rows[0].pk], 1) == [other.pk]
     finally:
@@ -337,7 +337,7 @@ def test_retry_after_only_blocks_responding_host(crawl, algorithm, cached_abxpkg
     sibling = Snapshot.objects.create(crawl=crawl, url="https://home.cern.ch/", retry_at=now)
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": algorithm})
     try:
-        runner.load_run_state()
+        asyncio.run(runner.load())
         assert runner.admit_snapshot
         # Wait for the background sample containing this response before
         # testing admission. Earlier batches can predate this crawl.
