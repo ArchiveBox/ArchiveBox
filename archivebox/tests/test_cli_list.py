@@ -370,6 +370,12 @@ def test_filter_by_several_tags_selects_each_snapshot_once(initialized_archive):
         assert result.stdout.splitlines() == matching
         assert "Listed 3 snapshots" in result.stderr
 
+    for sort in ("tags__name", "-tags__name"):
+        result = run_archivebox_cmd(
+            ["list", f"--sort={sort}", "--csv=url", "--limit=3", *by_tag], cwd=initialized_archive, env=env, check=True
+        )
+        assert sorted(result.stdout.splitlines()) == matching
+
     result = run_archivebox_cmd(["remove", *by_tag], input="n\n", cwd=initialized_archive, env=env)
     assert result.returncode == 0, result.stderr
     assert "Found 3 matching URLs to remove" in result.stdout + result.stderr

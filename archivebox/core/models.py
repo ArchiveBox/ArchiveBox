@@ -1221,12 +1221,21 @@ class SnapshotQuerySet(PagedQuerySet):
                 ),
             )
             partial = getattr(queryset, "search_partial", False)
-        elif filter_type == "tag" and len(filter_patterns) > 1 and "tag" not in (kwargs.get("sort") or ""):
-            # Joining the tags would return a snapshot once for each matching tag and
-            # use up --limit. Match IDs instead of using distinct(), which would compare
-            # whole rows, including the crawl's URL list. Sorting by tag needs the join.
-            matching = self.model.objects.using(self.db).filter(tags__name__in=filter_patterns)
-            queryset = queryset.filter(pk__in=matching.values("pk"))
+        elif filter_type == "tag" and len(filter_patterns) > 1:
+            # A join consumes one limit slot per matching tag. Select snapshot IDs
+            # from the through table so the outer query keeps one row per snapshot.
+            matching = SnapshotTag.objects.using(self.db).filter(tag__name__in=filter_patterns)
+            queryset = queryset.filter(pk__in=matching.values("snapshot_id"))
+            sort = kwargs.get("sort") or ""
+            field = sort.removeprefix("-")
+            if field == "tags" or field.startswith("tags__"):
+                # Order by the first matching tag in the requested direction.
+                # Ordering the outer query by tags would reintroduce the join.
+                key = field.replace("tags", "tag", 1)
+                descending = sort.startswith("-")
+                first = matching.filter(snapshot_id=models.OuterRef("pk")).order_by(f"-{key}" if descending else key)
+                queryset = queryset.alias(matching_tag=models.Subquery(first.values(key)[:1]))
+                kwargs["sort"] = "-matching_tag" if descending else "matching_tag"
         elif filter_patterns:
             queryset = queryset.filter_by_patterns(list(filter_patterns), filter_type)
 

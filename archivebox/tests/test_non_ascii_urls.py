@@ -49,9 +49,11 @@ def test_validate_url_keeps_iri_and_credentials_as_submitted():
     assert iri_to_uri(ascii_url) == ascii_url
 
 
-@pytest.mark.parametrize("password", ["abc%5Bdef", "abc%5Ddef", "abc%5Bdef%5D"])
-def test_equivalent_urls_keeps_encoded_brackets_in_password(password):
-    url = f"https://reader:{password}@example.org/über"
+@pytest.mark.parametrize("brackets", ["abc[def", "abc]def", "abc[def]"])
+def test_equivalent_urls_keeps_encoded_brackets_in_password(brackets):
+    from urllib.parse import quote
+
+    url = f"https://reader:{quote(brackets)}@de.wikipedia.org/wiki/München"
     assert equivalent_urls(url) == [url, iri_to_uri(url)]
 
 
