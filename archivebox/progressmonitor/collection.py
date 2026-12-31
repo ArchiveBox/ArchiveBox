@@ -17,17 +17,17 @@ from contextvars import copy_context
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from http import HTTPStatus
-from threading import Lock, Thread
+from threading import Lock
 from time import time
 
 from django.conf import settings
 from django.core.cache import cache, caches
-from django.db import DatabaseError, close_old_connections, connections
-from django_abx_search.pagination.db import preview_query_budget, preview_timed_out
+from django.db import DatabaseError, connections
 from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q, RowRange, Subquery, Sum, Window
 from django.db.models.functions import Coalesce, Greatest, Now, Substr
 from django.utils import timezone
-
+from django_live_progress.cache import refresh_in_background
+from django_abx_search.pagination.db import preview_query_budget, preview_timed_out
 
 # This is only a process-local gate for background work, not a DB/file lock.
 # Every request tries it without waiting; a busy refresh means returning the
@@ -276,69 +276,56 @@ def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None, act
     # An expanded crawl can write files before a URL finishes. Keep the
     # normal throttle for long queues and collapsed cards.
     interval = 5 if active and total and total <= 100 else 30
-    if (summary is None or changed or time() - summary["sampled_at"] >= interval) and _refresh_lock.acquire(blocking=False):
-        try:
-            refresh_due = crawl_cache.add(f"{key}:refresh", True, timeout=2 if small else 30)
-        except Exception:
-            _refresh_lock.release()
-            raise
-        if not refresh_due:
-            _refresh_lock.release()
-            return summary
+    if summary is None or changed or time() - summary["sampled_at"] >= interval:
 
         def refresh_counts():
-            try:
-                close_old_connections()
-                from archivebox.core.models import Snapshot
-                from archivebox.crawls.models import Crawl
+            from archivebox.core.models import Snapshot
+            from archivebox.crawls.models import Crawl
 
-                snapshots = Snapshot.objects.filter(crawl_id=crawl_id)
-                if snapshot_id is not None:
-                    snapshots = snapshots.filter(pk=snapshot_id)
-                sampled_at = time()
-                # The timeout starts at the first snapshot, even if still queued.
-                # Include written output from in-flight URLs in disk usage.
-                # Only sealed snapshots contribute to the per-URL average.
-                sealed = Q(status=Snapshot.StatusChoices.SEALED)
-                totals = snapshots.aggregate(
-                    first_snapshot_at=Min("created_at"),
-                    snapshots=Count("pk", filter=sealed),
-                    unfinished=Count("pk", filter=Q(status__in=[Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.PAUSED])),
-                    cancelled=Count("pk", filter=sealed & Q(downloaded_at__isnull=True)),
-                    failed=failed_load_count(),
-                    bytes=Sum("output_size", filter=sealed, default=0),
-                    disk_bytes=Sum("output_size", default=0),
-                )
-                totals.update(active_time=None, avg_snapshot_time=None)
-                if totals.pop("unfinished") or totals["snapshots"] > totals["cancelled"]:
-                    # A large hook history must not hold up the runner or prevent
-                    # the other totals from refreshing on a slow collection.
-                    try:
-                        with preview_query_budget(snapshots.db):
-                            totals.update(capture_times(crawl_id, snapshot_id, datetime.fromtimestamp(sampled_at, UTC)))
-                    except DatabaseError as error:
-                        if not preview_timed_out(error):
-                            raise
-                        for field in ("active_time", "avg_snapshot_time"):
-                            totals[field] = (summary or {}).get(field)
-                if snapshot_id is None:
-                    urls = Crawl.objects.filter(pk=crawl_id).values_list("urls", flat=True).first()
-                    totals["urls_count"] = sum(1 for _, url in Crawl.iter_url_lines(urls or "") if url)
-                totals["sampled_at"] = sampled_at
-                crawl_cache.set(key, totals, timeout=3600)
-            except Exception:
-                logging.getLogger(__name__).exception("Could not refresh crawl totals")
-            finally:
-                connections.close_all()
-                _refresh_lock.release()
+            snapshots = Snapshot.objects.filter(crawl_id=crawl_id)
+            if snapshot_id is not None:
+                snapshots = snapshots.filter(pk=snapshot_id)
+            sampled_at = time()
+            # The timeout starts at the first snapshot, even if still queued.
+            # Include written output from in-flight URLs in disk usage.
+            # Only sealed snapshots contribute to the per-URL average.
+            sealed = Q(status=Snapshot.StatusChoices.SEALED)
+            totals = snapshots.aggregate(
+                first_snapshot_at=Min("created_at"),
+                snapshots=Count("pk", filter=sealed),
+                unfinished=Count("pk", filter=Q(status__in=[Snapshot.StatusChoices.STARTED, Snapshot.StatusChoices.PAUSED])),
+                cancelled=Count("pk", filter=sealed & Q(downloaded_at__isnull=True)),
+                failed=failed_load_count(),
+                bytes=Sum("output_size", filter=sealed, default=0),
+                disk_bytes=Sum("output_size", default=0),
+            )
+            totals.update(active_time=None, avg_snapshot_time=None)
+            if totals.pop("unfinished") or totals["snapshots"] > totals["cancelled"]:
+                # A large hook history must not hold up the runner or prevent
+                # the other totals from refreshing on a slow collection.
+                try:
+                    with preview_query_budget(snapshots.db):
+                        totals.update(capture_times(crawl_id, snapshot_id, datetime.fromtimestamp(sampled_at, UTC)))
+                except DatabaseError as error:
+                    if not preview_timed_out(error):
+                        raise
+                    for field in ("active_time", "avg_snapshot_time"):
+                        totals[field] = (summary or {}).get(field)
+            if snapshot_id is None:
+                urls = Crawl.objects.filter(pk=crawl_id).values_list("urls", flat=True).first()
+                totals["urls_count"] = sum(1 for _, url in Crawl.iter_url_lines(urls or "") if url)
+            totals["sampled_at"] = sampled_at
+            crawl_cache.set(key, totals, timeout=3600)
 
-        try:
-            # The refresh belongs to the request that scheduled it, including
-            # its trace and user context, even if the response finishes first.
-            Thread(target=refresh_context().run, args=(refresh_counts,), name="crawl-summary", daemon=True).start()
-        except RuntimeError:
-            _refresh_lock.release()
-            logging.getLogger(__name__).exception("Could not start crawl totals refresh")
+        refresh_in_background(
+            key,
+            refresh_counts,
+            lock=_refresh_lock,
+            backend=crawl_cache,
+            timeout=2 if small else 30,
+            context=refresh_context,
+            name="crawl-summary",
+        )
     return summary
 
 
@@ -363,22 +350,10 @@ def collection_summary(user, *, public=False, refresh=True):
     # Even indexed COUNT/SUM aggregates scan the index. Never make HTTP wait for
     # that scan on a large collection. Serve stale totals while one worker refreshes;
     # a single non-blocking lock prevents a queue of scans from concurrent clients.
-    if (summary is None or time() - summary["sampled_at"] >= 60) and _refresh_lock.acquire(blocking=False):
-        # Throttle failures too: a broken/locked database must not trigger work
-        # and log output on every sidebar poll, including on another worker.
-        try:
-            refresh_due = collection_cache.add(f"{key}:refresh", True, timeout=60)
-        except Exception:
-            # A disk-cache error must not retain the shared statistics slot.
-            _refresh_lock.release()
-            raise
-        if not refresh_due:
-            _refresh_lock.release()
-            return summary
+    if summary is None or time() - summary["sampled_at"] >= 60:
 
         def refresh_counts():
             try:
-                close_old_connections()
                 from archivebox.core.models import Snapshot
 
                 snapshots = Snapshot.objects.all()
@@ -488,22 +463,17 @@ def collection_summary(user, *, public=False, refresh=True):
                 # Keep the previous sample when the optional aggregate runs out of time.
                 if not (isinstance(error, DatabaseError) and preview_timed_out(error)):
                     logging.getLogger(__name__).exception("Could not refresh collection totals")
-            finally:
-                connections.close_all()
-                _refresh_lock.release()
 
-        try:
-            # Plain threads otherwise drop the initiating request's context.
-            Thread(target=refresh_context().run, args=(refresh_counts,), name="collection-summary", daemon=True).start()
-        except RuntimeError:
-            _refresh_lock.release()
-            logging.getLogger(__name__).exception("Could not start collection totals refresh")
+        refresh_in_background(
+            key, refresh_counts, lock=_refresh_lock, backend=collection_cache, context=refresh_context, name="collection-summary"
+        )
     return summary
 
 
 def snapshot_list_count(queryset, *, refresh=True):
     """Debounced display count; never an action scope."""
     from hashlib import sha256
+
     from django.core.exceptions import EmptyResultSet
     from django.db import connections
 
@@ -518,29 +488,14 @@ def snapshot_list_count(queryset, *, refresh=True):
     # that waits on their writes or counts a different version of those rows.
     if not refresh or connections[queryset.db].in_atomic_block:
         return summary
-    if (summary is None or time() - summary["sampled_at"] >= 60) and _refresh_lock.acquire(blocking=False):
-        if not cache.add(f"{key}:refresh", True, timeout=60):
-            _refresh_lock.release()
-            return summary
+    if summary is None or time() - summary["sampled_at"] >= 60:
 
         def refresh_counts():
-            try:
-                close_old_connections()
-                from django_abx_search.pagination.paginators import queryset_page_count
+            from django_abx_search.pagination.paginators import queryset_page_count
 
-                count = queryset_page_count(queryset)
-                if count is not None:
-                    cache.set(key, {"count": count, "sampled_at": time()}, timeout=3600)
-            except Exception:
-                logging.getLogger(__name__).exception("Could not refresh snapshot list count")
-            finally:
-                connections.close_all()
-                _refresh_lock.release()
+            count = queryset_page_count(queryset)
+            if count is not None:
+                cache.set(key, {"count": count, "sampled_at": time()}, timeout=3600)
 
-        try:
-            # Attribute this count to its requesting page, not an orphan SQL span.
-            Thread(target=refresh_context().run, args=(refresh_counts,), name="snapshot-list-count", daemon=True).start()
-        except RuntimeError:
-            _refresh_lock.release()
-            logging.getLogger(__name__).exception("Could not start snapshot list count refresh")
+        refresh_in_background(key, refresh_counts, lock=_refresh_lock, context=refresh_context, name="snapshot-list-count")
     return summary

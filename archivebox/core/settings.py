@@ -87,6 +87,7 @@ INSTALLED_APPS = [
     # here starts Twisted even in the Uvicorn server, CLI and capture workers.
     "archivebox.workers",
     "django_migration_live_progress",
+    "django_live_progress",
     "django_machine_process",
     "django_admin_change_form",
     "django_abx_search.change_list",
