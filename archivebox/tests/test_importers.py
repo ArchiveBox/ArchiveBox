@@ -1209,14 +1209,20 @@ def test_admin_dashboard_groups_capture_and_management_cards(admin_client):
         assert admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
     assert links(server) == [
         *links(section("api")),
-        *links(machines), *links(storage), *links(network), *slot_links("admin_environment_cards"),
+        *links(machines),
+        *links(storage),
+        *links(network),
+        *slot_links("admin_environment_cards"),
     ]
     assert links(section("debugging")) == [
-        "/admin/environment/binaries/", "/admin/environment/plugins/",
-        "/admin/environment/workers/", "/admin/environment/logs/",
+        "/admin/environment/binaries/",
+        "/admin/environment/plugins/",
+        "/admin/environment/workers/",
+        "/admin/environment/logs/",
     ]
     assert links(section("provenance")) == [
-        "/admin/machine/process/", "/admin/machine/binary/",
+        "/admin/machine/process/",
+        "/admin/machine/binary/",
     ]
     for title in ("Importers", "Domains", "Personas & Configs", "Webhooks", "Rules Engine", "Servers", "Network Interfaces"):
         assert admin_client.get(titles[title], HTTP_HOST=ADMIN_TEST_HOST).status_code == 200

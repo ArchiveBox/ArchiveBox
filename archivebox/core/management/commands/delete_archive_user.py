@@ -192,7 +192,8 @@ def delete_archive_user(
         # A destination conflict must preserve both copies. Do not repeat
         # the same failed move on every pass through the deletion queue.
         failed = (
-            Process.objects.archive_jobs([TRANSFER_WORKER_TYPE], statuses=("exited",), all_machines=True).filter(created_at__gte=process.created_at)
+            Process.objects.archive_jobs([TRANSFER_WORKER_TYPE], statuses=("exited",), all_machines=True)
+            .filter(created_at__gte=process.created_at)
             .exclude(exit_code=0)
             .filter(Q(cmd__3=str(user_id)) | Q(cmd__6=str(user_id)))
             .values_list("stderr", flat=True)

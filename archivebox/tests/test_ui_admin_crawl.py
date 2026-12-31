@@ -99,7 +99,13 @@ def test_crawl_admin_change_diagram(admin_client, admin_user, crawl, snapshot):
         response = admin_client.get(path, HTTP_HOST=ADMIN_TEST_HOST)
         assert response.status_code == 200
         nodes = fromstring(response.content).find_class("admin-node")
-        assert [node.find("div/span").text for node in nodes[:5]] == ["Persona", "Scheduled Crawl", "Crawl Job", "Snapshot", "Archive Result"]
+        assert [node.find("div/span").text for node in nodes[:5]] == [
+            "Persona",
+            "Scheduled Crawl",
+            "Crawl Job",
+            "Snapshot",
+            "Archive Result",
+        ]
         assert [node for node in nodes if node.get("aria-current")] == [nodes[index]]
         for i, node in enumerate(nodes[:5]):
             if i <= index:

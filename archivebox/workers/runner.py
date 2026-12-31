@@ -1238,6 +1238,12 @@ def _binaries():
 def _next_delay(crawl_id):
     from archivebox.machine.models import Process
 
+    # A drained queue cannot need a wait. Looking up the foreground owner
+    # first would probe Supervisor's socket directory under the deletion lock.
+    delay = queue_policy().next_delay(compact_uuid(crawl_id))
+    if delay <= 0:
+        return 0
+
     # A foreground add can borrow the server's supervisor, so its
     # process root can be SERVER. Exiting would respawn on every idle pass.
     from archivebox.core.takeover_util import foreground_runner
@@ -1245,7 +1251,7 @@ def _next_delay(crawl_id):
     owner = foreground_runner().owner()
     if owner is None or owner.process_type != Process.TypeChoices.ADD:
         return 0
-    return queue_policy().next_delay(compact_uuid(crawl_id))
+    return delay
 
 
 def _wait_for_crawl(operation, pass_started, idle_seconds):

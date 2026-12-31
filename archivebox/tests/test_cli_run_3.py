@@ -446,7 +446,7 @@ class TestRunDaemonMode:
             if index == 0:
                 wait_for_log(log_path, "[Crawl#", timeout=30)
         try:
-            wait_for_log(logs[1], "Stopping older ArchiveBox runner process", timeout=30)
+            wait_for_log(logs[1], f"Stopping older runner process (pid={procs[0].pid})", timeout=30)
             queued = run_archivebox_cmd(["crawl", "create", create_test_url()], cwd=initialized_archive, env=env, timeout=60)
             assert queued.returncode == 0, queued.stderr or queued.stdout
             wait_for_log(logs[1], "[Crawl#", timeout=30)
@@ -659,8 +659,11 @@ class TestRunDueCrawlState:
             retry_at=None,
         )
         snapshot = Snapshot.objects.create(
-            url=crawl.urls, crawl=crawl, status=Snapshot.StatusChoices.SEALED,
-            config={"RETRY_PLUGINS": ["hashes"]}, retry_at=timezone.now(),
+            url=crawl.urls,
+            crawl=crawl,
+            status=Snapshot.StatusChoices.SEALED,
+            config={"RETRY_PLUGINS": ["hashes"]},
+            retry_at=timezone.now(),
         )
         assert run_pending_crawls(daemon=False, maintenance_only=True) == 0
         snapshot.refresh_from_db()

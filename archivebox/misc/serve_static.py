@@ -786,7 +786,7 @@ def _document_header(request, rel_path):
                 "output_path_raw": rel_path,
                 "article_outputs": outputs,
                 "snapshot_preview_metadata": metadata,
-            }
+            },
         ),
         "snapshot_header",
     ).strip()

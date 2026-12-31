@@ -454,7 +454,9 @@ def server(
                         f"{format_runtime_components(takeover_components)} from older existing archivebox process (pid={older_owner.pid}).[/yellow]",
                     )
                 runtime_stack().wait_for_foreground_update(
-                    process_type=Process.TypeChoices.UPDATE, worker_type=FOREGROUND_UPDATE, timeout=configured_stopwaitsecs(())
+                    process_type=Process.TypeChoices.UPDATE,
+                    worker_type=FOREGROUND_UPDATE,
+                    timeout=configured_stopwaitsecs(()),
                 )
                 if not still_owns_runtime_stack():
                     continue

@@ -204,10 +204,7 @@ def queue_persona_deletion(sender, instance, using, **kwargs):
     remote = [cleanup_command("storage-delete", instance, "", [], target=target) for target in targets if target]
 
     def enqueue(machine):
-        jobs = [
-            Process.archive_job("storage-delete", cmd, machine_id=machine.pk, parent_id=parent_id)
-            for cmd in remote
-        ]
+        jobs = [Process.archive_job("storage-delete", cmd, machine_id=machine.pk, parent_id=parent_id) for cmd in remote]
         # A peer may have been offline since its last profile download. Its
         # local cleanup is independent of the currently configured bucket.
         for peer in set(peers) | {machine.pk}:
@@ -474,7 +471,9 @@ def drain_deletions(storage, *, local_only=False):
     kinds = ["storage-delete-local"]
     if storage.remote is not None:
         kinds.extend(["storage-delete", "storage-refresh"])
-    pending = Process.objects.archive_jobs(kinds, statuses=("queued",), include_shared=True).filter(retry_at__lte=Now()).order_by("retry_at")
+    pending = (
+        Process.objects.archive_jobs(kinds, statuses=("queued",), include_shared=True).filter(retry_at__lte=Now()).order_by("retry_at")
+    )
     for job in list(pending[:50]):
         try:
             target, model, pk, plugin, names, *details = signing.loads(job.cmd[0], salt=job.worker_type)
@@ -577,6 +576,7 @@ def delete_outputs(model, pk, plugin, names, job, lost, storage, marker_text=Non
             delete_if_exists(storage.remote or storage, name + "/" + DELETED_AT)
             if not storage.remote:
                 from contextlib import suppress
+
                 with suppress(OSError):
                     directory.rmdir()
         return

@@ -21,7 +21,7 @@ from archivebox.core.health import HealthCheckView
 
 STATIC_DIR = Path(__file__).parents[1] / "templates" / "static"
 KEY_VALUE_JS = (STATIC_DIR / "key-value-editor.js").read_text() + Path(
-    require(finders.find("django_key_value_editor/key-value-editor.js"))
+    require(finders.find("django_key_value_editor/key-value-editor.js")),
 ).read_text()
 SETUP_WIZARD_CSS = (STATIC_DIR / "setup_wizard.css").read_text()
 SETUP_WIZARD_JS = (STATIC_DIR / "setup_wizard.js").read_text()

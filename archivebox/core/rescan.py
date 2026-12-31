@@ -185,7 +185,10 @@ def _marked_deleted(directory, snapshot, remote=None, *, collect=False, leftover
             state.get("expired", {}).pop(directory.name, None)
     elif snapshot and directory == snapshot.get_storage_path_for_version(Snapshot._fs_current_version()):
         Snapshot.settled().filter(
-            pk=snapshot.pk, crawl_id=snapshot.crawl_id, modified_at__lte=when, crawl__status="sealed"
+            pk=snapshot.pk,
+            crawl_id=snapshot.crawl_id,
+            modified_at__lte=when,
+            crawl__status="sealed",
         ).request_delete()
     return True
 

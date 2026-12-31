@@ -487,7 +487,7 @@ def test_snapshot_pagination_fits_the_table(live_server, browser_runtime, admin_
         # Compare computed properties separately so a regression identifies the mismatched color or border.
         style = "el => { const s = getComputedStyle(el); return [s.backgroundColor, s.borderTopColor, s.borderTopWidth]; }"
         assert pager.get_by_role("link", name="Next", exact=True).evaluate(style) == page.locator(
-            "#changelist-toolbar-filter-toggle"
+            "#changelist-toolbar-filter-toggle",
         ).evaluate(style)
         alignment = pager.evaluate(
             """nav => {
