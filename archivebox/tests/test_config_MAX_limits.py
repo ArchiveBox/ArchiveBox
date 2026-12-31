@@ -119,6 +119,7 @@ def test_project_discovered_snapshots_refreshes_crawl_limits(tmp_path):
 @pytest.mark.parametrize("claimed", [False, True])
 def test_run_snapshot_pauses_descendant_when_crawl_max_size_is_reached(tmp_path, claimed):
     from abx_dl.events import CrawlStartEvent, SnapshotEvent
+    from asgiref.sync import async_to_sync
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
     from archivebox.core.models import Snapshot
@@ -148,7 +149,7 @@ def test_run_snapshot_pauses_descendant_when_crawl_max_size_is_reached(tmp_path,
     Snapshot.objects.filter(pk=root.pk).update(output_size=32)
 
     runner = CrawlRunner(crawl)
-    runner.load_run_state()
+    async_to_sync(runner.load)()
     if claimed:
         child.start_processing()
 

@@ -51,21 +51,20 @@ def test_explicit_import_parser_preserves_parentheses(initialized_archive, parse
     )
     assert added.returncode == 0, added.stdout + added.stderr
     script = """
-import asyncio, json, os
+import json, os
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'archivebox.core.settings')
 import django
 django.setup()
 from archivebox.crawls.models import Crawl
-from archivebox.workers.runner import CrawlRunner
+from archivebox.workers.runner import run_crawl
 crawl = Crawl.objects.get()
-runner = CrawlRunner(crawl, show_progress=False)
-try:
-    ids = runner.load_run_state()
-    print(json.dumps({'urls': list(crawl.snapshot_set.values_list('url', flat=True)),
-                      'depths': list(crawl.snapshot_set.values_list('depth', flat=True)),
-                      'max_depth': crawl.max_depth, 'source': crawl.urls}))
-finally:
-    asyncio.run(runner.bus.destroy(clear=False))
+# Intake must preserve each URL without a capture hook normalizing it later.
+run_crawl(str(crawl.pk), selected_plugins=[], show_progress=False)
+crawl.refresh_from_db()
+assert crawl.status == Crawl.StatusChoices.SEALED
+print(json.dumps({'urls': list(crawl.snapshot_set.values_list('url', flat=True)),
+                  'depths': list(crawl.snapshot_set.values_list('depth', flat=True)),
+                  'max_depth': crawl.max_depth, 'source': crawl.urls}))
 """
     stdout, stderr, code = run_python_cwd(script, cwd=initialized_archive, timeout=90)
     assert code == 0, stderr

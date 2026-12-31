@@ -1233,7 +1233,7 @@ def test_extension_refreshes_stale_persona_copies(snapshot, bucket, settings, cl
         crawl.persona = sync(auth_json={"cookies": [], "origins": []})
         crawl.save(update_fields=["persona"])
         runner = CrawlRunner(crawl)
-        runner.load_run_state()
+        async_to_sync(runner.load)()
         admit = async_to_sync(runner.snapshot_service.load_snapshot_payload)
         jar = "example.com\tFALSE\t/\tTRUE\t0\tcolor\tblue\n"
         update = {"SOURCE": "archivebox-browser-extension", "cookies": [{"domain": "example.com", "name": "color", "value": "blue"}]}

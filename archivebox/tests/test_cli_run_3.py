@@ -1246,7 +1246,8 @@ class TestRecoverOrchestratorStateRedFailureModes:
         assert result.status == ArchiveResult.StatusChoices.STARTED
         assert snapshot.retry_at is not None
 
-    def test_crawl_runner_load_run_state_does_not_return_future_retry_snapshots(self):
+    @pytest.mark.django_db(transaction=True)
+    def test_crawl_runner_does_not_start_future_retry_snapshots(self):
         from datetime import timedelta
 
         from django.utils import timezone
@@ -1254,7 +1255,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         from archivebox.base_models.models import get_or_create_system_user_pk
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
-        from archivebox.workers.runner import CrawlRunner
+        from archivebox.workers.runner import run_crawl
 
         future = timezone.now() + timedelta(days=1)
         crawl = Crawl.objects.create(
@@ -1263,13 +1264,17 @@ class TestRecoverOrchestratorStateRedFailureModes:
             status=Crawl.StatusChoices.STARTED,
             retry_at=future,
         )
-        Snapshot.objects.create(url="https://example.com", crawl=crawl, status=Snapshot.StatusChoices.QUEUED, retry_at=future)
+        snapshot = Snapshot.objects.create(url="https://example.com", crawl=crawl, status=Snapshot.StatusChoices.QUEUED, retry_at=future)
 
-        runner = CrawlRunner(crawl, selected_plugins=[])
+        run_crawl(str(crawl.pk), selected_plugins=[], show_progress=False)
 
-        assert runner.load_run_state() == []
+        snapshot.refresh_from_db()
+        assert snapshot.status == Snapshot.StatusChoices.QUEUED
+        assert snapshot.retry_at == future
+        assert snapshot.downloaded_at is None
 
-    def test_crawl_runner_finalize_run_state_preserves_next_future_snapshot_retry(self):
+    @pytest.mark.django_db(transaction=True)
+    def test_crawl_runner_preserves_next_future_snapshot_retry(self):
         from datetime import timedelta
 
         from django.utils import timezone
@@ -1277,7 +1282,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         from archivebox.base_models.models import get_or_create_system_user_pk
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
-        from archivebox.workers.runner import CrawlRunner
+        from archivebox.workers.runner import run_crawl
 
         future = timezone.now() + timedelta(days=1)
         crawl = Crawl.objects.create(
@@ -1288,8 +1293,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         )
         Snapshot.objects.create(url="https://blog.sweeting.me", crawl=crawl, status=Snapshot.StatusChoices.QUEUED, retry_at=future)
 
-        runner = CrawlRunner(crawl, selected_plugins=[])
-        runner.crawl_service.release()
+        run_crawl(str(crawl.pk), selected_plugins=[], show_progress=False)
 
         crawl.refresh_from_db()
         assert crawl.status == Crawl.StatusChoices.QUEUED
