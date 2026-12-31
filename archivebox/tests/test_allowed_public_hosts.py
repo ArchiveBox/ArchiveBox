@@ -549,6 +549,9 @@ def test_saved_script_mime_tracks_replay_mode(snapshot, client, mode):
 
 @pytest.mark.django_db(transaction=True)
 def test_single_domain_article_uses_reader_with_multiple_outputs(snapshot, live_server, browser_runtime):
+    from base64 import b64encode
+    from hashlib import sha256
+    from django.template.loader import render_to_string
     from urllib.parse import urlsplit
     from playwright.sync_api import expect, sync_playwright
 
@@ -560,19 +563,34 @@ def test_single_domain_article_uses_reader_with_multiple_outputs(snapshot, live_
     snapshot.save(update_fields=["permissions", "status"])
     for plugin in ("readability", "defuddle", "dom", "wget"):
         save_output(snapshot, plugin)
-    # Multiple article outputs must not replace the reader with a file
-    # chooser whose controls cannot run under the saved document's CSP.
+    # The file browser owns the preview controls. The saved article inside
+    # its reader must remain visible even with scripts disabled.
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
         page = browser.new_page()
         messages = []
         page.on("console", lambda message: messages.append(message.text))
+        responses = []
+        page.on("response", responses.append)
         page.goto(f"{origin}{snapshot.get_absolute_url()}/index.html#readability")
         viewer = page.frame_locator("#main-frame")
-        expect(viewer.locator("#reader")).to_be_visible()
-        assert "allow-scripts" not in require(viewer.locator("#reader").get_attribute("sandbox")).split()
-        reader = viewer.frame_locator("#reader")
+        preview = viewer.frame_locator('iframe[name="file-preview"]')
+        expect(preview.locator("#reader")).to_be_visible()
+        reader = preview.frame_locator("#reader")
         expect(reader.get_by_text("Reading a tide table", exact=True)).to_be_visible()
+        # Only the installed height observer runs in this opaque frame. The
+        # article must restore the script ban before parsing the saved HTML.
+        frame = preview.locator("#reader")
+        expect(frame).to_have_attribute("sandbox", "allow-scripts")
+        assert frame.evaluate("node => node.contentDocument === null")
+        src = frame.evaluate("node => node.src")
+        response = next(item for item in responses if item.url == src and item.request.is_navigation_request())
+        policy = require(response.header_value("content-security-policy"))
+        digest = b64encode(sha256(render_to_string("static/preview_height.js.html").encode()).digest()).decode()
+        assert f"script-src-elem 'sha256-{digest}';" in policy
+        assert "script-src 'none';" in policy
+        body = response.body()
+        assert body.index(b"script-src 'none'; script-src-elem 'none'") < body.index(b"<h1>Reading a tide table</h1>")
         for plugin in ("dom", "wget"):
             page.goto(f"{origin}{snapshot.get_absolute_url()}/index.html#{plugin}")
             expect(viewer.locator("h1")).to_have_text("Reading a tide table")
