@@ -25,7 +25,7 @@ jobs:
           version: "0.14.0"
           enable-cache: false
 
-      # Resolve main once for the entire matrix. A push halfway through CI
+      # Resolve dependencies once for the entire matrix. A push halfway through CI
       # must not change which packages go into the wheel or either image.
       - name: Read ArchiveBox Django revisions
         env:
@@ -44,7 +44,6 @@ jobs:
       - name: Lock the latest Django packages
         run: |
           uv run --no-project --python 3.13 .github/scripts/resolve_django_packages.py "$RUNNER_TEMP/heads"
-          uv lock --no-sources --python 3.13
           uv lock --check --no-sources --python 3.13
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
