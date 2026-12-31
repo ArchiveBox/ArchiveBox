@@ -75,7 +75,7 @@ def register_services(
     # has a matching process when its completion event is delivered.
     processes = ProcessService(bus, on_started=results.started if results else None)
     binaries = ArchiveBoxBinaryService(bus, crawl=crawl)
-    BinaryService(bus, lib_dir=lib_dir)
+    BinaryService(bus, lib_dir=lib_dir, auto_install=False)
     TagService(bus)
     return processes, binaries, MachineService(bus)
 
