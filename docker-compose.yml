@@ -21,7 +21,7 @@ services:
             - ./data:/data                                       # Required: main data directory must be on a fast local SSD
             # - /mnt/archivebox/data/archive:/data/archive       # Optional: store the bulky data/archive content on a separate disk
             - tmp:/tmp/archivebox                                # lets one-off `docker compose run` commands reuse main server's runners
-            # Optional Mesa Vulkan on Debian 13 amd64. Enable the Mesa device below too.
+            # Optional external Mesa drivers (e.g. Radeon). Intel on amd64 only needs the device below.
             # MESA_ROOT can point to an extracted mesa-vulkan-drivers, libllvm19 and libz3-4 tree.
             # - ${MESA_ROOT:-}/usr/lib/x86_64-linux-gnu/libvulkan_${MESA_DRIVER:-radeon}.so:/usr/lib/x86_64-linux-gnu/libvulkan_${MESA_DRIVER:-radeon}.so:ro
             # - ${MESA_ROOT:-}/usr/lib/x86_64-linux-gnu/libLLVM.so.19.1:/usr/lib/x86_64-linux-gnu/libLLVM.so.19.1:ro
