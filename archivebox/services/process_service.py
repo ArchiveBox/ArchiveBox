@@ -10,22 +10,11 @@ from pathlib import Path
 from typing import ClassVar
 from uuid import UUID
 
-from asgiref.sync import async_to_sync, sync_to_async
 from django.utils import timezone
 
-from abxbus import BaseEvent, UUIDStr
+from abxbus import BaseEvent
 from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessStartedEvent
-from django_abxbus import Projection, WriteTrace, drain_write, run_event_now
-
-
-class ProcessLaunchEvent(BaseEvent):
-    """Launch one registered ArchiveBox command in the parent's trace."""
-
-
-class ProcessRunEvent(BaseEvent):
-    """Run the command on a fresh bus linked to its launch event."""
-
-    session_id: UUIDStr
+from django_abxbus import Projection, WriteTrace, drain_write
 
 
 def parse_event_datetime(value: str | None):
@@ -86,47 +75,22 @@ class ProcessService(Projection):
     EMITS: ClassVar[list[type[BaseEvent]]] = []
 
     @staticmethod
-    @async_to_sync
-    async def _dispatch(event: ProcessLaunchEvent | ProcessRunEvent, handler):
-        from django.conf import settings
-        from archivebox.services import create_bus
-
-        # The command owns its OS deadline. Cancelling an async waiter cannot
-        # stop a synchronous writer or undo a successful Popen.
-        bus = create_bus(name="ArchiveBox_process", config=settings.CONFIG, event_timeout=0)
-        try:
-            bus.on(type(event), handler)
-            await run_event_now(bus.emit(event))
-        finally:
-            await bus.destroy()
-
-    @classmethod
-    def launch(cls, process):
+    def launch(process):
         from archivebox.config import CONSTANTS
 
-        async def on_ProcessLaunchEvent(event: ProcessLaunchEvent):
-            try:
-                await sync_to_async(process.launch)(background=True, cwd=str(CONSTANTS.DATA_DIR))
-            except OSError:
-                await sync_to_async(process.mark_exited)(exit_code=1)
-                raise
-            return process.pid
+        try:
+            process.launch(background=True, cwd=str(CONSTANTS.DATA_DIR))
+        except OSError:
+            process.mark_exited(exit_code=1)
+            raise
 
-        # One Process row per child. Reuse its UUID so a queued job carries
-        # the launch reference without persisting a second ID or a bus object.
-        cls._dispatch(ProcessLaunchEvent(event_id=str(process.pk)), on_ProcessLaunchEvent)
-
-    @classmethod
-    def run(cls, process, command: Callable[[], None]):
-        async def on_ProcessRunEvent(event: ProcessRunEvent):
-            # Return to the command's thread for Django and signal handling.
-            await sync_to_async(command)()
-
-        # abxbus exports session_id on the root span. An event_parent_id would
-        # point outside this process's history and lose the local root.
+    @staticmethod
+    def run(process, command: Callable[[], None]):
+        # Django connections and OS signal handlers belong to the command's
+        # thread. Record its exit even when the command raises SystemExit.
         code = 1
         try:
-            cls._dispatch(ProcessRunEvent(session_id=str(process.pk)), on_ProcessRunEvent)
+            command()
             code = 0
         finally:
             process.mark_exited(exit_code=code)
