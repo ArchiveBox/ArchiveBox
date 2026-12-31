@@ -5,7 +5,7 @@ import re
 from functools import lru_cache
 
 from django.core.exceptions import EmptyResultSet, FieldError, ValidationError
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import CharField, Exists, OuterRef, Q, TextField
 
 from archivebox.machine.models import Machine, NetworkInterface
 from django_abx_search.language import leaves
@@ -43,6 +43,12 @@ def matching_machines(query, *, can_override, current=False):
                 if not any(path == name or path.startswith(name + "__") for name in STAFF_FIELDS):
                     raise ValueError("Choose a machine or interface field.")
 
+            if term.lookup:
+                name, _, lookup = field.rpartition("__")
+                if field in FIELDS:
+                    name, lookup = field, "icontains"
+                if isinstance(FIELDS.get(name), (CharField, TextField)):
+                    field = f"{name}__{term.comparison(lookup)}"
             if field.endswith(("__in", "__range")):
                 value = value.split(",")
                 if field.endswith("__range") and len(value) != 2:

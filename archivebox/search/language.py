@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 
 ALIASES = {"tag": "tags", "plugin": "plugins", "site": "domain", "linkedto": "linksto"}
-LIST_FIELDS = ("tags", "plugins", "filetype")
+LIST_FIELDS = ("tags", "plugins", "filetype", "domain")
 PUBLIC_ADVANCED_FIELDS = {"title", "url", "bookmarked_at", "created_at", "status", "permissions", "tags__name", "domain", "output_size"}
 OPERATORS = {
     "folder": ("folder", "Folder name or nested path"),
@@ -137,6 +137,8 @@ def grouped_predicates(members, sql, db):
             if isinstance(term, Term)
             and term.field == field
             and term in sql
+            # Combining decoded strings would lose each operand's lookup.
+            and not term.lookups
             # Several comma-separated tags require ALL of their
             # assignments. They cannot join a single tag-name union.
             and (field != "tags" or len(term.items or term.value.split(",")) == 1)
@@ -271,10 +273,12 @@ class ConfigContains(Func):
     # Costs are (JSON iterations, related queries, additional expression work).
     sql_cost = (1, 0, 0)
 
-    def __init__(self, field, needle):
-        self.needle = needle
-        self.match_case = has_uppercase(needle)
-        super().__init__(field, Value(re.escape(needle)), output_field=BooleanField())
+    def __init__(self, field, term):
+        if isinstance(term, str):
+            term = Term("meta", term)
+        self.needle = term.value
+        self.match_case = bool(term.lookup) or has_uppercase(term.value)
+        super().__init__(field, Value(query_language.literal_pattern(term).pattern), output_field=BooleanField())
 
     def as_sql(self, compiler, connection, function=None, template=None, arg_joiner=None, **extra_context):
         # Let Django qualify the column and bind the needle even inside a joined
@@ -504,7 +508,7 @@ def tags_predicate(term, *, exact=False):
         # The small index probe always starts from names. Expose the IN
         # directly so SQLite can seek the snapshot PK for each assignment.
         return reduce(and_, (Q(pk__in=tag_assignments_matching(Q(name=part)).values("snapshot_id")) for part in parts))
-    predicates = (substring("name", part, match_case=match_case) for part in parts)
+    predicates = (substring("name", part, match_case=match_case) for part in term.operands())
     return reduce(and_, (snapshots_with_matching_tags(predicate) for predicate in predicates))
 
 
@@ -550,14 +554,28 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         field, lookup = f.rsplit("__", 1)
         if public and (field not in PUBLIC_ADVANCED_FIELDS or lookup in REGEX_LOOKUPS):
             raise ValueError("This advanced field is available only in authenticated administrative searches.")
-        return advanced_term(rules or RuleQuery(), field, lookup, v, stack, db)
+        return advanced_term(rules or RuleQuery(), field, lookup, term, stack, db)
     if f == "folder":
         from archivebox.core.smart_folders import RuleQuery
 
-        return (rules or RuleQuery()).named_folders(v, stack, public=public)
+        return (rules or RuleQuery()).named_folders(term, stack, public=public)
     if f == "domain":
-        return domain_substring(v, db)
+        if not term.lookups:
+            return domain_substring(v, db)
+        # Domain keys store labels in reverse order. Test anchored operands
+        # against the displayed authority, keeping comma alternatives as OR.
+        return reduce(
+            or_,
+            (
+                Snapshot.objects.domain_rule_q(part.comparison("icontains", insensitive=True), part.value)
+                if part.lookup
+                else domain_substring(part.value, db)
+                for part in term.operands()
+            ),
+        )
     if f == "permissions":
+        if term.lookup:
+            return substring(f, term)
         # Match the distinct stored values (normally three) then seek the
         # existing permissions index. LIMIT prevents SQLite from pushing the
         # regex down to every snapshot. Preserve partial terms and legacy case.
@@ -568,9 +586,9 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
             matches = "SELECT permissions FROM (SELECT DISTINCT permissions FROM core_snapshot OFFSET 0) AS levels WHERE permissions ~ %s"
         return Q(permissions__in=RawSQL(matches, (pattern,)))
     if f in {"status", "title", "url"}:
-        return substring(f, v)
+        return substring(f, term)
     if f == "owner":
-        return owner_predicate(substring("username", v))
+        return owner_predicate(substring("username", term))
     if f in {"after", "before", "bookmarked"}:
         formats = {4: "%Y", 7: "%Y-%m", 10: "%Y-%m-%d"}
         if len(v) not in formats:
@@ -599,7 +617,10 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         if f == "plugins":
             return reduce(
                 and_,
-                (result_exists(results.filter(substring("plugin", s, match_case=match_case), status="succeeded"), db) for s in parts),
+                (
+                    result_exists(results.filter(substring("plugin", s, match_case=match_case), status="succeeded"), db)
+                    for s in term.operands()
+                ),
             )
         grouped = Q()
         manifest_types = FILETYPE_EXTENSIONS.keys() | get_filetypes().keys()
@@ -611,7 +632,10 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         extensions = [part for part in parts if "." not in part and "/" not in part]
         if not extensions:
             return grouped | Q(pk__in=[])
-        pattern = rf"\.[^./]*(?:{'|'.join(map(re.escape, extensions))})[^./]*\Z"
+        # Match each alternative within the final extension. Only unanchored
+        # edges can consume more characters before the next path separator.
+        patterns = [part.literal(before="", after="", padding="[^./]*") for part in term.operands() if part.value in extensions]
+        pattern = rf"\.(?:{'|'.join(patterns)})\Z"
         lookup = Regex if match_case else IRegex
         path = RawSQL("j.key", (), output_field=TextField())
         keys = Q(lookup(path, Value(pattern)))
@@ -665,8 +689,8 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
                 return not isinstance(field, (IntegerField, UUIDField))
 
             fields = tuple(filter(possible, fields))
-        base = reduce(or_, (substring(Cast(field, TextField()), v) for field in fields)) | snapshots_with_matching_tags(
-            substring("name", v),
+        base = reduce(or_, (substring(Cast(field, TextField()), term) for field in fields)) | snapshots_with_matching_tags(
+            substring("name", term),
         )
         if public:
             return base
@@ -677,10 +701,10 @@ def sql_leaf(term, db, *, rules=None, stack=(), public=False):
         # crawl ID while walking snapshots in the requested display order.
         crawl_fields = ("notes", "label")
         crawl_matches = (
-            reduce(or_, (substring(Cast(field, TextField()), v) for field in crawl_fields)),
-            Q(ConfigContains("config", v)),
+            reduce(or_, (substring(Cast(field, TextField()), term) for field in crawl_fields)),
+            Q(ConfigContains("config", term)),
         )
-        result = base | Q(ConfigContains("config", v)) | owner_predicate(substring("username", v))
+        result = base | Q(ConfigContains("config", term)) | owner_predicate(substring("username", term))
         for predicate in crawl_matches:
             # Keep independent OR proofs visible to the common cost planner.
             # Hiding a scalar check and JSON traversal inside one IN subquery

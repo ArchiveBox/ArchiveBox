@@ -91,6 +91,8 @@ def test_quoted_and_unquoted_link_values_match_the_same_substring(crawl):
     output(first, "parser/urls.jsonl", target.url)
     output(other, "parser/urls.jsonl", child.url)
     scope = Snapshot.objects.all()
+    assert set(SnapshotSearch(scope, f'linkedfrom:^"{page}"$').stream()) == {target.pk}
+    assert set(SnapshotSearch(scope, f'linksto:^"{target.url}"$').stream()) == {first.pk}
     assert set(SnapshotSearch(scope, "linkedfrom:ycombinator.com").stream()) == {target.pk, child.pk}
     for field, value, expected in (
         ("linkedfrom", page, {target.pk, child.pk}),
