@@ -308,6 +308,9 @@ def test_add_rule_composer_and_concurrency_save_existing_values(initialized_arch
                 )
             with page.expect_popup() as popup:
                 deny.get_by_role("link", name="edit the default list in your Persona config", exact=True).click()
+            # The popup opens while the settings form is still parsing. Its
+            # DOMContentLoaded handlers reveal the linked field and load its presets.
+            popup.value.wait_for_load_state("domcontentloaded")
             exclusions = popup.value.locator('.config-url-rules:has([data-config-key="DISCOVERED_URL_DENYLIST"]) [data-rule-regex]')
             expect(exclusions).to_be_in_viewport()
             expect(exclusions).to_have_value(re.compile("woff"))

@@ -21,6 +21,8 @@ def test_schedule_shortcuts_overwrite_without_submitting(live_server, admin_user
         page.get_by_label("Username:", exact=True).fill(admin_user.username)
         page.get_by_label("Password:", exact=True).fill("testpassword")
         page.get_by_role("button", name="Log in", exact=True).click()
+        # The native disclosure works before the deferred schedule script has registered its click handler.
+        page.wait_for_url(url, wait_until="domcontentloaded")
         page.get_by_text("Advanced options", exact=True).click()
         field = page.get_by_label("Schedule:", exact=True)
         field.fill("0 */6 * * *")
