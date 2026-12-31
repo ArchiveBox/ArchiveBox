@@ -44,21 +44,21 @@ dependencies = [
     "django-abxbus @ https://github.com/ArchiveBox/django-abxbus/archive/84c9e190f8fed0a3337b95595b0522df12bd0cc0.tar.gz",
     "django-abxconfig @ https://github.com/ArchiveBox/django-abxconfig/archive/2c405b36774cf5d840c63f25007d33e0db6c682e.tar.gz",
     "django-abx-plugins @ https://github.com/ArchiveBox/django-abx-plugins/archive/b711b22a3a7f57e068a78a06e1e1db36d8347a70.tar.gz",
-    "django-admin-change-form @ https://github.com/ArchiveBox/django-admin-change-form/archive/f8cbf7d9d24f3a400583bf177d206a391dc066d4.tar.gz",
-    "django-abx-search @ https://github.com/ArchiveBox/django-abx-search/archive/b94b756ec83d25cd04033dd06282335f25c68fab.tar.gz",
+    "django-admin-change-form>=0.1.0",
+    "django-abx-search>=0.1.0",
     "django-admin-timing @ https://github.com/ArchiveBox/django-admin-timing/archive/f0298ed81dc3d59cc8092ae710fd697056bcb3ca.tar.gz",
-    "django-compact-uuid @ https://github.com/ArchiveBox/django-compact-uuid/archive/00706dfe613f2634c6377d415f2df3045992efc7.tar.gz",
+    "django-compact-uuid>=0.1.0",
     "django-folder-sidebar @ https://github.com/ArchiveBox/django-folder-sidebar/archive/4fe8e7cc1086b5c5d55b84c7cea5883cc0a1be07.tar.gz",
     "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/b833afd48ed41b3c23f071d4c8c272f000f5b70c.tar.gz",
     "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/aa395bd92c05ed1a65f36cf0c342f895cb865652.tar.gz",
-    "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/2a2ee7d364d27e5267e53705f6efc61f419fd15f.tar.gz",
+    "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/f0bb7ee240109bc7e47305833a2f3d495eb87bfd.tar.gz",
     "django-migration-live-progress @ https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz",
     "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/5f90ba6782db002298b4815043f857e6dc0bd778.tar.gz",
     "django-permission-grid @ https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz",
     "django-record-picker>=0.1.0",
-    "django-rules-engine @ https://github.com/ArchiveBox/django-rules-engine/archive/89f8b89280bfed8b91011e0f8ba5bea4437c1187.tar.gz",
+    "django-rules-engine>=0.1.0",
     "django-schedule-presets @ https://github.com/ArchiveBox/django-schedule-presets/archive/e69cd5f3eb8dbbaa18c996cb63789c3dd62487b7.tar.gz",
-    "django-smart-folders @ https://github.com/ArchiveBox/django-smart-folders/archive/9c2d4a4b5617b90a93f8da0c895c7750f61610f9.tar.gz",
+    "django-smart-folders @ https://github.com/ArchiveBox/django-smart-folders/archive/9144f1aaca992135d9906a132f365192c2b46e73.tar.gz",
     "django-sqlite-backend @ https://github.com/ArchiveBox/django-sqlite-backend/archive/16ba3cacac6728ea23af22e5a64c14ff45c11808.tar.gz",
     "django-streaming-zip @ https://github.com/ArchiveBox/django-streaming-zip/archive/f3ff770966ae818646717deacb8d799a8f25cafc.tar.gz",
     "django-supervisord-takeover @ https://github.com/ArchiveBox/django-supervisord-takeover/archive/90177bc7b74888bb74e29fe25a874c9ccaa48104.tar.gz",
@@ -208,7 +208,7 @@ environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
 package = true
 exclude-newer = "5 days"
 # The release coordinator pins these packages as soon as they publish.
-exclude-newer-package = { abx-plugins = "2100-01-01T00:00:00Z", abx-dl = "2100-01-01T00:00:00Z", abxpkg = "2100-01-01T00:00:00Z", abxbus = "1 second", django-record-picker = "1 second" }
+exclude-newer-package = { abx-plugins = "2100-01-01T00:00:00Z", abx-dl = "2100-01-01T00:00:00Z", abxpkg = "2100-01-01T00:00:00Z", abxbus = "1 second", django-abx-search = "1 second", django-admin-change-form = "1 second", django-compact-uuid = "1 second", django-rules-engine = "1 second", django-record-picker = "1 second" }
 # compile-bytecode = true
 
 [build-system]
