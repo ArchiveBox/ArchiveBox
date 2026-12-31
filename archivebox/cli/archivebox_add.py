@@ -257,9 +257,6 @@ def add(
         if command is not None:
             command.mark_exited(exit_code=1)
         raise
-    if command is not None:
-        command.url = first_url
-        command.save(update_fields=["url", "modified_at"])
 
     print(f"[green]\\[+] Created Crawl {crawl.id} with max_depth={depth}[/green]")
     print(f"    [dim]First URL: {first_url}[/dim]")
