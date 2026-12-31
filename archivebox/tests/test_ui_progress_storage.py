@@ -41,6 +41,8 @@ def test_progress_storage_uses_capture_size_units(live_server, browser_runtime, 
     )
     snapshot.refresh_from_db()
     assert snapshot.output_size == size
+    # This collection is idle. A queued crawl keeps Details visible during setup.
+    assert crawl.seal()
 
     try:
         with sync_playwright() as playwright:
