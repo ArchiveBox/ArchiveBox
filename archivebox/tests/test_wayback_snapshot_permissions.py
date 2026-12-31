@@ -227,12 +227,15 @@ def test_nonpublic_snapshots_stay_private_in_mixed_crawls(admin_user, admin_clie
     assert local.permissions == "private"
 
 
-def test_local_plugin_cannot_drop_public_submission_restriction(initialized_archive, wayback_server):
+@pytest.mark.django_db(transaction=True)
+def test_local_plugin_cannot_drop_public_submission_restriction(initialized_archive):
     import json
     import shutil
     from pathlib import Path
     from abx_plugins import get_plugins_dir
+    from archivebox.core.models import Snapshot
     from .conftest import cli_env, run_archivebox_cmd
+    from .test_orm_helpers import use_archivebox_db
 
     # A collection-local installation replaces the entire bundled manifest.
     # Exercise the shipped hook with the policy absent from that local copy.
@@ -243,6 +246,7 @@ def test_local_plugin_cannot_drop_public_submission_restriction(initialized_arch
     del manifest["snapshot_permissions"]
     path.write_text(json.dumps(manifest))
 
+    endpoint = manifest["properties"]["ARCHIVEDOTORG_SAVE_URL"]["default"]
     for permissions, url in (
         ("private", "https://spectrum.ieee.org/moon-radio-spectrum"),
         ("public", "https://ladybird.org/posts/windows-alpha/"),
@@ -250,8 +254,18 @@ def test_local_plugin_cannot_drop_public_submission_restriction(initialized_arch
         result = run_archivebox_cmd(
             ["add", "--plugins=archivedotorg", url],
             cwd=initialized_archive,
-            env=cli_env(PERMISSIONS=permissions, ARCHIVEDOTORG_SAVE_URL=wayback_server.url_for("/save/")),
+            env=cli_env(PERMISSIONS=permissions, ARCHIVEDOTORG_SAVE_URL=endpoint),
+            timeout=120,
         )
         assert result.returncode == 0, result.stdout + result.stderr
-        assert len(wayback_server.log) == int(permissions == "public")
-    assert "ladybird.org" in wayback_server.log[0][0].path
+        with use_archivebox_db(initialized_archive):
+            snapshot = Snapshot.objects.get(url=url)
+            assert snapshot.status == "sealed"
+            assert snapshot.permissions == permissions
+            # Check the actual request sent by the hook. A site can decline
+            # archiving after receiving the submission.
+            logs = snapshot.archiveresult_set.filter(plugin=plugin.name).values_list("process__stderr", flat=True)
+            requests = [line for log in logs if log for line in log.splitlines() if line.startswith("[archivedotorg] GET ")]
+            assert requests == ([f"[archivedotorg] GET {endpoint}{url}"] if permissions == "public" else [])
+            if permissions == "public":
+                assert any("[archivedotorg] HTTP " in log for log in logs if log)
