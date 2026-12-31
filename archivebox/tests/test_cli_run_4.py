@@ -461,6 +461,62 @@ class TestRunWithArchiveResult:
     """Tests for `archivebox run` with ArchiveResult input."""
 
     @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("handoff", [False, True])
+    def test_run_keeps_plugin_requests_on_each_snapshot(self, initialized_archive, recursive_test_site, handoff):
+        from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
+        from archivebox.machine.models import Machine
+        from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+        plugins = ["parse_txt_urls", "hashes"]
+        env = cli_env(live=True, PLUGINS=",".join(plugins), HASHES_ENABLED="True")
+        expected = (["parse_txt_urls"], ["hashes"], None)
+        urls = recursive_test_site["child_urls"][: len(expected)]
+        created = run_archivebox_cmd(["crawl", "create", *urls], cwd=initialized_archive, env=env, check=True)
+        snapshots = run_archivebox_cmd(["snapshot", "create"], input=created.stdout, cwd=initialized_archive, env=env, check=True)
+        rows = [row for row in parse_jsonl_output(snapshots.stdout) if row["type"] == "Snapshot"]
+        crawl_id = rows[0]["crawl_id"]
+        requests = [
+            {"type": "ArchiveResult", "snapshot_id": row["id"], "plugin": plugin} for row, plugin in zip(rows[:2], plugins, strict=True)
+        ]
+        if handoff:
+            # A full Snapshot must clear earlier retries and take precedence
+            # over a partial request in the same input, only for this URL.
+            run_archivebox_cmd(
+                ["extract", "--no-wait", "--plugins=hashes", rows[2]["id"]],
+                cwd=initialized_archive,
+                env=env,
+                check=True,
+            )
+            requests.extend([rows[2], {"type": "ArchiveResult", "snapshot_id": rows[2]["id"], "plugin": "hashes"}])
+            with use_archivebox_db(initialized_archive):
+                pin = f'~hostname__exact:"{Machine.current().hostname}"'
+                assert Snapshot.objects.get(pk=rows[2]["id"]).config["RETRY_PLUGINS"] == ["hashes"]
+                Crawl.objects.filter(pk=crawl_id).update(config={"CRAWL_AFFINITY": pin})
+        else:
+            # A result without a named plugin requests the configured capture.
+            requests.append({"type": "ArchiveResult", "snapshot_id": rows[2]["id"], "plugin": ""})
+
+        records = "\n".join(map(json.dumps, requests)) + "\n"
+        run_archivebox_cmd(["run"], input=records, cwd=initialized_archive, env=env, check=True, timeout=90)
+        if handoff:
+            with use_archivebox_db(initialized_archive):
+                for row, selection in zip(rows, expected, strict=True):
+                    snapshot = Snapshot.objects.get(pk=row["id"])
+                    assert snapshot.config.get("RETRY_PLUGINS") == selection
+                    assert snapshot.status == Snapshot.StatusChoices.QUEUED
+                    assert not snapshot.archiveresult_set.exists()
+                Crawl.objects.filter(pk=crawl_id).update(config={})
+            run_archivebox_cmd(["run", f"--crawl-id={crawl_id}"], cwd=initialized_archive, env=env, check=True, timeout=90)
+
+        with use_archivebox_db(initialized_archive):
+            for row, selection in zip(rows, expected, strict=True):
+                snapshot = Snapshot.objects.get(pk=row["id"])
+                assert snapshot.status == Snapshot.StatusChoices.SEALED
+                assert "RETRY_PLUGINS" not in snapshot.config
+                assert set(snapshot.archiveresult_set.values_list("plugin", flat=True)) == set(selection or plugins)
+
+    @pytest.mark.django_db(transaction=True)
     def test_run_treats_no_id_archiveresult_as_parent_snapshot_plugin_request(self, initialized_archive):
         import json
 
