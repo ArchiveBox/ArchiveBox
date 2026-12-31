@@ -273,6 +273,38 @@ def _add_telemetry(payload, request, *, background=False):
         payload["metrics"] = progress_metrics(request.user, system_only=background)
 
 
+def _admin_audience(user):
+    return "all" if user.is_superuser else f"owner-{user.pk}"
+
+
+def _can_view_crawls(user):
+    return user.has_perm("crawls.view_crawl") or user.has_perm("crawls.change_crawl")
+
+
+def has_live_progress(user) -> bool:
+    """Reserve the Library's progress strip before the first poll moves its sidebar."""
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
+    # Use the same audience and sample as the next poll. Snapshot access alone
+    # does not grant access to the parent crawl or to its queue.
+    header = cache.get(f"progress-header:{_admin_audience(user)}")
+    if header is not None:
+        return bool(
+            header.get("snapshots_active")
+            or header.get("snapshots_queued")
+            or (_can_view_crawls(user) and (header.get("crawls_active") or header.get("crawls_queued")))
+        )
+
+    # On a cold page, stop at the first indexed match. Leave counts and process
+    # inspection to the live monitor, even on collections with a large queue.
+    pending = scoped_records(user, Snapshot.objects.filter(status__in=Snapshot.RUNNABLE_STATES)).order_by().values("pk")
+    if _can_view_crawls(user):
+        crawls = scoped_records(user, Crawl.objects.filter(status__in=Crawl.RUNNABLE_STATES)).order_by().values("pk")
+        pending = pending.union(crawls, all=True)
+    return pending.exists()
+
+
 def _poll_summary(request, scope, snapshot, is_admin, can_view_crawls, header_key, background):
     from archivebox.core.models import Snapshot
     from archivebox.machine.models import Process
@@ -1802,7 +1834,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         snapshot_id_filter = (request.GET.get("snapshot_id") or "").strip().replace("-", "")
         crawl_id_filter = (request.GET.get("crawl_id") or "").strip().replace("-", "")
         is_admin = can_view_snapshots(request)
-        can_view_crawls = is_admin and (request.user.has_perm("crawls.view_crawl") or request.user.has_perm("crawls.change_crawl"))
+        can_view_crawls = is_admin and _can_view_crawls(request.user)
         screenshots_only = request.GET.get("screenshots") == "1"
         focus_snapshot = request.GET.get("focus_snapshot", "")
         if not re.fullmatch("[0-9a-f]{32}", focus_snapshot):
@@ -1840,7 +1872,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         }
         # The monitor accepts a short-lived sample. Authorization (including
         # snapshot visibility) is always checked before reusing any response.
-        audience = ("all" if request.user.is_superuser else f"owner-{request.user.pk}") if is_admin else f"snapshot-{scope['snapshot_id']}"
+        audience = _admin_audience(request.user) if is_admin else f"snapshot-{scope['snapshot_id']}"
         header_key = f"progress-header:{audience}" if request.GET.get("poll") == "1" else None
         # Delegated grants can change between polls. Cache counts but
         # re-evaluate access before returning any delegated rows.

@@ -348,7 +348,7 @@ requires-dist = [
     { name = "django-extensions", specifier = ">=3.2.3" },
     { name = "django-folder-sidebar", url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/4fe8e7cc1086b5c5d55b84c7cea5883cc0a1be07.tar.gz" },
     { name = "django-key-value-editor", url = "https://github.com/ArchiveBox/django-key-value-editor/archive/b833afd48ed41b3c23f071d4c8c272f000f5b70c.tar.gz" },
-    { name = "django-live-progress", url = "https://github.com/ArchiveBox/django-live-progress/archive/ad7241de2ffe443b318a0e7caf2c35b4a640d35d.tar.gz" },
+    { name = "django-live-progress", url = "https://github.com/ArchiveBox/django-live-progress/archive/aa395bd92c05ed1a65f36cf0c342f895cb865652.tar.gz" },
     { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/2a2ee7d364d27e5267e53705f6efc61f419fd15f.tar.gz" },
     { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz" },
     { name = "django-model-workers", url = "https://github.com/ArchiveBox/django-model-workers/archive/5f90ba6782db002298b4815043f857e6dc0bd778.tar.gz" },
@@ -1383,13 +1383,13 @@ requires-dist = [{ name = "django", specifier = ">=5.2" }]
 [[package]]
 name = "django-live-progress"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-live-progress/archive/ad7241de2ffe443b318a0e7caf2c35b4a640d35d.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-live-progress/archive/aa395bd92c05ed1a65f36cf0c342f895cb865652.tar.gz" }
 dependencies = [
     { name = "cryptography" },
     { name = "django" },
     { name = "psutil" },
 ]
-sdist = { hash = "sha256:20860feb41a3c31360046a791606e5f54a6889d4124a4fce2faf79b09e9f83fb" }
+sdist = { hash = "sha256:003e4aedd69a61d737a34fd0b934751721eae992a8d5fa9ba51961889b5b2868" }
 
 [package.metadata]
 requires-dist = [

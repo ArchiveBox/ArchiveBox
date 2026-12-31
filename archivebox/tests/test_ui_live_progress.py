@@ -2937,6 +2937,35 @@ class TestLiveProgressDisplayWindow:
         assert [crawl["id"] for crawl in payload["active_crawls"]] == queued[:3]
         assert payload["hidden_crawls"] == []
 
+    def test_library_progress_uses_the_viewers_queue_before_the_first_poll(self, client, admin_user, crawl, django_assert_num_queries):
+        from django.core.cache import cache
+
+        from archivebox.progressmonitor.views import has_live_progress
+
+        cache.clear()
+        # A queued crawl has no snapshots during setup. The first response
+        # needs only its existence, and subsequent pages can share the poll.
+        with django_assert_num_queries(1):
+            assert has_live_progress(admin_user)
+        client.force_login(admin_user)
+        payload = client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()
+        assert payload["crawls_queued"] == 1
+        with django_assert_num_queries(0):
+            assert has_live_progress(admin_user)
+
+        # Both staff members can view the Library, but the other one has no
+        # permission to see this private crawl, even with a warm admin sample.
+        other = user_manager().create_user(username="staff", is_staff=True)
+        grant(other, "core.view_snapshot", "crawls.view_crawl")
+        assert not has_live_progress(other)
+        client.force_login(other)
+        payload = client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()
+        assert payload["crawls_queued"] == 0
+        with django_assert_num_queries(0):
+            assert not has_live_progress(other)
+            assert has_live_progress(admin_user)
+        cache.clear()
+
     def test_live_progress_hidden_crawl_links_are_scoped_to_staff_owner(self, client, admin_user):
         from archivebox.crawls.models import Crawl
 
