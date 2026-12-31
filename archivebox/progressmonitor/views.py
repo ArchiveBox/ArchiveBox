@@ -280,7 +280,7 @@ def _add_telemetry(payload, request, *, background=False):
         payload["metrics"] = progress_metrics(request.user, system_only=background)
 
 
-def _poll_summary(request, scope, snapshot, is_admin, header_key, background):
+def _poll_summary(request, scope, snapshot, is_admin, can_view_crawls, header_key, background):
     from archivebox.core.models import Snapshot
     from archivebox.machine.models import Process
 
@@ -318,7 +318,19 @@ def _poll_summary(request, scope, snapshot, is_admin, header_key, background):
             started=Snapshot.StatusChoices.STARTED,
             active_ids=active_ids,
         )
-        return {"snapshots_queued": counts.queued, "snapshots_active": counts.active}
+        summary = {"snapshots_queued": counts.queued, "snapshots_active": counts.active}
+        # A crawl in setup can have no snapshot processes yet. Keep Details
+        # reachable without counting those snapshots as running workers.
+        if is_admin and can_view_crawls:
+            from archivebox.crawls.models import Crawl
+
+            crawls = Crawl.objects.all()
+            if not request.user.is_superuser:
+                crawls = scoped_records(request.user, crawls)
+            statuses = Crawl.status_counts(crawls, (Crawl.StatusChoices.QUEUED, Crawl.StatusChoices.STARTED))
+            summary["crawls_queued"] = statuses.get(Crawl.StatusChoices.QUEUED, 0)
+            summary["crawls_active"] = statuses.get(Crawl.StatusChoices.STARTED, 0)
+        return summary
 
     header = cached_counts(header_key, count_header, background=background)
     payload = {"is_admin": is_admin, "scope": scope, "server_time": timezone.now().isoformat(), **(header or {})}
@@ -424,7 +436,15 @@ def live_progress_view(request, *, authorized_snapshot=None):
             )
             header_key = f"progress-header:{audience}"
             if request.GET.get("tree") == "0" or request.GET.get("background") == "1":
-                response = _poll_summary(request, scope, scoped_snapshot, is_admin, header_key, request.GET.get("background") == "1")
+                response = _poll_summary(
+                    request,
+                    scope,
+                    scoped_snapshot,
+                    is_admin,
+                    can_view_crawls,
+                    header_key,
+                    request.GET.get("background") == "1",
+                )
                 response["Server-Timing"] = f"progress;dur={(time.perf_counter() - started) * 1000:.1f}"
                 return response
         # Delegated grants can change between polls. Cache counts but
