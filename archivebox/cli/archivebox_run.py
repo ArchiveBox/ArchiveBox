@@ -116,8 +116,7 @@ def process_stdin_records() -> int:
     output_records = []
     full_crawl_ids: set[str] = set()
     snapshot_ids_by_crawl: dict[str, set[str]] = defaultdict(set)
-    plugin_names_by_crawl: dict[str, set[str]] = defaultdict(set)
-    run_all_plugins_for_crawl: set[str] = set()
+    plugins_by_snapshot: dict[Snapshot, set[str]] = defaultdict(set)
     binary_ids: list[str] = []
 
     for record in records:
@@ -145,7 +144,6 @@ def process_stdin_records() -> int:
                         retry_at=timezone.now(),
                     )
                     full_crawl_ids.add(str(crawl.id))
-                    run_all_plugins_for_crawl.add(str(crawl.id))
                     output_records.append(crawl.to_json())
                     queued_count += 1
 
@@ -166,10 +164,9 @@ def process_stdin_records() -> int:
                 if snapshot:
                     # A Snapshot requests the full capture. Clear the old seal
                     # time so the uploader can publish this attempt's rewrites.
-                    snapshot.queue_for_extraction(overwrite=True)
-                    crawl_id = str(snapshot.crawl_id)
-                    snapshot_ids_by_crawl[crawl_id].add(str(snapshot.id))
-                    run_all_plugins_for_crawl.add(crawl_id)
+                    if not snapshot.queue_for_extraction(overwrite=True):
+                        raise click.ClickException(f"Snapshot {snapshot.id} changed before it could be queued.")
+                    snapshot_ids_by_crawl[str(snapshot.crawl_id)].add(str(snapshot.id))
                     output_records.append(snapshot.to_json())
                     queued_count += 1
 
@@ -187,11 +184,7 @@ def process_stdin_records() -> int:
                 snapshot = cli_action_record(Snapshot, id=snapshot_id) if snapshot_id else None
 
                 if snapshot:
-                    snapshot.queue_for_extraction()
-                    crawl_id = str(snapshot.crawl_id)
-                    snapshot_ids_by_crawl[crawl_id].add(str(snapshot.id))
-                    if plugin_name:
-                        plugin_names_by_crawl[crawl_id].add(str(plugin_name))
+                    plugins_by_snapshot[snapshot].add(plugin_name.strip())
                     output_records.append(archiveresult.to_json() if archiveresult else record)
                     queued_count += 1
 
@@ -226,6 +219,22 @@ def process_stdin_records() -> int:
             logger.exception("Error processing record: %s", e)
             continue
 
+    # A replacement worker needs the same plugins for each snapshot. Merge
+    # before scheduling so a full Snapshot wins in either input order.
+    for snapshot, plugins in plugins_by_snapshot.items():
+        crawl_id, snapshot_id = str(snapshot.crawl_id), str(snapshot.id)
+        if snapshot_id in snapshot_ids_by_crawl.get(crawl_id, ()):
+            continue
+        # An unnamed result alone requests the configured capture.
+        plugins.discard("")
+        try:
+            queued = snapshot.schedule_plugin_run(plugins) if plugins else snapshot.queue_for_extraction(overwrite=True)
+        except (Snapshot.DoesNotExist, RuntimeError) as error:
+            raise click.ClickException(f"Could not queue snapshot {snapshot_id}: {error}") from error
+        if not queued:
+            raise click.ClickException(f"Snapshot {snapshot_id} changed before it could be queued.")
+        snapshot_ids_by_crawl[crawl_id].add(snapshot_id)
+
     # Output all processed records (for chaining)
     if not is_tty:
         for rec in output_records:
@@ -259,7 +268,6 @@ def process_stdin_records() -> int:
                 run_crawl(
                     crawl_id,
                     snapshot_ids=None if crawl_id in full_crawl_ids else sorted(snapshot_ids_by_crawl[crawl_id]),
-                    selected_plugins=None if crawl_id in run_all_plugins_for_crawl else sorted(plugin_names_by_crawl[crawl_id]),
                 )
     return 0
 
