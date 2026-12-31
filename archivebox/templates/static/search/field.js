@@ -19,7 +19,6 @@
     for (const key of ['after','before','bookmarked']) {
       lookup[key].valid = value => /^("?)\d{4}(-\d{2}){0,2}\1$/.test(value);
     }
-    lookup.filetype.valid = value => /^(?:"[a-z0-9]+"|[a-z0-9]+)(?:,(?:"[a-z0-9]+"|[a-z0-9]+))*$/i.test(value);
     lookup.domain.ignoreCase = true;
     lookup.plugins.limit = Infinity;
 

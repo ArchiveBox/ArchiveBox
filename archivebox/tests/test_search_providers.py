@@ -91,6 +91,8 @@ def test_quoted_and_unquoted_link_values_match_the_same_substring(crawl):
     output(first, "parser/urls.jsonl", target.url)
     output(other, "parser/urls.jsonl", child.url)
     scope = Snapshot.objects.all()
+    assert set(SnapshotSearch(scope, f'linkedfrom:^"{page}"$').stream()) == {target.pk}
+    assert set(SnapshotSearch(scope, f'linksto:^"{target.url}"$').stream()) == {first.pk}
     assert set(SnapshotSearch(scope, "linkedfrom:ycombinator.com").stream()) == {target.pk, child.pk}
     for field, value, expected in (
         ("linkedfrom", page, {target.pk, child.pk}),
@@ -348,8 +350,25 @@ def test_search_reads_stored_index_even_if_archive_is_unmounted(crawl):
     config = get_config(overrides={"SEARCH_BACKEND_ENGINE": "sqlite"})
     for query in ("observatory", "deep:observatory", 'deep:"observatory station"'):
         assert list(SnapshotSearch(scope, query, config=config).stream()) == [snap.pk]
-    for query in ("unindexed", "deep:replacement"):
+    for query in ("unindexed", "deep:replacement", "deep:^observatory$", 'deep:^"station"$'):
         assert not list(SnapshotSearch(scope, query, config=config).stream())
+
+
+def test_deep_anchors_match_complete_metadata_and_paths(crawl):
+    config = get_config(overrides={"SEARCH_BACKEND_ENGINE": "sqlite"})
+    docs = Snapshot.objects.create(crawl=crawl, url="https://docs.djangoproject.com/", title="Django documentation")
+    guide = Snapshot.objects.create(crawl=crawl, url="https://docs.djangoproject.com/en/stable/", title="More Django documentation")
+    ArchiveResult.objects.create(snapshot=guide, plugin="wget", status="succeeded", output_files={"docs/intro.html": {}})
+    scope = Snapshot.objects.filter(pk__in=[docs.pk, guide.pk])
+    for query, expected in (
+        ('deep:^"Django documentation"$', [docs.pk]),
+        ('deep:^"documentation"$', []),
+        ("deep:^docs/", [guide.pk]),
+        ("deep:^intro.html$", []),
+        ("deep:intro.html$", [guide.pk]),
+        ("deep:^Django AND documentation", [docs.pk]),
+    ):
+        assert list(SnapshotSearch(scope, query, config=config).stream()) == expected, query
 
 
 def test_search_matches_recorded_output_path_without_opening_remote_storage(crawl):

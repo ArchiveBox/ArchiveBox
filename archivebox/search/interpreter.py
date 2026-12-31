@@ -38,7 +38,6 @@ from archivebox.search.language import (
     owner_predicate,
     parse,
     plugin_operators,
-    recorded_path_contains,
     sql_bounds,
     sql_leaf,
     grouped_predicates,
@@ -130,9 +129,7 @@ class SnapshotSearch(SQLSearch):
         )
         if self.uses_count and rules is not None:
             rules.uses_url_count = True
-        self.evidence = {
-            t: text_metadata(t, public=public) | recorded_path_contains(t.value) for t in self.terms if t.field in {"word", "literal"}
-        }
+        self.evidence = {t: text_metadata(t, public=public) for t in self.terms if t.field in {"word", "literal"} and t not in self.sql}
         self.url_hints = {}
         for term in self.terms:
             if term in self.indexed_evidence:
@@ -143,7 +140,9 @@ class SnapshotSearch(SQLSearch):
                 self.indexed_evidence[term] = tags_predicate(term, exact=True)
                 continue
             if term.field in {"meta", "title", "owner"}:
-                self.indexed_evidence[term] = self.metadata_hints(term, public=public)
+                # A prefix alone cannot prove a suffix or whole-field match.
+                if not term.lookup:
+                    self.indexed_evidence[term] = self.metadata_hints(term, public=public)
                 continue
             if term.field not in {"url", "word", "literal", "linkedfrom", "linksto"}:
                 continue
@@ -152,7 +151,7 @@ class SnapshotSearch(SQLSearch):
                 self.url_hints[term] = hint
             if term.field in {"url", "word", "literal"}:
                 if hint is not None:
-                    self.indexed_evidence[term] = hint & substring("url", term.value)
+                    self.indexed_evidence[term] = hint & substring("url", term)
                 continue
             endpoints = self.link_endpoints(term)
             if hint is not None:
@@ -471,7 +470,7 @@ class SnapshotSearch(SQLSearch):
 
     def link_endpoints(self, term, *, scope=None):
         scope = self.scope if scope is None else scope
-        return scope.order_by().filter(substring("url", term.value), Q(url__istartswith="http://") | Q(url__istartswith="https://"))
+        return scope.order_by().filter(substring("url", term), Q(url__istartswith="http://") | Q(url__istartswith="https://"))
 
     def sources(self, term):
         qs = (
@@ -764,14 +763,14 @@ class SnapshotSearch(SQLSearch):
             # Provider IDs use compact strings. Share the same set with both
             # index readers so metadata/index overlap does not repeat SQL,
             # JSON checks or candidate subprocesses for an emitted row.
-            words = tuple(dict.fromkeys(t for t in positive_terms(self.tree) if t.field == "word" and not has_uppercase(t.value)))
+            text = tuple(dict.fromkeys(t for t in positive_terms(self.tree) if t in self.evidence and t.field in {"word", "literal"}))
+            words = tuple(t for t in text if t.field == "word" and not has_uppercase(t.value))
             quick, narrow = self.indexed_bounds
             if not isinstance(quick, Q) and isinstance(narrow, Q) and isinstance(certain, Q):
                 # An indexed restriction can be necessary without being
                 # sufficient (e.g. domain AND text). Check metadata for one
                 # page of that small candidate stream before probing the index.
                 quick = certain & Q(pk__in=self.witnesses(narrow)[:PAGE_SIZE])
-            text = tuple(dict.fromkeys(t for t in positive_terms(self.tree) if t.field in {"word", "literal"}))
             # Prefetch the index while checking one bounded metadata page.
             # Global metadata ranking must not hold ready index matches behind
             # a catalog scan; explicit column ordering takes the ordered path.
@@ -1211,7 +1210,7 @@ class SnapshotSearch(SQLSearch):
             answers = {}
             for term in dict.fromkeys(leaves(expr)):
                 if term.field == "linksto":
-                    pattern = literal_pattern(term.value)
+                    pattern = literal_pattern(term)
                     hit = any(pattern.search(url) for url in urls)
                     if hit or done:
                         answers[term] = hit
