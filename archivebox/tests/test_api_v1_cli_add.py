@@ -5,7 +5,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
-from archivebox.tests.test_cli_add_1 import IMPORT_FORMAT_EXPECTATIONS
+from archivebox.tests.test_cli_add_1 import IMPORT_FORMAT_EXPECTATIONS, write_import_format_files
 from .conftest import (
     api_client_request,
     cli_env,
@@ -24,88 +24,6 @@ from archivebox.crawls.models import Crawl
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-def write_import_format_files(base_dir: Path) -> dict[str, Path]:
-    files = {
-        "rss": base_dir / "test_rss.xml",
-        "netscape": base_dir / "test_netscape.html",
-        "dom": base_dir / "test_dom.html",
-        "json": base_dir / "test_bookmarks.json",
-        "jsonl": base_dir / "test_bookmarks.jsonl",
-        "txt": base_dir / "test_urls.txt",
-    }
-    files["rss"].write_text(
-        """<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
-  <channel>
-    <title>ArchiveBox RSS import fixture</title>
-    <link>https://example.com/</link>
-    <description>ArchiveBox RSS import fixture</description>
-    <item>
-      <title>RSS Example Import</title>
-      <link>https://example.com/</link>
-      <guid>https://example.com/</guid>
-      <pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate>
-      <category>rss-tag</category>
-      <category>metadata</category>
-    </item>
-  </channel>
-</rss>
-""",
-        encoding="utf-8",
-    )
-    files["netscape"].write_text(
-        """<!DOCTYPE NETSCAPE-Bookmark-file-1>
-<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
-<TITLE>Bookmarks</TITLE>
-<H1>Bookmarks</H1>
-<DL><p>
-  <DT><A HREF="https://www.iana.org/domains/reserved" ADD_DATE="1704153600" TAGS="netscape-tag,metadata">IANA Reserved Domains</A>
-</DL><p>
-""",
-        encoding="utf-8",
-    )
-    files["dom"].write_text(
-        """<!doctype html>
-<html>
-  <head><title>DOM import fixture</title></head>
-  <body>
-    <a href="https://www.iana.org/help/example-domains">IANA Example Domains</a>
-  </body>
-</html>
-""",
-        encoding="utf-8",
-    )
-    files["json"].write_text(
-        json.dumps(
-            {
-                "url": "https://example.com/?archivebox-json-import=1",
-                "title": "JSON Import Example",
-                "tags": ["json-tag", "metadata"],
-                "bookmarked_at": "2024-01-03T00:00:00+00:00",
-            },
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    files["jsonl"].write_text(
-        json.dumps(
-            {
-                "url": "https://example.com/?archivebox-jsonl-import=1",
-                "title": "JSONL Import Example",
-                "tags": "jsonl-tag,metadata",
-                "bookmarked_at": "2024-01-04T00:00:00+00:00",
-            },
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    files["txt"].write_text(
-        "Plain text import fixture containing https://example.org/ as a real live URL.\n",
-        encoding="utf-8",
-    )
-    return files
 
 
 IMPORT_FORMAT_ENV = {
@@ -351,6 +269,8 @@ def test_api_cli_add_import_text_formats_preserve_metadata_and_crawl_inner_urls(
     expected_urls = {case["url"] for case in IMPORT_FORMAT_EXPECTATIONS.values()}
     port = get_free_port()
     env = cli_env(port=port, server=True, overrides=IMPORT_FORMAT_ENV)
+    # Parsing precedes crawl setup, so an empty collection needs its import tools explicitly installed.
+    run_archivebox_cmd(["install", *env["PLUGINS"].split(",")], cwd=tmp_path, env=env, check=True, timeout=180)
     api_token = create_admin_and_token(tmp_path)
 
     api_server = start_api_server_without_runner(tmp_path, env, port)
