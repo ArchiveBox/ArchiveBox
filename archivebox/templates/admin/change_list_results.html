@@ -23,35 +23,21 @@
   .snapshot-library #result_list .field-tags_inline .external-stats { display: none !important }
   @container snapshot-results (max-width: 900px) or style(--compact-snapshot-rows: 1) {
     .snapshot-library #result_list .external-description { display: none }
-    .snapshot-library #result_list [data-external-server] .field-tags_inline { justify-content: space-between; min-width: 0; gap: 4px }
-    .snapshot-library #result_list [data-external-server] .field-tags_inline .external-stats { display: flex !important; text-align: right; margin-left: auto; flex-shrink: 0 }
-    /* The peer needs more room than the preview. Give the preview a separate
-       track so the title above a long collection name can still use that space. */
+    /* Keep the normal three compact rows and right-align the date below
+       the preview. Only the bottom line needs room for peer actions. */
     .snapshot-library #changelist #result_list tbody tr[data-external-server] {
-      grid-template-columns: minmax(0, 1fr) max-content max-content 68px;
-      grid-template-areas: "title title title preview" "url url url preview" "tags date status status";
+      grid-template-columns: minmax(0, 1fr) max-content auto 68px;
+      grid-template-areas: "title title title preview" "url url url preview" "tags status date date";
     }
-    .snapshot-library #result_list td.external-source { align-self: center; justify-self: end }
-    .snapshot-library #result_list .external-identity { max-width: min(32vw, 210px); margin-right: 0; text-align: left }
-    .snapshot-library #result_list .external-tags { min-width: 0; overflow: hidden }
-  }
-  @container snapshot-results (max-width: 640px) {
-    /* Keep the two metadata lines independent. A long tag must never
-       collide with transfer counts or move the thumbnail. */
-    .snapshot-library #changelist #result_list tbody tr[data-external-server] {
-      grid-template-columns: minmax(0, 1fr) max-content 68px;
-      grid-template-areas: "title title preview" "url url preview" "tags tags tags" "stats date status";
-      row-gap: 4px;
-    }
-    .snapshot-library #result_list [data-external-server] td.field-tags_inline { display: contents !important }
-    .snapshot-library #result_list .external-tags { grid-area: tags }
-    .snapshot-library #result_list [data-external-server] .field-tags_inline .external-stats {
-      grid-area: stats; flex-flow: row wrap !important; align-items: baseline; align-self: center;
-      margin: 0; gap: 0 8px; text-align: left;
-    }
-    .snapshot-library #result_list .external-stats small { white-space: normal }
+    .snapshot-library #changelist #result_list [data-external-server] .field-created_at_display { justify-self: end }
     .snapshot-library #result_list .external-identity { display: none }
-    .snapshot-library #changelist #result_list td.external-source { padding-right: 6px !important; overflow: visible }
+    .snapshot-library #changelist #result_list td.external-source { align-self: center; padding-right: 6px !important; overflow: visible }
+    .snapshot-library #changelist #result_list [data-external-server] td.field-tags_inline { min-width: 0; gap: 2px 8px; flex-wrap: wrap }
+    .snapshot-library #changelist #result_list td.field-tags_inline .external-tags { width: max-content; min-width: 0; max-width: 100% }
+    .snapshot-library #result_list [data-external-server] .field-tags_inline .external-stats {
+      display: flex !important; flex-flow: row wrap !important; align-items: baseline; gap: 0 8px;
+    }
+    .snapshot-library #result_list .external-stats small { white-space: nowrap }
   }
 </style>
 {% endif %}
