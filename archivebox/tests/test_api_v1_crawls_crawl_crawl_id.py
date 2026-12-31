@@ -740,6 +740,7 @@ def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(clien
     env = cli_env(live=True, server=True, port=port, PLUGINS="wget", SAVE_WGET="True", SEARCH_BACKEND_ENGINE="sqlite")
     api_token = create_admin_and_token(initialized_archive)
 
+    paused_id = None
     if source == "cli":
         # Pause the second selection before starting the runner so that it
         # cannot claim this URL while the test is opening the active request.
@@ -785,14 +786,12 @@ def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(clien
             snapshot = crawl.snapshot_set.get()
             paths = (Path(crawl.output_dir), Path(snapshot.output_dir))
 
+        # Keep login outside the deadline so it measures deletion alone.
+        admin_login = None
         if source in {"admin", "bulk"}:
             from archivebox.tests.test_ui_public_snapshot import _login_admin_over_full_server
 
-            session, csrf = _login_admin_over_full_server(port)
-            path = f"/admin/crawls/crawl/{crawl_id}/delete/" if source == "admin" else "/admin/crawls/crawl/"
-            data = {"csrfmiddlewaretoken": csrf, "post": "yes"}
-            if source == "bulk":
-                data.update(action="delete_selected_batched", index="0", _selected_action=crawl_id)
+            admin_login = _login_admin_over_full_server(port)
 
         delete_timeout = 7
         delete_deadline = monotonic() + delete_timeout
@@ -801,6 +800,7 @@ def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(clien
             assert deleted.status_code == 200, deleted.text
             assert deleted.json()["deleted_snapshots"] == 1
         elif source == "cli":
+            assert paused_id is not None
             result = run_archivebox_cmd(
                 ["crawl", "delete", "--yes"],
                 input="\n".join(json.dumps({"type": "Crawl", "id": pk}) for pk in (crawl_id, paused_id)),
@@ -811,6 +811,12 @@ def test_rest_crawl_delete_stops_active_capture_without_waiting_for_origin(clien
             )
             assert "Deleted 2 crawls" in result.stderr
         else:
+            assert admin_login is not None
+            session, csrf = admin_login
+            path = f"/admin/crawls/crawl/{crawl_id}/delete/" if source == "admin" else "/admin/crawls/crawl/"
+            data = {"csrfmiddlewaretoken": csrf, "post": "yes"}
+            if source == "bulk":
+                data.update(action="delete_selected_batched", index="0", _selected_action=crawl_id)
             with session:
                 response = session.post(
                     f"http://admin.archivebox.localhost:{port}{path}",
