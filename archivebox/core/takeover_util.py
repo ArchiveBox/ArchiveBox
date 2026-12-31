@@ -97,6 +97,7 @@ def runner_gate(data_dir: Path | None = None) -> RunnerGate:
         supervisord=supervisord(data_dir),
         process_type=Process.TypeChoices.ORCHESTRATOR,
         active_worker_type=RUNNER_ACTIVE_WORKER_TYPE,
+        waiting_worker_type="runner_waiting",
         foreign_machine_exists=foreign_machine_exists,
         on_overlap=warn_overlap,
     )

@@ -21,6 +21,8 @@ html[data-theme="dark"] {
     --archivebox-accent: #ef91a6;
     --abx-muted: var(--muted);
     --abx-accent: var(--blue);
+    --schedule-accent: var(--abx-accent);
+    --schedule-line: var(--abx-line);
     --abx-line: var(--line);
     --breadcrumbs-bg: var(--paper);
     --breadcrumbs-fg: var(--ink);

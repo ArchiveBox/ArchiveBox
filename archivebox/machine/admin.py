@@ -1,5 +1,6 @@
 __package__ = "archivebox.machine"
 
+from collections.abc import Sequence
 from typing import cast
 from django.contrib.auth.models import User
 from archivebox.core.models import ArchiveResult
@@ -76,7 +77,7 @@ class ProcessChangeList(machine_admin.ProcessChangeList):
         return filters
 
 
-def _process_fields(fields: tuple[str, ...], *, links_after: str = "machine_info") -> tuple[str, ...]:
+def _process_fields[T](fields: Sequence[T], *, links_after: str = "machine_info") -> tuple[T | str, ...]:
     # Anchor extra fields to named columns so changes to the shared process
     # layout reach both the list and edit pages without copying either layout.
     result = []
@@ -86,6 +87,8 @@ def _process_fields(fields: tuple[str, ...], *, links_after: str = "machine_info
         result.append(field)
         if field == links_after:
             result.extend(("archiveresult_link", "snapshot_link", "crawl_link"))
+        elif field == "exit_code" and "iface_link" in fields:
+            result.append("url")
         elif field == "stderr_display":
             result.append("archiveresult_output_display")
     return tuple(result)
@@ -100,7 +103,7 @@ class ProcessAdmin(SuperuserAdminMixin, machine_admin.ProcessAdmin, BaseModelAdm
     sort_fields = _process_fields(machine_admin.ProcessAdmin.sort_fields)
     readonly_fields = _process_fields(machine_admin.ProcessAdmin.readonly_fields, links_after="iface_link")
     fieldsets = tuple(
-        (title, {**options, "fields": _process_fields(options["fields"])}) for title, options in machine_admin.ProcessAdmin.fieldsets
+        (title, {**options, "fields": _process_fields(options["fields"])}) for title, options in machine_admin.ProcessAdmin.fieldsets or ()
     )
 
     def get_changelist(self, request, **kwargs):

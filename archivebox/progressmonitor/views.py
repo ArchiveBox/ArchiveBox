@@ -1,24 +1,25 @@
 __package__ = "archivebox.progressmonitor"
 
 from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 import os
 import re
 import socket
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import lru_cache
 from hashlib import sha256
 from itertools import chain
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.cache import cache, caches
 from django.db import DatabaseError
-from django.db.models import Case, Count, Exists, Max, OuterRef, Q, Value, When
+from django.db.models import Case, Count, Exists, Max, OuterRef, Q, QuerySet, Value, When
 from django.db.models.functions import Substr
-from django_live_progress.tree import Previews, ProcessSteps, StepProgress, StepResults, TaskWindow, job_window
+from django_live_progress.tree import DisplayedTasks, ProcessSteps, Row, StepProgress, StepResults, TaskWindow, job_window
 from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
@@ -53,6 +54,66 @@ from archivebox.workers.models import RETRY_AT_MAX
 
 
 _SEED_PREVIEW_LENGTH = 4096
+
+
+class Preview(NamedTuple):
+    rank: int
+    started_at: datetime
+    source: str
+    machine: str
+
+
+class Previews:
+    """Select one live source per task and retain the latest saved image between batches."""
+
+    def __init__(self, sources: Iterable[str]):
+        self._order = {name: -rank for rank, name in enumerate(sources)}
+        self.running: dict[str, Preview] = {}
+        self.latest: dict[str, tuple[datetime, str]] = {}
+        self.images: dict[str, tuple[str, str]] = {}
+        self.loaded_at: dict[str, float] = {}
+
+    def record(self, key: str, source: str, started: datetime, machine: str, *, label: str | None = None) -> None:
+        if label is not None and (key not in self.latest or started > self.latest[key][0]):
+            self.latest[key] = (started, label)
+        if source in self._order:
+            preview = Preview(self._order[source], started, source, machine)
+            self.running[key] = max(preview, self.running.get(key, preview))
+
+    def image(self, key: str, saved: datetime, source: str, path: Callable[[], str | None]) -> None:
+        if key in self.running and saved < self.running[key].started_at:
+            return
+        if (image_path := path()) and saved.timestamp() > self.loaded_at.get(key, 0):
+            self.loaded_at[key] = saved.timestamp()
+            self.images[key] = (source, image_path)
+
+    @property
+    def ids(self) -> set[str]:
+        ids = set(self.running)
+        if self.images:
+            ids.add(max(self.images, key=self.loaded_at.__getitem__))
+        return ids
+
+    @property
+    def live_ids(self) -> set[str]:
+        # One saved image must never suppress live updates from other tabs.
+        return self.running.keys() - self.images.keys()
+
+    def loaded(self, key: str, at: datetime) -> None:
+        if at >= self.running[key].started_at:
+            self.loaded_at[key] = at.timestamp()
+
+    def tabs(self, displayed: DisplayedTasks, tasks: QuerySet, *, fields: Sequence[str]) -> Iterable[tuple[str, Row]]:
+        # A live tab can fall outside the task window. Fetch only its label
+        # and link fields, in a single query against the authorized scope.
+        missing = self.ids - displayed.by_id.keys()
+        if missing:
+            for row in tasks.filter(pk__in=missing).values("id", "status", *fields):
+                displayed.by_id[str(row["id"])] = row
+        for key in sorted(self.ids):
+            row = displayed.by_id.get(key)
+            if row and (row["status"] == "started" or key in self.images):
+                yield key, row
 
 
 def _crawl_domains(seed: str) -> str:
@@ -1165,8 +1226,8 @@ def live_progress_view(request, *, authorized_snapshot=None):
                         crawl_screencast_url = snapshot_screencast_url
                         crawl_screencast_link = snapshot_screencast_link
 
-                steps = StepProgress(expected=expected_hooks)
-                for ar in results.ordered():
+                steps = StepProgress(expected=expected_hooks, final=("succeeded", "failed", "skipped", "noresults"))
+                for ar in results.ordered(("started", "queued", "succeeded", "noresults", "failed")):
                     status = ar.status
                     process = ar.process_record
                     plugin, label, phase, hook_name = _hook_details(ar.hook_name or ar.plugin, plugin=ar.plugin)
