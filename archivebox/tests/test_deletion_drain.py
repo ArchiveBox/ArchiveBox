@@ -136,9 +136,11 @@ def test_scheduled_deletion_drains_past_failed_first_page(initialized_archive):
                 from archivebox.core.models import Snapshot
                 from archivebox.crawls.models import Crawl
 
+                # The default retry_at would schedule cleanup in the runner,
+                # competing with deletion for the same crawl claim.
                 crawl = Crawl.objects.create(
                     urls='https://archivebox.io/tests/deletion',
-                    created_by_id=get_or_create_system_user_pk(), status='sealed',
+                    created_by_id=get_or_create_system_user_pk(), status='sealed', retry_at=None,
                 )
                 blocked = Snapshot.objects.create(url=crawl.urls, crawl=crawl, status='deleting')
                 path = blocked.output_dir

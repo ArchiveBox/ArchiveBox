@@ -49,7 +49,9 @@ def test_runner_retries_failed_deletion_without_blocking_captures(initialized_ar
             "import json; from archivebox.crawls.models import Crawl; "
             "from archivebox.core.models import Snapshot, ArchiveResult; "
             "from archivebox.base_models.models import get_or_create_system_user_pk; "
-            "c=Crawl.objects.create(urls='https://example.com/delete',created_by_id=get_or_create_system_user_pk(),status='sealed'); "
+            # A sealed crawl has no retry scheduled. Otherwise the runner
+            # can claim the parent during the maintenance worker’s deletion pass.
+            "c=Crawl.objects.create(urls='https://example.com/delete',created_by_id=get_or_create_system_user_pk(),status='sealed',retry_at=None); "
             "s=Snapshot.objects.create(url='https://example.com/delete',crawl=c,status='deleting'); "
             "p=s.output_dir/'wget'; p.mkdir(parents=True,exist_ok=True); "
             "(p/'index.html').write_text('keep this until cleanup succeeds'); "
