@@ -301,6 +301,12 @@ def normalize_runtime_config(
     else:
         config = dict(config)
 
+    # Resolve saved names before merging Machine and Persona maps. The fast
+    # request path skips full plugin resolution and would lose old overrides.
+    for key, prop in plugin_execution_maps().items():
+        for alias in prop.get("x-aliases", ()):
+            if alias in config:
+                config.setdefault(key, config.pop(alias))
     config = _normalize_legacy_archivedotorg_config(config)
     runtime_derived_keys = ArchiveBoxConfig.runtime_derived_config_keys() if exclude_runtime_derived else frozenset()
     filtered = {

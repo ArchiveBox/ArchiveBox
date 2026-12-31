@@ -96,34 +96,43 @@ def test_visualizations_are_registered_private_and_self_contained(admin_client):
     assert all(interface["rx"] >= 0 and interface["tx"] >= 0 for interface in telemetry.json()["interfaces"])
 
 
-def test_bandwidth_disk_history_without_processes(admin_client, crawl):
+@pytest.mark.django_db(transaction=True)
+def test_bandwidth_disk_history_without_processes(admin_client, crawl, cached_abxpkg_lib_dir):
     from datetime import timedelta
-    from pathlib import Path
 
+    from django.urls import reverse
     from django.utils import timezone
     from archivebox.core.models import ArchiveResult
+    from archivebox.machine.models import Process
     from archivebox.plugins.host import host
+    from archivebox.workers.runner import run_crawl
 
-    # Saved outputs outlive the processes that created them. Equal timestamps
-    # must also survive a page boundary without repeating the previous result.
+    crawl.urls = "https://archivebox.io/\nhttps://archivebox.io/robots.txt"
+    crawl.config = {"PLUGINS": "wget"}
+    crawl.save()
+    run_crawl(str(crawl.pk), show_progress=False)
+    captures = ArchiveResult.objects.filter(snapshot__crawl=crawl, plugin="wget", status="succeeded")
+    pids = list(captures.values_list("process_id", flat=True))
+    assert len(set(pids)) == 2 and None not in pids
+    # Delete the real hook processes through the admin to exercise SET_NULL
+    # and verify that both the metadata and captured bytes outlive the logs.
+    deleted = admin_client.post(
+        reverse("admin:machine_process_changelist"),
+        {"action": "delete_selected", "_selected_action": [str(pk) for pk in pids], "post": "yes"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert deleted.status_code == 302
+    assert not Process.objects.filter(pk__in=pids).exists()
+    assert captures.filter(process__isnull=True).count() == 2
+    # Align only the timestamps to cover the one-hour cutoff and a tie
+    # across a page boundary without waiting for two hours.
     start = timezone.now() - timedelta(hours=2)
-    icon = Path(__file__).parents[1] / "templates/static/favicon.ico"
+    captures.update(start_ts=start)
     results = []
-    for url in ("https://archivebox.io/", "https://archivebox.io/robots.txt"):
-        snapshot = Snapshot.objects.create(crawl=crawl, url=url)
-        path = snapshot.output_dir / "favicon/favicon.ico"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(icon.read_bytes())
-        result = ArchiveResult.objects.create(
-            snapshot=snapshot,
-            plugin="favicon",
-            status="succeeded",
-            output_str=path.name,
-            output_size=path.stat().st_size,
-            start_ts=start,
-        )
+    for result in captures.order_by("-pk"):
+        assert result.output_size > 0
+        assert any(path.is_file() and path.stat().st_size for path in result.output_dir.rglob("*"))
         results.append((str(result.pk), start.timestamp(), str(crawl.pk), result.plugin, result.output_size))
-    results.sort(reverse=True)
     endpoint = "/admin/bandwidth/data/"
     params = {"source": "disk", "history": "", "range": "24h"}
     response = admin_client.get(endpoint, params, HTTP_HOST=ADMIN_TEST_HOST)

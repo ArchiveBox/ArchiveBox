@@ -34,13 +34,13 @@ def test_bandwidth_refills_from_another_site(crawl, algorithm, domain, scope, wi
 
     # Exercise each scope both as a wildcard and a domain override.
     target = "*" if wildcard else domain
-    crawl.persona = Persona.objects.create(name=algorithm, config={"DOMAIN_RATE_LIMITS": {target: {scope: 1}}})
+    crawl.persona = Persona.objects.create(name=algorithm, config={"BANDWIDTH_PER_DOMAIN": {target: {scope: 1}}})
     crawl.save()
     machine = Machine.objects.get(pk=Machine.current().pk)
-    machine.config = {"DOMAIN_RATE_LIMITS": {"*": {MINUTE: 120}, domain: {MINUTE: 5, DAY: 900}}}
-    expected = dict(machine.config["DOMAIN_RATE_LIMITS"])
+    machine.config = {"BANDWIDTH_PER_DOMAIN": {"*": {MINUTE: 120}, domain: {MINUTE: 5, DAY: 900}}}
+    expected = dict(machine.config["BANDWIDTH_PER_DOMAIN"])
     expected[target] = {**expected[target], scope: 1}
-    assert get_config(machine=machine, crawl=crawl)["DOMAIN_RATE_LIMITS"] == expected
+    assert get_config(machine=machine, crawl=crawl)["BANDWIDTH_PER_DOMAIN"] == expected
     first, second, other = (
         Snapshot.objects.create(crawl=crawl, url=url, retry_at=timezone.now(), status="queued")
         for url in (f"https://www.{domain}/about.html", f"https://www.{domain}/docs.html", f"https://www.{other_domain}/")
@@ -50,7 +50,7 @@ def test_bandwidth_refills_from_another_site(crawl, algorithm, domain, scope, wi
         runner.load_run_state()
         expected = {"*": {MINUTE: 2000}}
         expected.setdefault(target, {})[scope] = 1
-        assert runner.base_config["DOMAIN_RATE_LIMITS"] == expected
+        assert runner.base_config["BANDWIDTH_PER_DOMAIN"] == expected
         assert runner.admit_snapshot
         assert runner.pending([], 0) == []
         assert runner.pending([], 3) == [first.pk, other.pk]
@@ -120,12 +120,16 @@ def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached
 @pytest.mark.django_db
 def test_domain_rate_limits_editor(admin_client):
     from archivebox.machine.models import Machine
-    from archivebox.tests.conftest import ADMIN_TEST_HOST
+    from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
     url = "/admin/bandwidth/?tab=limits"
     page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert b"Domain Rate Limits" in page.content and b'value="2000"' in page.content
     assert b"Req / per minute / per ArchiveBox IP" in page.content
+    # An upgrade must show existing limits until the user saves an edit.
+    set_machine_config(DOMAIN_RATE_LIMITS={"sqlite.org": {MINUTE: 60}})
+    page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert b'for sqlite.org" value="60"' in page.content
     data = {
         "domain": ["*", "sqlite.org"],
         MINUTE: ["2000", "120"],
@@ -134,13 +138,15 @@ def test_domain_rate_limits_editor(admin_client):
         "day:iface__ip_public": ["6000", "0"],
     }
     assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
-    assert require(Machine.current().config)["DOMAIN_RATE_LIMITS"] == {
+    assert require(Machine.current().config)["BANDWIDTH_PER_DOMAIN"] == {
         "*": {MINUTE: 2000, "min:global": 3000, "day:iface__ip_public": 6000, DAY: 12000},
         "sqlite.org": {MINUTE: 120, DAY: 5000, "day:iface__ip_public": 0},
     }
+    page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert b'for sqlite.org" value="120"' in page.content
     data[MINUTE][1] = "-1"
     assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
-    assert require(Machine.current().config)["DOMAIN_RATE_LIMITS"]["sqlite.org"][MINUTE] == 120
+    assert require(Machine.current().config)["BANDWIDTH_PER_DOMAIN"]["sqlite.org"][MINUTE] == 120
 
 
 @pytest.mark.django_db(transaction=True)
@@ -167,7 +173,7 @@ def test_domain_rate_limits_without_default(admin_client, cached_abxpkg_lib_dir,
     }
     assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
     expected = {"*": {MINUTE: 0}, "sqlite.org": {DAY: 1}}
-    assert require(Machine.current().config)["DOMAIN_RATE_LIMITS"] == expected
+    assert require(Machine.current().config)["BANDWIDTH_PER_DOMAIN"] == expected
     page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert b'value="sqlite.org"' in page.content and b'value="2000"' not in page.content
 
@@ -222,7 +228,7 @@ def test_admission_looks_past_full_window_of_limited_hosts(crawl, algorithm):
 
     now = timezone.now()
     domain = "cern.ch" if algorithm == "urls-all-at-once" else "mit.edu"
-    crawl.persona = Persona.objects.create(name=algorithm, config={"DOMAIN_RATE_LIMITS": {domain: {MINUTE: 1}}})
+    crawl.persona = Persona.objects.create(name=algorithm, config={"BANDWIDTH_PER_DOMAIN": {domain: {MINUTE: 1}}})
     crawl.save()
     rows = [
         Snapshot.objects.create(crawl=crawl, url=f"https://{host}.{domain}/{i}", retry_at=now)
@@ -298,7 +304,7 @@ def test_only_retry_hints_set_server_deadline(crawl):
     )
 
     def usage():
-        rows = [row for row in host.recent_hook_starts(60, persona_setting="DOMAIN_RATE_LIMITS") if row[1] == "cern.ch"]
+        rows = [row for row in host.recent_hook_starts(60, persona_setting="BANDWIDTH_PER_DOMAIN") if row[1] == "cern.ch"]
         assert len(rows) == 1
         return rows[0][2], rows[0][4]
 
