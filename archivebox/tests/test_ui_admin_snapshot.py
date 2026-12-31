@@ -501,7 +501,7 @@ def test_snapshot_card_metadata_only_serves_declared_json(admin_client, snapshot
     directory = Path(snapshot.output_dir) / "seo"
     directory.mkdir(parents=True, exist_ok=True)
     metadata = {"@context": "https://schema.org", "@type": "Article", "author": "Peter Zhu", "datePublished": "2026-12-19"}
-    # The admin preview requires a registered JSON-LD reader and a recorded output.
+    # The admin preview requires a registered metadata reader and a recorded output.
     # Identical file contents let us check each requirement independently.
     (directory / "Article.jsonld").write_text(json.dumps(metadata))
     (directory / "seo.json").write_text(json.dumps(metadata))
@@ -509,7 +509,7 @@ def test_snapshot_card_metadata_only_serves_declared_json(admin_client, snapshot
     (directory / "other.json").write_text(json.dumps(metadata))
     result.plugin = "seo"
     result.status = "succeeded"
-    recorded = ("Article.jsonld", "seo.json", "other.json")
+    recorded = ("Article.jsonld", "other.json")
     result.output_files = {name: {"size": (directory / name).stat().st_size} for name in recorded}
     result.save(update_fields=["plugin", "status", "output_files"])
 
@@ -526,6 +526,12 @@ def test_snapshot_card_metadata_only_serves_declared_json(admin_client, snapshot
     for name in ("other.json", "WebPage.jsonld"):
         assert admin_client.get(url(name), HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
     assert admin_client.get(url("seo.json"), HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
+    # Once recorded, the article reader exposes only its selected fields, not the raw document.
+    result.output_files["seo.json"] = {"size": (directory / "seo.json").stat().st_size}
+    result.save(update_fields=["output_files"])
+    article = admin_client.get(url("seo.json"), HTTP_HOST=ADMIN_TEST_HOST)
+    assert article.status_code == 200
+    assert article.json() == {"author": "Peter Zhu", "published": "2026-12-19"}
     (directory / "Article.jsonld").write_text("<html></html>")
     assert admin_client.get(url("Article.jsonld"), HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
 

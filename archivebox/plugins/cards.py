@@ -130,6 +130,8 @@ def file_card_context(snapshot, key, request, hashes):
         "entries": entries,
         "layout": spec["layout"],
         "initial_file": entries[0]["name"] if spec["layout"] in ("preview", "split") else "",
-        "initial_view": "article",
+        # A selection can open directly in preview without an explicit browse_mode.
+        # Give it the same document preference as a file opened from a folder.
+        "prefer_document": spec["layout"] == "preview",
         "title": spec["title"],
     }

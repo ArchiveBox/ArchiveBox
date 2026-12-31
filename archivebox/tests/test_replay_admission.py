@@ -173,6 +173,7 @@ def test_fixed_public_page_sends_last_chunk_after_releasing_its_slot(snapshot, i
     from django.test import override_settings
 
     from archivebox.core.asgi import ArchiveBoxASGIHandler
+    from archivebox.core.models import Snapshot
     from archivebox.core.replay_admission import MAX_DEFERRED_RESPONSE_BYTES
 
     snapshot.url = "https://archivebox.io/screenshots/"
@@ -180,6 +181,15 @@ def test_fixed_public_page_sends_last_chunk_after_releasing_its_slot(snapshot, i
     snapshot.status = snapshot.StatusChoices.SEALED
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.save()
+    # Single-chunk pages hold even the headers until cleanup. Include enough
+    # public rows to exercise early delivery regardless of template size.
+    for topic in ("Quickstart", "Install", "Docker", "Configuration", "Usage", "Troubleshooting"):
+        Snapshot.objects.create(
+            crawl=snapshot.crawl,
+            url=f"https://github.com/ArchiveBox/ArchiveBox/wiki/{topic}",
+            status=Snapshot.StatusChoices.SEALED,
+            config={"PERMISSIONS": "public"},
+        )
     path = "/public/"
     scope = {
         **replay_scope(snapshot),
@@ -204,6 +214,7 @@ def test_fixed_public_page_sends_last_chunk_after_releasing_its_slot(snapshot, i
         try:
             await client.send_input({"type": "http.request", "body": b"", "more_body": False})
             await asyncio.wait_for(cleanup.wait(), 5)
+            assert not client.output_queue.empty(), "Expected a public page larger than one ASGI chunk."
             headers = await client.receive_output()
             assert headers["status"] == 200
             length = int(dict(headers["headers"]).get(b"content-length", 0))
