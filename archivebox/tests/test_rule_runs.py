@@ -18,6 +18,7 @@ from archivebox.api.models import Rule
 from archivebox.api.rule_runs import runs
 from archivebox.core.models import ArchiveResult, Folder, Snapshot, SnapshotTag, Tag
 from archivebox.crawls.models import Crawl
+from archivebox.machine.models import Process
 from archivebox.api.snapshot_rules import tick
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 from archivebox.tests.test_webhook_events import records
@@ -396,6 +397,69 @@ def test_rule_failure_timeout_and_recovery(editor, captures, blocking_http_serve
     done = wait_for_run(editor, start_run(editor, hook))
     assert done["failed"] == 1 and done["succeeded"] == 5
     assert set(Snapshot.objects.filter(tags__name="reviewed")) == set(captures[1:])
+
+
+@pytest.mark.parametrize(
+    ("cleanup", "kind"),
+    [
+        (Process.cleanup_stale_running, "http_request"),
+        (Process.cleanup_orphaned_workers, "http_request"),
+        (Process.cleanup_orphaned_workers, "python"),
+    ],
+)
+def test_rule_worker_recovery(editor, captures, initialized_archive, blocking_http_server, cleanup, kind):
+    from archivebox.tests.conftest import run_archivebox_cmd
+
+    url = blocking_http_server.url
+    request = (
+        {"type": kind, "code": f"from urllib.request import urlopen; print(urlopen({url!r}).read())"}
+        if kind == "python"
+        else {"type": kind, "method": "GET", "endpoint": url}
+    )
+    hook = save_rule(
+        editor,
+        signal="CAPTURE_COMPLETED",
+        actions=[
+            {"type": "search", "query": "domain:castrio.me"},
+            request,
+        ],
+    )
+    # Let the initiating command exit while the worker is still serving the rule.
+    script = f"""
+from archivebox.api.models import Rule
+from archivebox.api.rule_runs import launch
+launch(Rule.objects.get(pk="{hook["id"]}"))
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive)
+    assert result.returncode == 0, result.stderr
+    assert blocking_http_server.request_started.wait(10)
+    job = runs().get()
+    child = job.proc
+    assert child and job.parent and not job.parent.is_running
+    action = records(Rule.objects.get(pk=hook["id"])).get()
+    assert action.parent_id == job.pk
+    cleanup()
+    job.refresh_from_db()
+    action.refresh_from_db()
+    assert job.status == action.status == "running"
+    if kind == "python":
+        assert action.proc and action.pid != job.pid
+        blocking_http_server.release_response.set()
+        assert wait_for_run(editor, job.pk)["succeeded"] == 1
+        action.refresh_from_db()
+        assert action.status == "exited" and action.exit_code == 0
+        return
+
+    child.kill()
+    child.wait(timeout=10)
+    assert blocking_http_server.request_peer_closed(10)
+    cleanup()
+    job.refresh_from_db()
+    action.refresh_from_db()
+    assert action.status == "exited" and action.exit_code == 1
+    assert job.stdout and json.loads(job.stdout)["rule_id"] == hook["id"]
+    assert job.status == "exited" and job.exit_code == 1 and job.ended_at and job.retry_at is None
+    assert wait_for_run(editor, job.pk, "failed")["error"] == "Worker exited before completion."
 
 
 def test_slow_and_invalid_search_do_not_apply_actions(editor, captures):

@@ -256,7 +256,9 @@ def run(process_id):
     # A saved command can outlive a paused worker. Only the registered
     # interpreter may advance that attempt or publish its exit status.
     job = runs().get(pk=process_id)
-    if job.pid != os.getpid() or job.status != Process.StatusChoices.RUNNING or job.proc is None:
+    # Bind the validated worker so in-process actions can record their
+    # parent with current_readonly() even after the launcher exits.
+    if job.pid != os.getpid() or job.status != Process.StatusChoices.RUNNING or Process.current().pk != job.pk:
         raise ValidationError("Process does not belong to this rule run.")
     token = executing_webhook.set(True)
     try:
