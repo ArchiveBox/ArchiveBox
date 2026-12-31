@@ -282,6 +282,7 @@ def test_domains_page_paginates_grouped_snapshots(admin_client, admin_user):
     assert all(row["snapshot_count"] == 1 for row in first["domains"])
     assert [row["domain"] for row in first["domains"]] == [f"site{i:03}.com" for i in range(50)]
     assert first["domain_total"] is None
+    assert not first["cl"]["result_count_exact"]
     assert first["domain_next_url"]
     second = fetch(first["domain_next_url"])
     assert [row["domain"] for row in second["domains"]] == [f"site{i:03}.com" for i in range(50, 100)]
@@ -312,6 +313,7 @@ def test_domains_page_bounds_capture_metadata_and_defers_global_totals(admin_cli
         response = admin_client.get("/admin/domains/" + initial.context["domain_table_url"], HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     assert response.context["domain_total"] is None
+    assert b'data-count-exact="true"' in response.content
     row = response.context["domains"][0]
     assert row["domain"] == "example.com" and row["totals_limited"]
     assert row["snapshot_count"] == 300
