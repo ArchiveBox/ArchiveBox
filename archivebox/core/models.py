@@ -2115,7 +2115,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             )
         )
         self.refresh_from_db()
-        return updated == 1
+        return updated == 1 and self.status == self.StatusChoices.STARTED and self.retry_at == lease_until
 
     def seal(self, *, modified_at: datetime | None = None) -> bool:
         """Project a terminal snapshot state after its lifecycle has settled.

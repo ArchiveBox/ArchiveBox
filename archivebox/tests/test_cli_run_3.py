@@ -692,12 +692,19 @@ class TestRunDueCrawlState:
             retry_at=timezone.now(),
         )
 
-        snapshot.advance_lifecycle()
-        snapshot.refresh_from_db()
-
+        competing = Snapshot.objects.get(pk=snapshot.pk)
+        assert snapshot.advance_lifecycle()
         assert snapshot.status == Snapshot.StatusChoices.STARTED
         assert snapshot.retry_at is not None
         assert snapshot.retry_at > timezone.now()
+
+        # The losing worker sees the new lease after refresh but cannot use it.
+        assert not competing.start_processing()
+        assert competing.status == Snapshot.StatusChoices.STARTED
+        assert competing.retry_at == snapshot.retry_at
+        snapshot.refresh_from_db()
+        assert snapshot.status == Snapshot.StatusChoices.STARTED
+        assert snapshot.retry_at == competing.retry_at
 
     def test_due_started_snapshot_with_live_child_extends_lease_without_reset(self):
         import os
