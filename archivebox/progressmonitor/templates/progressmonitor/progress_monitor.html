@@ -1,7 +1,7 @@
 {% extends "django_live_progress/progress_monitor.html" %}
 {% load static core_tags %}
 {% block styles %}{% plugin_ui "chrome" "browser_style" %}{% endblock %}
-{% block visibility %}{% if not progress_standalone and not progress_scope %} empty{% endif %}{% endblock %}
+{% block visibility %}{% if not progress_standalone and not progress_scope and not progress_active %} empty{% endif %}{% endblock %}
 {% block attributes %}{% if progress_scope == "snapshot" %}data-read-only {% endif %}{% endblock %}
 {% block metrics_label %}Capture and server metrics{% endblock %}
 {% block rate_label %}URLs/hr{% endblock %}

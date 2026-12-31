@@ -1191,6 +1191,9 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             )
             extra_context["folder_tree"] = folder_tree or []
             if not embedded_changelist:
+                from archivebox.progressmonitor.views import has_live_progress
+
+                extra_context.update(progress_active=has_live_progress(request.user), progress_hide_when_idle=True)
                 extra_context.update(sidebar_context(request, folder_tree=folder_tree))
             selected = next((folder for folder in extra_context["folder_tree"] if str(folder.pk) == extra_context["selected_folder"]), None)
             folders_by_id = {folder.pk: folder for folder in extra_context["folder_tree"]}

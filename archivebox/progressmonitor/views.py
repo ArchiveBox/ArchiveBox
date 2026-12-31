@@ -273,31 +273,69 @@ def _add_telemetry(payload, request, *, background=False):
         payload["metrics"] = progress_metrics(request.user, system_only=background)
 
 
+def _admin_audience(user):
+    return "all" if user.is_superuser else f"owner-{user.pk}"
+
+
+def _can_view_crawls(user):
+    return user.has_perm("crawls.view_crawl") or user.has_perm("crawls.change_crawl")
+
+
+def _active_snapshot_ids() -> set[str]:
+    from archivebox.machine.models import Process
+
+    # Match the same directory IDs as the expanded tree on all nodes.
+    paths = (
+        Process.objects.filter(
+            status=Process.StatusChoices.RUNNING,
+            process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY),
+        )
+        .order_by()
+        .values_list("pwd", flat=True)
+    )
+    return {
+        part.replace("-", "") for path in paths if path for part in Path(path).parts if re.fullmatch("[0-9a-f]{32}", part.replace("-", ""))
+    }
+
+
+def has_live_progress(user) -> bool:
+    """Reserve the Library's progress strip before the first poll moves its sidebar."""
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+
+    # Use the same audience and sample as the next poll. Snapshot access alone
+    # does not grant access to the parent crawl or to its queue.
+    header = cache.get(f"progress-header:{_admin_audience(user)}")
+    if header is not None:
+        return bool(
+            header.get("snapshots_active")
+            or header.get("snapshots_queued")
+            or (_can_view_crawls(user) and (header.get("crawls_active") or header.get("crawls_queued")))
+        )
+
+    # Reading a single indexed match keeps both idle and queued Libraries
+    # cheap. A started snapshot can outlive its final hook, so only this case
+    # needs the process IDs used by the live poll.
+    snapshots = scoped_records(user, Snapshot.objects.all()).order_by()
+    queued = snapshots.filter(status=Snapshot.StatusChoices.QUEUED).values_list(Value(True), flat=True)
+    if _can_view_crawls(user):
+        crawls = scoped_records(user, Crawl.objects.filter(status__in=Crawl.RUNNABLE_STATES)).order_by()
+        queued = queued.union(crawls.values_list(Value(True), flat=True), all=True)
+    started = snapshots.filter(status=Snapshot.StatusChoices.STARTED)
+    match = next(iter(queued.union(started.values_list(Value(False), flat=True), all=True)[:1]), None)
+    if match is not False:
+        return bool(match)
+    # UNION ALL doesn't guarantee order. A stale started row must not mask a
+    # queued snapshot or a runnable crawl if the database found it first.
+    return queued.exists() or started.filter(pk__in=_active_snapshot_ids()).exists()
+
+
 def _poll_summary(request, scope, snapshot, is_admin, can_view_crawls, header_key, background):
     from archivebox.core.models import Snapshot
-    from archivebox.machine.models import Process
 
     # An offscreen tab can read the latest header, but must never cause a count,
     # hook/process inventory, or output lookup just to keep that header warm.
     _, pid, running = _runner()
-
-    def active_ids():
-        # Match the same directory IDs as the expanded tree on all nodes.
-        paths = (
-            Process.objects.filter(
-                status=Process.StatusChoices.RUNNING,
-                process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY),
-            )
-            .order_by()
-            .values_list("pwd", flat=True)
-        )
-        return {
-            part.replace("-", "")
-            for path in paths
-            if path
-            for part in Path(path).parts
-            if re.fullmatch("[0-9a-f]{32}", part.replace("-", ""))
-        }
 
     def count_header():
         snapshots = Snapshot.objects.all()
@@ -309,7 +347,7 @@ def _poll_summary(request, scope, snapshot, is_admin, can_view_crawls, header_ke
             snapshots,
             queued=Snapshot.StatusChoices.QUEUED,
             started=Snapshot.StatusChoices.STARTED,
-            active_ids=active_ids,
+            active_ids=_active_snapshot_ids,
         )
         summary = {"snapshots_queued": counts.queued, "snapshots_active": counts.active}
         # A crawl in setup can have no snapshot processes yet. Keep Details
@@ -1802,7 +1840,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         snapshot_id_filter = (request.GET.get("snapshot_id") or "").strip().replace("-", "")
         crawl_id_filter = (request.GET.get("crawl_id") or "").strip().replace("-", "")
         is_admin = can_view_snapshots(request)
-        can_view_crawls = is_admin and (request.user.has_perm("crawls.view_crawl") or request.user.has_perm("crawls.change_crawl"))
+        can_view_crawls = is_admin and _can_view_crawls(request.user)
         screenshots_only = request.GET.get("screenshots") == "1"
         focus_snapshot = request.GET.get("focus_snapshot", "")
         if not re.fullmatch("[0-9a-f]{32}", focus_snapshot):
@@ -1840,7 +1878,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
         }
         # The monitor accepts a short-lived sample. Authorization (including
         # snapshot visibility) is always checked before reusing any response.
-        audience = ("all" if request.user.is_superuser else f"owner-{request.user.pk}") if is_admin else f"snapshot-{scope['snapshot_id']}"
+        audience = _admin_audience(request.user) if is_admin else f"snapshot-{scope['snapshot_id']}"
         header_key = f"progress-header:{audience}" if request.GET.get("poll") == "1" else None
         # Delegated grants can change between polls. Cache counts but
         # re-evaluate access before returning any delegated rows.
