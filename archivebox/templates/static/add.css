@@ -5,6 +5,8 @@
   --abx-line: light-dark(#d0d5dd, var(--line));
   --abx-soft: light-dark(#f7f8fa, var(--base));
   --abx-accent: light-dark(#a51c50, #ef91a6);
+  --schedule-accent: var(--abx-accent);
+  --schedule-line: var(--abx-line);
   max-width: 1560px;
   width: 100%;
   min-width: 0;

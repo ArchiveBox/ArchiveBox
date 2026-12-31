@@ -1,7 +1,7 @@
 window.LiveProgress(ui => {
     const {
-        monitor, viewport, serverNowMs, escapeHtml, escapeAttr, localDate, relativeCreatedAt, formatDuration,
-        renderStatusBadge, renderDurationBadge, renderStepList, jobDuration, stableTaskMedia,
+        monitor, jobTree, selectJob, detailsVisible, patchProgressItem, serverNowMs, escapeHtml, escapeAttr, localDate, relativeCreatedAt, formatDuration,
+        renderStatusBadge, renderDurationBadge, renderStepList, jobDuration,
         cpuIcon, clockIcon, diskIcon, taskIcon, retryLabel, rateLimitLabel,
     } = ui;
     let badgeIcons;
@@ -510,7 +510,483 @@ window.LiveProgress(ui => {
         }
     }
 
-    return {
+    const screencastPanel = document.getElementById('screencast-panel');
+    const taskMedia = new Map();
+    function stableTaskMedia(task, tabButton, preview = !tabButton) {
+        // The progress endpoint can briefly omit media URLs while output
+        // rows settle. Keep displaying the last *loaded* image while probing
+        // new URLs offscreen: an output URL may 404 until its capture finishes.
+        const taskId = String(task.id || '');
+        const media = taskMedia.get(taskId) || {};
+        if (task.favicon_url && task.favicon_url !== media.favicon_url) {
+            media.favicon_url = task.favicon_url;
+            media.favicon_next_probe = 0;
+            media.favicon_retry_delay = 5000;
+        }
+        if (preview && task.preview_url) {
+            if (task.preview_url !== media.preview_url) {
+                media.preview_url = task.preview_url;
+                media.preview_next_probe = 0;
+                media.preview_retry_delay = 5000;
+            }
+            media.preview_link = task.preview_link || media.preview_link;
+        }
+        if (taskId) taskMedia.set(taskId, media);
+        probeTaskImage(media, 'favicon', tabButton);
+        // Tabs and compact rows only need icons. Leave screenshot loading to the open view.
+        if (preview) probeTaskImage(media, 'preview');
+        return media;
+    }
+    function probeTaskImage(media, kind, tabButton) {
+        const url = media[`${kind}_url`];
+        if (!url || media[`${kind}_ready_url`] === url || media[`${kind}_probing`] === url || Date.now() < (media[`${kind}_next_probe`] || 0)) return;
+        media[`${kind}_probing`] = url;
+        const probe = new Image();
+        probe.onload = function() {
+            if (media[`${kind}_url`] !== url) return;
+            media[`${kind}_ready_url`] = url;
+            media[`${kind}_ready_src`] = probe.src;
+            media[`${kind}_probing`] = '';
+            media[`${kind}_retry_delay`] = 5000;
+            if (tabButton?.isConnected) {
+                probe.alt = '';
+                tabButton.firstChild.replaceWith(probe);
+                const mirror = jobTree.querySelector(`.job-tabs [data-target-id="${tabButton.dataset.targetId}"] .tab`);
+                if (mirror) mirror.firstChild.replaceWith(probe.cloneNode());
+            }
+        };
+        probe.onerror = function() {
+            if (media[`${kind}_url`] !== url) return;
+            media[`${kind}_probing`] = '';
+            // A host with no earlier capture has nothing to retry. The
+            // task's own URL resets the probe as soon as it arrives.
+            if (kind === 'favicon' && options.staticIcon?.(probeUrl)) {
+                media.favicon_next_probe = Infinity;
+                return;
+            }
+            const delay = media[`${kind}_retry_delay`] || 5000;
+            media[`${kind}_next_probe`] = Date.now() + delay;
+            media[`${kind}_retry_delay`] = Math.min(delay * 2, 30000);
+        };
+        // A previous 404 may be cached. Bust only the background probe URL;
+        // the visible card keeps its loaded image or fixed-size placeholder.
+        const probeUrl = new URL(url, window.location.href);
+        if (!options.staticIcon?.(probeUrl)) probeUrl.searchParams.set('progress_retry', String(Date.now()));
+        probe.src = probeUrl.href;
+    }
+    window.failedProgressImage = function(img) {
+        const taskId = img.closest('.task-item')?.dataset.taskId;
+        const media = taskMedia.get(taskId);
+        if (media) {
+            for (const kind of ['favicon', 'preview']) {
+                if (media[`${kind}_ready_src`] === img.src) {
+                    media[`${kind}_ready_url`] = '';
+                    media[`${kind}_ready_src`] = '';
+                    media[`${kind}_next_probe`] = 0;
+                }
+            }
+        }
+        const preview = img.closest('.task-preview');
+        if (preview) {
+            preview.classList.add('placeholder');
+            preview.innerHTML = '<span>▤</span>';
+        } else img.remove();
+    };
+    function formatUrl(url) {
+        if (!url) return '(no URL)';
+        try {
+            const u = new URL(url);
+            return u.hostname.replace(/^www\./i, '') + (u.pathname === '/' ? '' : u.pathname);
+        } catch {
+            return String(url).substring(0, 50) + (String(url).length > 50 ? '...' : '');
+        }
+    }
+
+    const tabs = screencastPanel.querySelector('.tabs');
+    const picker = screencastPanel.querySelector('.open-preview select');
+    const refreshFrame = screencastPanel.querySelector('.refresh-frame');
+    const pauseTask = screencastPanel.querySelector('.pause-task');
+    const pausingTasks = new Set();
+    let openTabs = [];
+    const omnibox = screencastPanel.querySelector('.omnibox');
+    const viewport = screencastPanel.querySelector('.viewport');
+    const placeholder = viewport.querySelector('.screencast-placeholder');
+    const placeholderTitle = placeholder.querySelector('.screencast-placeholder-title');
+    let selectedTab;
+    let pinnedTab;
+    let frameKey = '';
+    let pendingFrame;
+    let followUntil = 0;
+    let lastTriedTab;
+    const followedLoads = new Map();
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+    function canFollowTabs() {
+        return !pinnedTab && (!ui.expandedJob || ui.expandedJob === 'auto') && !reducedMotion.matches
+            && !screencastPanel.matches(':hover, :focus-within');
+    }
+
+    function showPlaceholder(title, finished = false) {
+        viewport.querySelector('img')?.remove();
+        placeholder.hidden = false;
+        placeholder.classList.toggle('finished', Boolean(finished));
+        placeholderTitle.textContent = title;
+    }
+
+    // An attached browser target can send valid JPEGs of its initial background
+    // (light or dark) for the whole network wait. Conversely a page can paint
+    // long before its load event. Check the first decoded surface only.
+    function hasPaint(image) {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 64;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0, 64, 64);
+        const pixels = ctx.getImageData(0, 0, 64, 64).data;
+        // Canvas readback can vary by a few low bits even on a solid surface.
+        return pixels.some((value, i) => Math.abs(value - pixels[i % 4]) > 4);
+    }
+
+    async function loadScreencastFrame(tab = selectedTab, refresh = false) {
+        if (!selectedTab || pendingFrame || !detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
+        // An open tab may spend its first seconds on about:blank. A busy
+        // worker still needs fresh frames until a screenshot replaces it.
+        const current = viewport.querySelector('img');
+        if (!refresh && tab.preview_url && current?.dataset.previewUrl === tab.preview_url) return;
+        const needsPaint = !placeholder.hidden || Boolean(current?.dataset.cover);
+        const first = needsPaint && !refresh && !pinnedTab;
+        const candidates = [tab];
+        if (first) {
+            candidates.push(...openTabs.filter(other => other.id !== tab.id &&
+                (!ui.expandedJob || ui.expandedJob === 'auto' || other.job_id === tab.job_id)));
+            // Give navigating tabs a chance before probing page covers.
+            candidates.sort((a, b) => Number(Boolean(a.cover_url)) - Number(Boolean(b.cover_url)));
+        }
+        // Decode one at a time and stop on first paint. A tab click or a new
+        // capture invalidates the outstanding request, even after A → B → A.
+        for (const candidate of candidates) {
+            // The first frames are often identical blank JPEGs for every
+            // tab. Try the worker's early cover once per attempt, then keep
+            // sampling the selected tab until the actual page paints.
+            const media = taskMedia.get(candidate.id);
+            const cover = !refresh && !placeholder.hidden && candidate.cover_url && media?.cover !== candidate.cover_url;
+            if (cover && media) media.cover = candidate.cover_url;
+            if (!cover && candidate.cover_url && candidate.id !== selectedTab.id) continue;
+            const source = cover ? candidate.cover_url : candidate.preview_url || candidate.screencast_url;
+            if (!source) continue;
+            const url = new URL(source, location.href);
+            if (!cover && (!candidate.preview_url || refresh)) url.searchParams.set('v', Date.now());
+            const image = new Image();
+            pendingFrame = image;
+            if (candidate.preview_url) image.dataset.previewUrl = candidate.preview_url;
+            image.fetchPriority = 'high';
+            if (cover) image.dataset.cover = 'true';
+            image.alt = cover ? 'Page cover' : candidate.preview_url ? 'Saved screenshot' : 'Live view of the selected server tab';
+            image.src = url.href;
+            const decoded = await image.decode().then(() => true, () => false);
+            if (pendingFrame !== image) return;
+            pendingFrame = null;
+            if (!detailsVisible() || !frameOnScreen || !monitor.isConnected) return;
+            if (!decoded) continue;
+            if ((needsPaint || candidate.id !== selectedTab.id) && candidate.screencast_url &&
+                url.origin === location.origin && !hasPaint(image)) continue;
+            if (candidate.id !== selectedTab.id) {
+                if (pinnedTab || (!first && !canFollowTabs())) return;
+                if (!openTabs.some(item => item.id === candidate.id && item.loaded_at === candidate.loaded_at)) continue;
+                updateScreencastPanel(ui.latestTree, candidate.id, true);
+            }
+            const previous = viewport.querySelector('img');
+            if (previous) previous.replaceWith(image);
+            else viewport.append(image);
+            placeholder.hidden = true;
+            if (candidate.loaded_at) followedLoads.set(candidate.id, candidate.loaded_at);
+            paintLivePreview(image);
+            return;
+        }
+        if (!placeholder.hidden) placeholderTitle.textContent = tab.preview_url ? 'Waiting for screenshot'
+            : tab.hook ? `Running ${tab.hook}…` : 'Loading page…';
+    }
+
+    // Reuse the already decoded frame while waiting for a saved preview.
+    // A second image URL here would double the selected tab's frame traffic.
+    function paintLivePreview(image) {
+        if (!image || !selectedTab) return;
+        const preview = jobTree.querySelector(`[data-task-id="${selectedTab.id}"] .task-preview.placeholder`);
+        if (!preview) return;
+        let canvas = preview.querySelector('canvas');
+        if (!canvas) {
+            canvas = document.createElement('canvas');
+            canvas.width = 168;
+            canvas.height = 104;
+            preview.replaceChildren(canvas);
+        }
+        const scale = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
+        const width = image.naturalWidth * scale;
+        canvas.getContext('2d').drawImage(image, (canvas.width - width) / 2, 0, width, image.naturalHeight * scale);
+    }
+
+    function updateScreencastPanel(data, preferredId, decoded = false) {
+        const previews = data.screencasts || [];
+        const previous = selectedTab;
+        const hasWork = options.showBrowser?.(data) ?? previews.length;
+        screencastPanel.classList.toggle('visible', Boolean(hasWork));
+        tabs.parentElement.hidden = !previews.length;
+        // Reconcile by task ID, not URL, PID or tab position. Different
+        // machines can be visiting the same address in different sessions.
+        const buttons = new Map(Array.from(tabs.querySelectorAll('.tab'), button => [button.dataset.targetId, button]));
+        openTabs = [];
+        for (const tab of previews) {
+            let button = buttons.get(tab.id);
+            if (!button) {
+                const group = screencastPanel.querySelector('.preview-tab-template').content.firstElementChild.cloneNode(true);
+                button = group.querySelector('.tab');
+                button.dataset.targetId = tab.id;
+                tabs.append(group);
+                picker.add(new Option('', tab.id));
+            }
+            buttons.delete(tab.id);
+            // A collapsed job has no card to load its saved icon.
+            // Share one probe with the card when the viewer expands it.
+            const favicon = stableTaskMedia(tab, button).favicon_ready_src;
+            if (favicon && button.firstChild.src !== favicon) {
+                const icon = new Image(14, 14);
+                icon.alt = '';
+                icon.src = favicon;
+                button.firstChild.replaceWith(icon);
+            }
+            // Collapsed rows skip the preview cache. Keep an early title we
+            // already received while this tab's job was expanded.
+            const title = tab.title === tab.url ? '' : tab.title;
+            const label = (title || button.lastChild.textContent || formatUrl(tab.url)).replace(/^www\./i, '');
+            if (button.lastChild.textContent !== label) {
+                button.lastChild.textContent = label;
+                button.nextElementSibling.setAttribute('aria-label', 'Hide preview for ' + label);
+                picker.querySelector(`option[value="${tab.id}"]`).textContent = label;
+            }
+            button.title = tab.tooltip || tab.url;
+            if (tab.id === preferredId) button.parentElement.hidden = false;
+            if (!button.parentElement.hidden) openTabs.push(tab);
+        }
+        for (const button of buttons.values()) {
+            followedLoads.delete(button.dataset.targetId);
+            picker.querySelector(`option[value="${button.dataset.targetId}"]`).remove();
+            button.parentElement.remove();
+        }
+        // A browser attaches to about:blank before navigation. An open tab
+        // alone says nothing about which page has actually loaded.
+        const inJob = openTabs.filter(tab => tab.job_id === ui.expandedJob);
+        const candidates = inJob.length ? inJob : openTabs;
+        const ready = candidates.reduce((latest, tab) => (tab.loaded_at || 0) > (latest?.loaded_at || 0) ? tab : latest, null);
+        const previousTab = candidates.find(tab => tab.id === previous?.id);
+        if (!openTabs.some(tab => tab.id === pinnedTab)) pinnedTab = null;
+        selectedTab = openTabs.find(tab => tab.id === (preferredId || pinnedTab))
+            || (placeholder.hidden && previousTab) || ready || previousTab || candidates[0];
+        refreshFrame.disabled = !(selectedTab?.screencast_url || selectedTab?.preview_url);
+        // Saved previews can outlive the capture, even while another tab is still running.
+        if (pauseTask) pauseTask.disabled = !selectedTab?.action_url || !data.is_admin || selectedTab?.status !== 'started' || pausingTasks.has(selectedTab.id);
+        for (const button of tabs.querySelectorAll('.tab')) {
+            const active = button.dataset.targetId === selectedTab?.id;
+            button.setAttribute('aria-selected', String(active));
+            button.tabIndex = active ? 0 : -1;
+        }
+        if (selectedTab && selectedTab.id !== previous?.id) {
+            const active = tabs.querySelector('[aria-selected=true]').parentElement;
+            tabs.scrollLeft = active.offsetLeft - (tabs.clientWidth - active.offsetWidth) / 2;
+            // The preview can advance between polls. Mirror its selection
+            // without rebuilding the task cards or resetting scrolling.
+            for (const tab of jobTree.querySelectorAll('.job-tabs .tab')) {
+                tab.setAttribute('aria-selected', String(tab.parentNode.dataset.targetId === selectedTab.id));
+            }
+        }
+        // The cache buster changes every poll. Only switching the capture
+        // attempt should clear the decoded image and cancel an in-flight load.
+        const sourceKey = selectedTab?.screencast_url
+            ? new URL(selectedTab.screencast_url, location.href).searchParams.get('after') : selectedTab?.preview_url;
+        const nextKey = selectedTab ? selectedTab.id + ':' + sourceKey : '';
+        if (nextKey !== frameKey) {
+            frameKey = nextKey;
+            followUntil = performance.now() + 3000;
+            lastTriedTab = selectedTab?.id;
+            if (!decoded) {
+                pendingFrame?.removeAttribute('src');
+                pendingFrame = null;
+                // Keep the last live frame under the same URL while its saved
+                // screenshot is being transferred from the capture worker.
+                if (!selectedTab?.preview_url || selectedTab.id !== previous?.id) {
+                    showPlaceholder(selectedTab && !selectedTab.screencast_url ? 'Waiting for screenshot' : 'Connecting…');
+                }
+                if (selectedTab) loadScreencastFrame();
+            }
+        } else if (selectedTab && !selectedTab.preview_url) {
+            // Don't wait for the next frame timer when another worker starts
+            // painting while the selected tab is still preparing.
+            const painting = candidates.find(tab => !tab.cover_url);
+            if (painting && !pinnedTab && (!placeholder.hidden || viewport.querySelector('img[data-cover]'))) {
+                loadScreencastFrame(painting);
+            } else if ((selectedTab.loaded_at && !previous?.loaded_at) || (previous?.cover_url && !selectedTab.cover_url)) {
+                loadScreencastFrame();
+            }
+        }
+        if (!hasWork) return;
+        if (selectedTab) {
+            viewport.href = selectedTab.screencast_link;
+            viewport.title = selectedTab.link_title || 'Open active task';
+            omnibox.textContent = selectedTab.url;
+            omnibox.href = selectedTab.admin_url || viewport.href;
+            omnibox.title = selectedTab.url;
+            return;
+        }
+        const target = previews.length ? {title: 'Open a live tab with +'} : options.placeholder?.(data);
+        const url = target?.url;
+        if (url) viewport.href = omnibox.href = url;
+        else {
+            viewport.removeAttribute('href');
+            omnibox.removeAttribute('href');
+        }
+        viewport.title = omnibox.title = target?.linkTitle || '';
+        omnibox.textContent = target?.label || 'Waiting for browser';
+        showPlaceholder(target?.title || 'Waiting for browser', target?.finished);
+    }
+
+    // Pin the request to the displayed task. The viewer can switch tabs
+    // while the PATCH is in flight, including between two visits to the same URL.
+    pauseTask?.addEventListener('click', () => {
+        if (pauseTask.disabled || !selectedTab) return;
+        const id = selectedTab.id;
+        pausingTasks.add(id);
+        pauseTask.disabled = true;
+        patchProgressItem(selectedTab.action_url, 'pause', null, pauseTask.title)
+            .finally(() => pausingTasks.delete(id));
+    });
+
+    // These controls only change the viewer. The capture worker owns the
+    // real browser session, including its current page and navigation history.
+    picker.addEventListener('change', () => {
+        const tab = ui.latestTree.screencasts?.find(item => item.id === picker.value);
+        picker.selectedIndex = 0;
+        if (tab) selectJob(tab.job_id, tab.id);
+    });
+    refreshFrame.addEventListener('click', () => loadScreencastFrame(selectedTab, true));
+    tabs.addEventListener('click', event => {
+        const close = event.target.closest('.close-preview');
+        if (close) {
+            close.parentElement.hidden = true;
+            if (close.previousElementSibling.dataset.targetId === selectedTab?.id) {
+                const index = openTabs.indexOf(selectedTab);
+                const adjacent = openTabs[index + 1] || openTabs[index - 1];
+                selectJob(adjacent?.job_id || '', adjacent?.id);
+            } else updateScreencastPanel(ui.latestTree);
+            return;
+        }
+        const button = event.target.closest('[role=tab]');
+        if (!button) return;
+        const tab = ui.latestTree.screencasts.find(item => item.id === button.dataset.targetId);
+        if (tab) selectJob(tab.job_id, tab.id);
+    });
+    tabs.addEventListener('keydown', event => {
+        const visible = Array.from(tabs.querySelectorAll('.preview-tab:not([hidden]) .tab'));
+        const index = visible.indexOf(event.target);
+        if (index < 0) return;
+        const count = visible.length;
+        const next = {ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1}[event.key];
+        if (next == null) return;
+        event.preventDefault();
+        visible[next].focus({preventScroll: true});
+        visible[next].click();
+    });
+
+    let frameOnScreen = false;
+    // CDP frames arrive faster than the JSON poll. Refresh the visible frame
+    // on its own cheap timer (one local file read per request), never while
+    // collapsed, hidden, or still waiting on the previous frame.
+    const screencastFrameMs = 1000;
+    const screencastFrameInterval = setInterval(() => {
+        if (!monitor.isConnected) {
+            frameObserver.disconnect();
+            clearInterval(screencastFrameInterval);
+            return;
+        }
+        if (pendingFrame || !selectedTab || !frameOnScreen || !detailsVisible()) return;
+        let next;
+        if (openTabs.length > 1 && canFollowTabs() && (!placeholder.hidden || performance.now() >= followUntil)) {
+            // Several workers may finish navigation together. Keep the
+            // current view for its full turn before following a new load.
+            const live = openTabs.filter(tab => tab.loaded_at);
+            for (const tab of live) {
+                if (followedLoads.get(tab.id) !== tab.loaded_at && (!next || tab.loaded_at > next.loaded_at)) next = tab;
+            }
+            if (next) {
+                // A missing JPEG must not block the other loads. Rotation
+                // below will revisit this tab while the cast is still live.
+                followedLoads.set(next.id, next.loaded_at);
+            } else if (selectedTab.screencast_url && live.length) {
+                const index = live.findIndex(tab => tab.id === lastTriedTab);
+                next = live[(index + 1) % live.length];
+            }
+            if (next) lastTriedTab = next.id;
+        }
+        loadScreencastFrame(next);
+    }, screencastFrameMs);
+
+    const frameObserver = new IntersectionObserver(([entry]) => {
+        frameOnScreen = entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0;
+        if (frameOnScreen && selectedTab && !placeholder.hidden) loadScreencastFrame();
+    }, {threshold: [0, 0.001]});
+    frameObserver.observe(screencastPanel);
+
+    jobTree.addEventListener('click', event => {
+        const tab = event.target.closest('.job-tabs .tab');
+        if (tab) selectJob(tab.closest('.job-item').dataset.jobId, tab.parentNode.dataset.targetId, true, true);
+    });
+
+    const byJob = new Map();
+    const options = {
+        onTree(data) {
+            // Keep the icon even when the selected tab's job is collapsed.
+            const visibleIds = new Set(data.active_jobs.flatMap(job => (job.active_tasks || []).map(task => task.id || task[0])));
+            for (const tab of data.screencasts || []) visibleIds.add(tab.id);
+            for (const id of taskMedia.keys()) {
+                if (!visibleIds.has(id)) taskMedia.delete(id);
+            }
+            updateScreencastPanel(data);
+        },
+        onSelect(data, id) {
+            pinnedTab = id;
+            updateScreencastPanel(data, id);
+        },
+        get focusedTask() { return pinnedTab; },
+        canSelectTask: id => ui.latestTree.screencasts?.some(item => item.id === id),
+        preferredTask(id) {
+            // Prefer a live tab over a saved screenshot, even if all tabs
+            // for this job have been hidden in the browser.
+            const matches = ui.latestTree.screencasts?.filter(item => item.job_id === id) || [];
+            const live = matches.find(item => item.active && item.id === selectedTab?.id)
+                || matches.find(item => item.active) || matches[0];
+            return live?.id;
+        },
+        beforeRender(data) {
+            byJob.clear();
+                const active = new Map((data.screencasts || []).filter(tab => tab.active).map(tab => [tab.id, tab.job_id]));
+                for (const button of tabs.querySelectorAll('.tab')) {
+                    const id = active.get(button.dataset.targetId);
+                    if (!id) continue;
+                    if (!byJob.has(id)) byJob.set(id, []);
+                    byJob.get(id).push(button);
+                }
+        },
+        afterRender() {
+            paintLivePreview(viewport.querySelector('img'));
+        },
+        preserveNode(current, next) {
+            // Never detach a loaded image on a poll. Its URL only changes when the
+            // progress API reports a new output; keep a successful fallback too.
+            if (current.dataset.stableMedia && current.dataset.mediaUrl === next.dataset.mediaUrl) {
+                if (current.tagName === 'A' && current.getAttribute('href') !== next.getAttribute('href')) {
+                    current.setAttribute('href', next.getAttribute('href'));
+                }
+                return true;
+            }
+            return false;
+        },
         headers() {
             const apiKey = (window.ARCHIVEBOX_API_KEY || '').trim();
             return apiKey ? {'X-ArchiveBox-API-Key': apiKey} : {};
@@ -530,7 +1006,12 @@ window.LiveProgress(ui => {
         focusParam: 'focus_snapshot',
         moreParam: 'more_snapshots',
         staticIcon: url => url.pathname.startsWith('/favicons/'),
-        stepIcon: step => badgeIcons.get(step.plugin),
+        detailsParams(params, metrics) {
+            // Prefer saved screenshots on busy workers as soon as available.
+            const rate = metrics?.throughput?.successful;
+            if (rate == null || rate >= 3600 / 30) params.set('screenshots', '1');
+        },
+        stepIcon: step => step.status === 'noresults' ? '∅' : badgeIcons.get(step.plugin),
         stepClass: 'extractor-badge',
         stepListClass: 'extractor-list',
         diskTitle: 'Collection filesystem',
@@ -568,7 +1049,7 @@ window.LiveProgress(ui => {
         },
         totals: ['failed_snapshots', 'failed_tasks', 'totals_sampled_at', 'first_snapshot_at', 'crawl_output_size',
             'crawl_output_size_display', 'disk_bytes', 'disk_display', 'active_time', 'avg_snapshot_time', 'avg_snapshot_size', 'avg_snapshot_size_display'],
-        renderJob: renderCrawl,
+        renderJob: job => renderCrawl(job, byJob.get(job.id)),
         activity: data => `${data.snapshots_active || 0} snapshots processing, ${data.archiveresults_active || 0} extractors running`,
         overflow: hidden => renderOverflowNotes(hidden, 'crawl'),
         idle(data) {
@@ -601,4 +1082,5 @@ window.LiveProgress(ui => {
             };
         },
     };
+    return options;
 });

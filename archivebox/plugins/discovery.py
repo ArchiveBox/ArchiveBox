@@ -993,6 +993,12 @@ def get_snapshot_file_views():
     return views
 
 
+def _strip_hook_order(plugin: str) -> str:
+    # Older results include the hook order before the plugin name.
+    prefix, separator, name = plugin.partition("_")
+    return name if separator and prefix.isdigit() else plugin
+
+
 # Use the catalog's validated paths and schemas for Django too. Rediscovery
 # would lose the collection's overrides and could load a different module.
 plugins = Plugins(
@@ -1001,6 +1007,8 @@ plugins = Plugins(
     discover_plugin_configs(),
     aliases={alias: plugin.name for plugin in get_plugin_catalog().values() for alias in plugin.manifest.get("archive_result_aliases", [])},
     templates=DEFAULT_TEMPLATES,
+    icon_prefix="abx",
+    normalize_name=_strip_hook_order,
 )
 get_plugin_name = plugins.get_plugin_name
 plugin_module = plugins.plugin_module

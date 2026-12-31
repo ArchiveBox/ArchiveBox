@@ -57,6 +57,7 @@ def supervisord(data_dir: Path | None = None) -> Supervisord:
         supervisor_type=Process.TypeChoices.SUPERVISORD,
         user=ARCHIVEBOX_USER,
         daemon_child=bool(os.environ.get("ARCHIVEBOX_SERVER_DAEMON_CHILD")),
+        worker_log_base_dir_env="DATA_DIR",
         environment={"IS_SUPERVISORD_PARENT": "true", "COLUMNS": "200", "DATA_DIR": str(data_dir), "TMP_DIR": str(runtime_dir)},
         stop_stale_service_processes=partial(stop_stale_service_processes, parent_command="archivebox"),
     )

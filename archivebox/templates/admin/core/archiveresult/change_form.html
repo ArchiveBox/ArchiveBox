@@ -62,7 +62,7 @@
       <time datetime="{{ detail.snapshot.created_at|date:'c' }}">{{ detail.snapshot.created_at|date:"Y-m-d H:i:s" }}</time>
     </li>
     <li>
-      <span class="result-timeline-label">{% include "django_admin_change_form/action_icon.html" with action="seal" %}Result</span>
+      <span class="result-timeline-label">{% include "django_admin_change_form/action_icon.html" with action="check" %}Result</span>
       <span><code>{{ original.pk }}</code>{% if original.end_ts %} <span class="result-muted">· Finished {{ original.end_ts|date:"H:i:s" }}</span>{% endif %}</span>
       {{ detail.status_badge }}
       {% with when=original.start_ts|default:original.created_at %}<time datetime="{{ when|date:'c' }}">{{ when|date:"Y-m-d H:i:s" }}</time>{% endwith %}

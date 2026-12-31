@@ -13,6 +13,8 @@
     <button type="button" class="button" data-tag-merge-open aria-label="Merge Tags" disabled>{% include "django_admin_change_form/action_icon.html" with action=value %}Merge Tags</button>
     <span data-tag-merge-editor hidden>{% tag_merge_input "bulk_tag_merge" "Final tag name…" %}</span>
   </span>
+{% elif value == 'seal_selected_crawls' %}
+  {% with icon_template="django_admin_change_form/action_icon.html" icon="check" %}{{ block.super }}{% endwith %}
 {% elif tagged_list and value == 'delete_selected' %}
   {% with icon_template="django_admin_change_form/action_icon.html" icon="delete_tag" button_label=label %}{{ block.super }}{% endwith %}
 {% elif value != 'add_tags' and value != 'remove_tags' %}

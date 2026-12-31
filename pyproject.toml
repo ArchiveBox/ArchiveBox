@@ -42,26 +42,26 @@ dependencies = [
     "setuptools>=84.1.0",   # for: django 5 on python >=3.12, distutils is no longer in stdlib but django 5.1 expects distutils (TODO: check if this can be removed eventually)
     "django>=6.1.4",
     "django-abxbus @ https://github.com/ArchiveBox/django-abxbus/archive/ba59656c6c9a2f183ef6715aed3fbc76b4feee63.tar.gz",
-    "django-abx-config @ https://github.com/ArchiveBox/django-abx-config/archive/d7b77c46556efe56f8963c088be67d631fe14499.tar.gz",
-    "django-abx-plugins @ https://github.com/ArchiveBox/django-abx-plugins/archive/5485d39a1a8be4abc978695ed34f916f4b19a8a3.tar.gz",
-    "django-admin-change-form>=0.1.0",
+    "django-abx-config @ https://github.com/ArchiveBox/django-abx-config/archive/ad2407aec98119501a8a487aefa08d6fa47862f7.tar.gz",
+    "django-abx-plugins @ https://github.com/ArchiveBox/django-abx-plugins/archive/6d42db99ab8d2de8b74730f60a2e55a8c4b6a516.tar.gz",
+    "django-admin-change-form @ https://github.com/ArchiveBox/django-admin-change-form/archive/831da9bfdb6b30bc8b3748cfbfd36c74ccc5dab7.tar.gz",
     "django-abx-search>=0.1.0",
     "django-admin-timing @ https://github.com/ArchiveBox/django-admin-timing/archive/7e83d023e5233a85495525b8143344d57e2e9cbe.tar.gz",
     "django-compact-uuid>=0.1.0",
     "django-folder-sidebar @ https://github.com/ArchiveBox/django-folder-sidebar/archive/62d9ac6b84638f20b458619058daac92b1e2df8f.tar.gz",
-    "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/a2470e94bb9e371adef2593df3a19a5ae1811c90.tar.gz",
-    "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/645458991a14114b13c6ef72af6b038ecfe9e894.tar.gz",
-    "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/b36962b97b835adeadb97ea2405b5faaaa023374.tar.gz",
+    "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/cf04dcb8b3aee377f789918a1e0056415329abc1.tar.gz",
+    "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/eebd4cac6fb09deae993971d0ad3a10f273f5ff5.tar.gz",
+    "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/7c4f37b0eaaa4eb70cfffe59b0e90921c1df3498.tar.gz",
     "django-migration-live-progress @ https://github.com/ArchiveBox/django-migration-live-progress/archive/75929ee5f9fb95772374c3db6b7e004e8a9d35cd.tar.gz",
-    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/c1c83cf6351cfa9c593a0478d9d1a4b1d11a93bb.tar.gz",
+    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/4fda7e8e30c4fba1b08714665ee617832c2d0fab.tar.gz",
     "django-permission-grid @ https://github.com/ArchiveBox/django-permission-grid/archive/632a14d69f51998caae56e5f423b2593de89efb7.tar.gz",
     "django-record-picker>=0.1.0",
     "django-rules-engine>=0.1.0",
-    "django-schedule-presets @ https://github.com/ArchiveBox/django-schedule-presets/archive/2b9cec85579b50faef618e8adfda88c1556c5553.tar.gz",
+    "django-schedule-presets @ https://github.com/ArchiveBox/django-schedule-presets/archive/0fa72bed811ff8a9e5aaa4b9c0e6ac50af25cf01.tar.gz",
     "django-smart-folders @ https://github.com/ArchiveBox/django-smart-folders/archive/8f3f9f6896250eda8539ccf2f1d49e76d980904d.tar.gz",
     "django-sqlite-backend @ https://github.com/ArchiveBox/django-sqlite-backend/archive/a47285278609e2073d2d29b3025f180ca9b28413.tar.gz",
     "django-streaming-zip @ https://github.com/ArchiveBox/django-streaming-zip/archive/a5438b46ff22a89e798c1ff58a0758b4d167afab.tar.gz",
-    "django-supervisord-takeover @ https://github.com/ArchiveBox/django-supervisord-takeover/archive/f97a251c4a27e53b4a547a543b52976606e0bf48.tar.gz",
+    "django-supervisord-takeover @ https://github.com/ArchiveBox/django-supervisord-takeover/archive/64eeb7cdf151f2d81d1236790f94b4bdf857ae21.tar.gz",
     "django-tag-editor @ https://github.com/ArchiveBox/django-tag-editor/archive/fcc0273f884aa2a99051d8edf5149be633ce672e.tar.gz",
     "django-template-streaming @ https://github.com/ArchiveBox/django-template-streaming/archive/34e935bcab701e00d299e176f0f708a9976c4e38.tar.gz",
     "django-url-rules @ https://github.com/ArchiveBox/django-url-rules/archive/de8b9bde9cff59d67da1e0a605980d516ef0d476.tar.gz",
@@ -69,6 +69,7 @@ dependencies = [
     # Psycopg's binary extra already excludes PyPy. Express that split with the
     # same marker as Autobahn/cbor2 so uv does not combine incompatible PyPy and
     # CPython branches when resolving the universal lock (uv 0.13.5/0.13.6).
+    "cryptography>=44",
     "psycopg[binary,pool]>=3.2; platform_python_implementation != 'PyPy'",
     "psycopg[pool]>=3.2; platform_python_implementation == 'PyPy'",  # PostgreSQL backend
     "uvicorn[standard]>=0.54.0",  # production ASGI transport with bounded send buffers
@@ -207,13 +208,13 @@ test = [
 # django-abx-config follows the editor's main branch. Both must install
 # the same hash-checked archive selected for this ArchiveBox build.
 override-dependencies = [
-    "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/a2470e94bb9e371adef2593df3a19a5ae1811c90.tar.gz",
+    "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/cf04dcb8b3aee377f789918a1e0056415329abc1.tar.gz",
 ]
 environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
 package = true
 exclude-newer = "5 days"
 # The release coordinator pins these packages as soon as they publish.
-exclude-newer-package = { abx-plugins = "2100-01-01T00:00:00Z", abx-dl = "2100-01-01T00:00:00Z", abxpkg = "2100-01-01T00:00:00Z", abxbus = "1 second", django-abx-search = "1 second", django-admin-change-form = "1 second", django-compact-uuid = "1 second", django-rules-engine = "1 second", django-record-picker = "1 second" }
+exclude-newer-package = { abx-plugins = "2100-01-01T00:00:00Z", abx-dl = "2100-01-01T00:00:00Z", abxpkg = "2100-01-01T00:00:00Z", abxbus = "1 second", django-abx-search = "1 second", django-compact-uuid = "1 second", django-rules-engine = "1 second", django-record-picker = "1 second" }
 # compile-bytecode = true
 
 [build-system]
