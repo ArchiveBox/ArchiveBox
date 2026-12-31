@@ -17,7 +17,7 @@
 {% endpartialdef %}
 {% partialdef stats %}
 {% if row.metadata.output_size or row.metadata.stats %}
-<span class="external-stats" style="display:inline-flex;flex-direction:column;font-size:12px;line-height:1.4">{% if row.metadata.output_size %}<b>{{ row.metadata.output_size|filesizeformat }}</b>{% endif %}{% for line in row.metadata.stats.splitlines %}<small>{{ line }}</small>{% endfor %}</span>
+<span class="external-stats" style="display:inline-flex;{% if grid %}grid-column:1/-1;flex-wrap:wrap;gap:0 8px;white-space:nowrap;align-items:baseline;{% else %}flex-direction:column;{% endif %}font-size:12px;line-height:1.4">{% if row.metadata.output_size %}<b>{{ row.metadata.output_size|filesizeformat }}</b>{% endif %}{% for line in row.metadata.stats.splitlines %}<small>{{ line }}</small>{% endfor %}</span>
 {% endif %}
 {% endpartialdef %}
 {% partialdef title %}
@@ -34,7 +34,7 @@
 <a href="{{ row.snapshot_url }}" rel="noreferrer" style="display:block;width:{{ width }};max-width:100%;height:{{ height }}" aria-label="{{ row.title }}">
   {% if cl.external_provider and row.metadata.preview %}{% plugin_ui cl.external_provider "snapshot_result_preview" as result_preview %}{% endif %}
   {% if result_preview %}{{ result_preview }}
-  {% elif row.thumbnail_url %}<img class="screenshot-thumbnail" style="width:100%;height:100%;object-fit:cover;object-position:top;border-radius:4px" src="{{ row.thumbnail_url }}" referrerpolicy="no-referrer" loading="lazy" alt="">
+  {% elif row.thumbnail_url %}<img class="screenshot-thumbnail" style="width:100%;height:100%;{% if grid %}object-fit:scale-down !important;object-position:50% 35%;{% else %}object-fit:cover;object-position:top;{% endif %}border-radius:4px" src="{{ row.thumbnail_url }}" referrerpolicy="no-referrer" loading="lazy" alt="">
   {% elif row.preview_url %}<iframe inert sandbox src="{{ row.preview_url }}" title="{{ row.title }}" referrerpolicy="no-referrer" loading="lazy" style="pointer-events:none;width:100%;height:100%;border:0"></iframe>
   {% else %}{% include "core/snapshot_thumbnail.html" with thumbnail_admin=True host=row.host initial=row.host|first|upper hue=row.hue width=width height=height icon=row.favicon_url only %}{% endif %}
 </a>

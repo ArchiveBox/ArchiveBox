@@ -56,11 +56,13 @@
         <a class="card-url" href="{{ row.snapshot_url }}" rel="noreferrer"><code>{{ row.url|snapshot_url_text }}</code></a>
       </div>
       <div class="card-media">
-        {% include "admin/core/snapshot/external.html#preview" with width="100%" height="100%" %}
-        <div class="card-tags" style="justify-content:space-between;gap:4px">
+        {# A cover that fits the list preview may be only a 48px icon. Keep its native resolution on larger cards. #}
+        {% include "admin/core/snapshot/external.html#preview" with width="100%" height="100%" grid=True %}
+        {# Keep the normal tags and date together. The counts need a full line so each number stays with its label. #}
+        <div class="card-tags" style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 4px">
           {% include "admin/core/snapshot/external.html#tags" %}
-          {% include "admin/core/snapshot/external.html#stats" %}
-          <span class="card-date"><span class="snapshot-created-at">{% include "admin/core/snapshot/external.html#permission" with compact=True %}<span class="snapshot-created-at__date">{{ row.created_at|date:"Y-m-d" }}</span></span></span>
+          <span class="card-date" style="grid-area:1/2"><span class="snapshot-created-at">{% include "admin/core/snapshot/external.html#permission" with compact=True %}<span class="snapshot-created-at__date">{{ row.created_at|date:"Y-m-d" }}</span></span></span>
+          {% include "admin/core/snapshot/external.html#stats" with grid=True %}
         </div>
       </div>
     </div>
