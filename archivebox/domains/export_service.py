@@ -43,11 +43,9 @@ def launch_next_export():
             if running.status == Process.StatusChoices.RUNNING:
                 return
         if queued := jobs.filter(status=Process.StatusChoices.QUEUED).order_by("created_at", "id").first():
-            try:
-                queued.launch(background=True, cwd=str(CONSTANTS.DATA_DIR))
-            except OSError:
-                queued.mark_exited(exit_code=1)
-                raise
+            from archivebox.services.process_service import ProcessService
+
+            ProcessService.launch(queued)
 
 
 def export_log_prefix(scope=None, *, query=None, user=None, public_only=False):

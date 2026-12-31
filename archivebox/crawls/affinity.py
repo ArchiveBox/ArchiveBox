@@ -8,7 +8,7 @@ from django.core.exceptions import EmptyResultSet, FieldError, ValidationError
 from django.db.models import CharField, Exists, OuterRef, Q, TextField
 
 from archivebox.machine.models import Machine, NetworkInterface
-from django_abx_search.language import leaves
+from django_abx_search.language import leaves, substring
 from archivebox.search.language import parse, sql_bounds
 
 
@@ -43,12 +43,6 @@ def matching_machines(query, *, can_override, current=False):
                 if not any(path == name or path.startswith(name + "__") for name in STAFF_FIELDS):
                     raise ValueError("Choose a machine or interface field.")
 
-            if term.lookup:
-                name, _, lookup = field.rpartition("__")
-                if field in FIELDS:
-                    name, lookup = field, "icontains"
-                if isinstance(FIELDS.get(name), (CharField, TextField)):
-                    field = f"{name}__{term.comparison(lookup)}"
             if field.endswith(("__in", "__range")):
                 value = value.split(",")
                 if field.endswith("__range") and len(value) != 2:
@@ -59,6 +53,12 @@ def matching_machines(query, *, can_override, current=False):
                 value = value.lower() == "true"
             elif field.endswith(("__regex", "__iregex")):
                 re.compile(value)
+            path = field.removeprefix("iface__")
+            predicate = Q(**{path: value})
+            if term.lookup:
+                name = field.removesuffix("__icontains").removesuffix("__contains")
+                if isinstance(FIELDS.get(name), (CharField, TextField)):
+                    predicate = substring(name.removeprefix("iface__"), term)
             if field.startswith("iface__"):
                 # Scope every predicate, including negation, to the same interface.
                 # Joining all historical rows could admit a runner on a previous network.
@@ -68,12 +68,10 @@ def matching_machines(query, *, can_override, current=False):
                     else:
                         latest = NetworkInterface.objects.filter(machine_id=OuterRef("machine_id")).order_by("-modified_at", "-created_at")
                         iface_id = latest.values("pk")[:1]
-                rows = NetworkInterface.objects.filter(machine_id=OuterRef("pk"), pk=iface_id).filter(
-                    **{field.removeprefix("iface__"): value}
-                )
+                rows = NetworkInterface.objects.filter(machine_id=OuterRef("pk"), pk=iface_id).filter(predicate)
                 predicates[term] = Q(Exists(rows))
             else:
-                predicates[term] = Q(**{field: value})
+                predicates[term] = predicate
         predicate, _ = sql_bounds(tree, predicates)
         machines = Machine.objects.filter(predicate)
         if not current:

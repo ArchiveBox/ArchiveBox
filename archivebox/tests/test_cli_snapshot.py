@@ -213,6 +213,33 @@ class TestSnapshotCreate:
         for url in urls:
             assert url in created_urls
 
+    def test_create_keeps_urls_bookmarked_at_the_same_time(self, initialized_archive):
+        """Bookmark exports often give several URLs the same date."""
+        bookmarked_at = "2024-05-01T00:00:00+00:00"
+        urls = [f"https://docs.python.org/3/library/{page}.html" for page in ("json", "csv", "re")]
+        crawl = run_archivebox_cmd(["crawl", "create", *urls], cwd=initialized_archive, check=True)
+        crawl_id = parse_jsonl_output(crawl.stdout)[0]["id"]
+        # The last record arrives in a later command, after the date is taken.
+        for batch in (urls[:2], urls[2:]):
+            result = run_archivebox_cmd(
+                ["snapshot", "create"],
+                stdin="\n".join(
+                    json.dumps({"type": "Snapshot", "url": url, "crawl_id": crawl_id, "bookmarked_at": bookmarked_at}) for url in batch
+                ),
+                cwd=initialized_archive,
+                default_cli_env=True,
+                disable_extractors=True,
+            )
+            assert result.returncode == 0, result.stderr
+            saved = [record for record in parse_jsonl_output(result.stdout) if record.get("type") == "Snapshot"]
+            assert [record["url"] for record in saved] == batch, result.stderr
+
+        with use_archivebox_db(initialized_archive):
+            snapshots = Snapshot.objects.filter(crawl_id=crawl_id)
+            assert {snapshot.url for snapshot in snapshots} == set(urls)
+            assert {snapshot.bookmarked_at.isoformat() for snapshot in snapshots} == {bookmarked_at}
+            assert len({snapshot.timestamp for snapshot in snapshots}) == 3
+
 
 class TestSnapshotList:
     """Tests for `archivebox snapshot list`."""

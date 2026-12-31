@@ -183,16 +183,21 @@ def advanced_term(rules, field, lookup, term, stack, db):
     # still need the same EXISTS boundary, especially for negative matches.
     negative = lookup in NEGATIVE_LOOKUPS
     lookup = term.comparison(NEGATIVE_LOOKUPS.get(lookup, lookup), insensitive=field == "domain")
-    if not filters:
+    if not filters and lookup not in {"startswith", "endswith"}:
         predicate = rules.compile_field(field, lookup, value, stack=stack)
         return ~predicate if negative else predicate
 
     # Scope and comparison must hold on one result, even when two hooks for
     # the same plugin have different statuses. Keep negation outside EXISTS
     # just like the unscoped multi-valued relationship in Smart Folders.
-    lookup, value = clean_field_value(RuleQuery.model_fields()[field][0], spec, lookup, value)
-    path = field.removeprefix("archiveresult__")
-    predicate = result_predicate(filters, Q(**{f"{path}__{lookup}": value}), db, path=path)
+    model_field, multi = rules.fields[field]
+    lookup, value = clean_field_value(model_field, spec, lookup, value)
+    path = field.removeprefix("archiveresult__") if filters else field
+    predicate = substring(path, term) if lookup in {"startswith", "endswith"} else Q(**{f"{path}__{lookup}": value})
+    if filters:
+        predicate = result_predicate(filters, predicate, db, path=path)
+    elif multi:
+        predicate = Q(Exists(Snapshot.objects.filter(pk=OuterRef("pk")).filter(predicate)))
     return ~predicate if negative else predicate
 
 
@@ -243,7 +248,7 @@ def result_query(query):
             raise ValidationError(f"Unsupported comparison for {field}: {lookup}")
         value = field_value(spec, lookup, term.value)
         if term.lookup and spec["type"] == "text" and (lookup in {"icontains", "not_contains"} or field == term.field):
-            predicate = rules.compile_field(field, term.lookup, value)
+            predicate = substring(field, term)
             predicates[term] = ~predicate if lookup == "not_contains" else predicate
         else:
             predicates[term] = rules.compile_field(field, lookup, value)

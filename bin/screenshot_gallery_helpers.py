@@ -1552,7 +1552,7 @@ def render_gallery(gallery_header: str, gallery_sections: str) -> str:
         "background:linear-gradient(140deg,#fff,#f8edf2)}figure[hidden]{display:none}"
         ".shot-mobile{max-width:440px;margin-inline:auto}.shot-tablet{max-width:800px;margin-inline:auto}"
         "figcaption{font-size:12px;color:var(--muted);text-align:center;margin:0 0 12px}"
-        "img{display:block;width:100%;height:auto;border-radius:8px}code{overflow-wrap:anywhere}"
+        "img{display:block;width:100%;height:auto;border-radius:8px}article h2,code{overflow-wrap:anywhere}"
         "@media(max-width:550px){.screenshot-content{padding:20px}figure{padding:8px;border-radius:12px}.profile-switch button{padding:9px 16px}}"
         "</style></head><body>"
         + (REPO_DIR / "bin/templates/screenshots-header.html").read_text(encoding="utf-8")

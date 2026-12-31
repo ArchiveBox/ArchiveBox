@@ -132,7 +132,8 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
     assert require(source.source_name).encode() in response.content
     assert b"Persona Template" in response.content
     assert b"auth.json" in response.content
-    assert b'aria-label="Plugin settings"' in response.content
+    assert b'<section id="plugin-settings" class="plugin-config-form" aria-label="Settings">' in response.content
+    assert b'aria-label="Search plugin settings"' in response.content
     assert b'name="plugin_config__wget__WGET_TIMEOUT"' in response.content
     assert b'<div id="plugin-config" class="persona-plugin-config">' in response.content
     assert b'href="https://extension.archivebox.io/"' in response.content
