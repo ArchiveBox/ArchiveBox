@@ -213,7 +213,6 @@ class ProcessService(Projection):
             env=process_env,
             timeout=event.timeout,
             pid=event.pid or None,
-            url=event.url or None,
             started_at=started_at,
             status=Process.StatusChoices.RUNNING,
             retry_at=None,
@@ -239,7 +238,6 @@ class ProcessService(Projection):
             process.env = process_env
             process.timeout = event.timeout
             process.pid = event.pid or None
-            process.url = event.url or process.url
             process.process_type = process_type or process.process_type
             process.worker_type = worker_type or process.worker_type
             process.started_at = started_at
@@ -253,7 +251,6 @@ class ProcessService(Projection):
                 env=process.env,
                 timeout=process.timeout,
                 pid=process.pid,
-                url=process.url,
                 process_type=process.process_type,
                 worker_type=process.worker_type,
                 started_at=process.started_at,
@@ -328,7 +325,6 @@ class ProcessService(Projection):
                 env=process_env,
                 timeout=event.timeout,
                 pid=event.pid or None,
-                url=event.url or None,
                 started_at=started_at,
                 status=Process.StatusChoices.RUNNING,
                 retry_at=None,
@@ -359,7 +355,6 @@ class ProcessService(Projection):
             "env": process_env,
             "config_set_id": config_set_id,
             "pid": event.pid or process.pid,
-            "url": event.url or process.url,
             "process_type": process_type or process.process_type,
             "worker_type": worker_type or process.worker_type,
             "started_at": started_at,

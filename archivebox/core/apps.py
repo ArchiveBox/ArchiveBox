@@ -84,6 +84,5 @@ class CoreConfig(AppConfig):
                 process_type=Process.TypeChoices.WORKER,
                 worker_type="worker_runserver",
                 pwd=str(CONSTANTS.DATA_DIR),
-                url=os.environ.get("ARCHIVEBOX_RUNSERVER_BIND_URL") or "",
                 timeout=CONSTANTS.MAX_HOOK_RUNTIME_SECONDS,
             )

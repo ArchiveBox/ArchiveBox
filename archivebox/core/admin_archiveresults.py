@@ -45,19 +45,12 @@ from archivebox.plugins.documentation import get_plugin_documentation
 from archivebox.plugins.views import get_plugin_admin_url
 
 
-def _get_replay_source_url(result: ArchiveResult) -> str:
-    process = result.process_record
-    return str((process.url if process else None) or result.snapshot.url or "")
-
-
 def build_abx_dl_display_command(result: ArchiveResult) -> str:
-    source_url = _get_replay_source_url(result)
     plugin_name = str(result.plugin or "").strip()
     cmd = ["abx-dl"]
     if plugin_name:
         cmd.append(f"--plugins={plugin_name}")
-    if source_url:
-        cmd.append(source_url)
+    cmd.append(result.snapshot.url)
     return shlex.join(cmd)
 
 
@@ -588,7 +581,6 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
                 "process__env",
                 "process__config_set_id",
                 "process__pwd",
-                "process__url",
             ),
             pk=object_id,
         )

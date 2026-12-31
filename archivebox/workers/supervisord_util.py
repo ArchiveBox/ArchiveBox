@@ -181,8 +181,8 @@ def RUNNER_ONCE_WORKER(args, name="worker_runner_once"):
     }
 
 
-def RUNNER_WATCH_WORKER(bind_url):
-    command = archivebox_cmd("manage", "runner_watch", f"--bind-url={bind_url}")
+def RUNNER_WATCH_WORKER():
+    command = archivebox_cmd("manage", "runner_watch")
     return {
         "name": "worker_runner_watch",
         "command": shlex.join(command),
@@ -247,7 +247,7 @@ def RUNSERVER_WORKER(host: str, port: str, *, reload: bool, nothreading: bool = 
 
     environment = {"ARCHIVEBOX_RUNSERVER": "1"}
     if reload:
-        environment.update(ARCHIVEBOX_AUTORELOAD="1", ARCHIVEBOX_RUNSERVER_BIND_URL=f"http://{host}:{port}")
+        environment["ARCHIVEBOX_AUTORELOAD"] = "1"
 
     return {
         "name": "worker_runserver",
@@ -375,8 +375,6 @@ def build_server_worker_plan(
     web_only: bool = False,
     supervisor=None,
 ):
-    bind_url = f"http://{host}:{port}"
-
     server_worker = (
         RUNSERVER_WORKER(host=host, port=port, reload=reload, nothreading=nothreading) if debug else SERVER_WORKER(host=host, port=port)
     )
@@ -387,7 +385,7 @@ def build_server_worker_plan(
 
     if debug:
         bg_workers: list[tuple[dict[str, Any], bool]] = (
-            [(RUNNER_WORKER(), True), (RUNNER_WATCH_WORKER(bind_url), False)] if reload else [(RUNNER_WORKER(), False)]
+            [(RUNNER_WORKER(), True), (RUNNER_WATCH_WORKER(), False)] if reload else [(RUNNER_WORKER(), False)]
         )
         log_files = ["logs/worker_runserver.log", "logs/worker_runner.log"]
         if reload:
