@@ -5,6 +5,7 @@
 
 import json
 from pathlib import Path
+import subprocess
 import time
 
 import pytest
@@ -14,8 +15,10 @@ from django.test import Client
 from django.utils import timezone
 
 from archivebox.api.models import Rule
+from archivebox.api.rule_runs import runs
 from archivebox.core.models import ArchiveResult, Folder, Snapshot, SnapshotTag, Tag
 from archivebox.crawls.models import Crawl
+from archivebox.machine.models import Process
 from archivebox.api.snapshot_rules import tick
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 from archivebox.tests.test_webhook_events import records
@@ -66,9 +69,12 @@ def wait_for_run(client, pk, expected="completed", timeout=45):
         response = client.get(BASE + f"runs/{pk}/", HTTP_HOST=HOST)
         assert response.status_code == 200, response.content
         run = response.json()
-        if run["status"] == expected:
+        # The checkpoint commits before the worker records its exit. Wait
+        # for both without poll(), which can repair a missing exit itself.
+        if run["status"] == expected and (job := runs().get(pk=pk)).status == "exited":
+            assert job.exit_code == int(expected == "failed") and job.ended_at and job.retry_at is None
             return run
-        assert run["status"] in ("running", "queued", "pausing", "cancelling") and time.monotonic() < deadline, run
+        assert run["status"] in ("running", "queued", "pausing", "cancelling", expected) and time.monotonic() < deadline, run
         time.sleep(0.1)
 
 
@@ -393,6 +399,69 @@ def test_rule_failure_timeout_and_recovery(editor, captures, blocking_http_serve
     assert set(Snapshot.objects.filter(tags__name="reviewed")) == set(captures[1:])
 
 
+@pytest.mark.parametrize(
+    ("cleanup", "kind"),
+    [
+        (Process.cleanup_stale_running, "http_request"),
+        (Process.cleanup_orphaned_workers, "http_request"),
+        (Process.cleanup_orphaned_workers, "python"),
+    ],
+)
+def test_rule_worker_recovery(editor, captures, initialized_archive, blocking_http_server, cleanup, kind):
+    from archivebox.tests.conftest import run_archivebox_cmd
+
+    url = blocking_http_server.url
+    request = (
+        {"type": kind, "code": f"from urllib.request import urlopen; print(urlopen({url!r}).read())"}
+        if kind == "python"
+        else {"type": kind, "method": "GET", "endpoint": url}
+    )
+    hook = save_rule(
+        editor,
+        signal="CAPTURE_COMPLETED",
+        actions=[
+            {"type": "search", "query": "domain:castrio.me"},
+            request,
+        ],
+    )
+    # Let the initiating command exit while the worker is still serving the rule.
+    script = f"""
+from archivebox.api.models import Rule
+from archivebox.api.rule_runs import launch
+launch(Rule.objects.get(pk="{hook["id"]}"))
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive)
+    assert result.returncode == 0, result.stderr
+    assert blocking_http_server.request_started.wait(10)
+    job = runs().get()
+    child = job.proc
+    assert child and job.parent and not job.parent.is_running
+    action = records(Rule.objects.get(pk=hook["id"])).get()
+    assert action.parent_id == job.pk
+    cleanup()
+    job.refresh_from_db()
+    action.refresh_from_db()
+    assert job.status == action.status == "running"
+    if kind == "python":
+        assert action.proc and action.pid != job.pid
+        blocking_http_server.release_response.set()
+        assert wait_for_run(editor, job.pk)["succeeded"] == 1
+        action.refresh_from_db()
+        assert action.status == "exited" and action.exit_code == 0
+        return
+
+    child.kill()
+    child.wait(timeout=10)
+    assert blocking_http_server.request_peer_closed(10)
+    cleanup()
+    job.refresh_from_db()
+    action.refresh_from_db()
+    assert action.status == "exited" and action.exit_code == 1
+    assert job.stdout and json.loads(job.stdout)["rule_id"] == hook["id"]
+    assert job.status == "exited" and job.exit_code == 1 and job.ended_at and job.retry_at is None
+    assert wait_for_run(editor, job.pk, "failed")["error"] == "Worker exited before completion."
+
+
 def test_slow_and_invalid_search_do_not_apply_actions(editor, captures):
     invalid = webhook_input(
         signal="UPDATE",
@@ -427,7 +496,7 @@ def test_slow_and_invalid_search_do_not_apply_actions(editor, captures):
     assert broken.num_uses_failed and item.tags.get().name == "reviewed"
 
 
-def test_periodic_and_manual_tag_batches(editor, captures):
+def test_periodic_and_manual_tag_batches(editor, captures, initialized_archive):
     hook = save_rule(
         editor,
         signal="PERIODIC",
@@ -457,10 +526,21 @@ def test_periodic_and_manual_tag_batches(editor, captures):
             {"type": "remove_tags", "remove_tags": "REVIEW"},
         ],
     )
-    done = wait_for_run(editor, start_run(editor, remove))
+    process_id = start_run(editor, remove)
+    done = wait_for_run(editor, process_id)
     assert done["succeeded"] == len(papers)
     assert not Snapshot.objects.filter(tags__name="review").exists()
     assert set(Snapshot.objects.filter(tags__name="research")) == papers
+
+    # The saved command is visible to an operator. Replaying it in a new
+    # interpreter must never take ownership of the original worker's row.
+    job = runs().get(pk=process_id)
+    assert job.parent and job.parent.pid != job.pid and job.parent.machine_id == job.machine_id
+    replay = subprocess.run(job.cmd, cwd=initialized_archive, capture_output=True, timeout=30)
+    assert replay.returncode == 1 and b"Process does not belong to this rule run" in replay.stderr, replay.stderr
+    job.refresh_from_db()
+    assert job.status == "exited" and job.exit_code == 0 and job.ended_at and job.retry_at is None
+    assert json.loads(job.stdout) == {key: value for key, value in done.items() if key != "id"}
 
 
 def test_million_matches_pause_resume_and_cancel(editor, captures):

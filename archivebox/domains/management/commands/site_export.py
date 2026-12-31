@@ -46,12 +46,11 @@ class Command(BaseCommand):
 
         # Selection and permission checks can fail before the writer starts.
         # Advance the queue even when nobody is polling this child's status.
-        code = 1
+        from archivebox.services.process_service import ProcessService
+
         try:
-            self.export(process, options)
-            code = 0
+            ProcessService.run(process, lambda: self.export(process, options))
         finally:
-            process.mark_exited(exit_code=code)
             launch_next_export()
 
     def export(self, process, options):
@@ -113,6 +112,7 @@ class Command(BaseCommand):
                 attributes.update({"user.id": str(user.pk), "user.name": user.get_username()})
                 if getattr(user, "email", None):
                     attributes["user.email"] = cast(User, user).email
+
             with export_lock(), plugin_operation("site_export", normalize_runtime_config(settings.CONFIG), attributes=attributes):
                 # Bound the background worker itself, including blocked file I/O.
                 # Start after queue admission so waiting does not spend its budget.
@@ -144,6 +144,7 @@ class Command(BaseCommand):
                     progress=progress,
                     **({"previous": previous} if writer is export_snapshot_part else {}),
                 )
+
         except Exception as error:
             raise CommandError(str(error)) from error
         finally:

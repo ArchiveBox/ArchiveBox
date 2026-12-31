@@ -10,6 +10,32 @@ from archivebox.workers.models import RETRY_AT_MAX
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("bulk", [False, True])
+def test_crawl_cancellation_wakes_paused_children_without_rescheduling_due_ones(crawl, bulk):
+    from django.utils import timezone
+
+    paused, due = crawl.create_snapshots_from_urls()
+    assert paused.pause()
+    due.refresh_from_db()
+    deadline = due.retry_at
+    assert deadline <= timezone.now()
+    if bulk:
+        assert Crawl.objects.filter(pk=crawl.pk).seal() == 1
+    else:
+        crawl.cancel()
+
+    crawl.refresh_from_db()
+    paused.refresh_from_db()
+    due.refresh_from_db()
+    assert crawl.status == Crawl.StatusChoices.SEALED
+    assert paused.is_paused and paused.retry_at == crawl.retry_at
+    assert due.status == Snapshot.StatusChoices.QUEUED and due.retry_at == deadline
+    assert paused.reconcile_parent_lifecycle() is True
+    paused.refresh_from_db()
+    assert paused.is_paused and paused.retry_at == RETRY_AT_MAX
+
+
+@pytest.mark.django_db
 def test_cancel_never_started_snapshot_does_not_scan_archive_storage(admin_user):
     crawl = Crawl.objects.create(urls="https://archivebox.io/tests/cancel", created_by=admin_user)
     snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl)
@@ -64,7 +90,7 @@ def test_cancel_preserves_capture_cleanup_for_started_or_projected_rows(admin_us
 @pytest.mark.django_db
 def test_legacy_updated_timestamp_alone_is_not_a_capture(admin_user):
     from django.utils import timezone
-    from archivebox.workers.runner import run_snapshot_maintenance
+    from archivebox.services.snapshot_service import run_snapshot_maintenance
 
     crawl = Crawl.objects.create(urls="https://archivebox.io/", created_by=admin_user, status=Crawl.StatusChoices.SEALED, retry_at=None)
     # The 0.7 upgrade copied the bookmark's updated field into downloaded_at.

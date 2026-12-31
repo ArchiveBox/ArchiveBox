@@ -324,7 +324,7 @@ def test_live_background_add_survives_server_exit_and_foreground_run_reclaims(tm
 
 def test_runtime_stack_owner_prefers_newer_server_over_older_update(tmp_path, initialized_archive):
     from archivebox.machine.models import Machine
-    from archivebox.core.takeover_util import runtime_stack_owner
+    from archivebox.core.takeover_util import runtime_stack
 
     procs: list[ArchiveBoxCmdResult] = []
     try:
@@ -346,7 +346,7 @@ def test_runtime_stack_owner_prefers_newer_server_over_older_update(tmp_path, in
         from django.test.utils import CaptureQueriesContext
 
         with CaptureQueriesContext(connection) as queries:
-            owner = runtime_stack_owner(data_dir=tmp_path)
+            owner = runtime_stack(tmp_path).owner()
 
         assert owner is not None
         assert owner.process_type == Process.TypeChoices.SERVER
@@ -362,7 +362,7 @@ def test_runtime_stack_owner_prefers_newer_server_over_older_update(tmp_path, in
 
 def test_foreground_runner_owner_prefers_newer_server_over_update(tmp_path, initialized_archive):
     from archivebox.machine.models import Machine
-    from archivebox.core.takeover_util import foreground_runner_owner, runtime_stack_owner
+    from archivebox.core.takeover_util import foreground_runner, runtime_stack
 
     procs: list[ArchiveBoxCmdResult] = []
     try:
@@ -380,8 +380,8 @@ def test_foreground_runner_owner_prefers_newer_server_over_update(tmp_path, init
                 status=Process.StatusChoices.RUNNING,
             )
 
-        runtime_owner = runtime_stack_owner(data_dir=tmp_path)
-        runner_owner = foreground_runner_owner(data_dir=tmp_path)
+        runtime_owner = runtime_stack(tmp_path).owner()
+        runner_owner = foreground_runner(tmp_path).owner()
 
         assert runtime_owner is not None
         assert runtime_owner.process_type == Process.TypeChoices.SERVER
@@ -394,7 +394,7 @@ def test_foreground_runner_owner_prefers_newer_server_over_update(tmp_path, init
 
 def test_runtime_stack_owner_allows_top_level_runner_when_no_parent_command_exists(tmp_path, initialized_archive):
     from archivebox.machine.models import Machine
-    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE, runtime_stack_owner
+    from archivebox.core.takeover_util import RUNNER_ACTIVE_WORKER_TYPE, runtime_stack
 
     proc = _start_archivebox_shell(tmp_path)
     try:
@@ -408,7 +408,7 @@ def test_runtime_stack_owner_allows_top_level_runner_when_no_parent_command_exis
             status=Process.StatusChoices.RUNNING,
         )
 
-        owner = runtime_stack_owner(data_dir=tmp_path)
+        owner = runtime_stack(tmp_path).owner()
 
         assert owner is not None
         assert owner.id == runner_row.id

@@ -276,7 +276,8 @@ def main(args=None, prog_name=None):
             # Short commands can start a foreground-owned search daemon too.
             # Finish its cleanup before another CLI can borrow a dying stack.
             with redirect_stdout(sys.stderr):
-                supervisor_util.stop_own_supervisord_process()
+                for manager in supervisor_util.managers.values():
+                    manager.stop_own_supervisord_process()
 
 
 if __name__ == "__main__":

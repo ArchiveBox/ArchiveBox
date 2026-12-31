@@ -1,4 +1,4 @@
-{% extends 'django_key_value_editor/plugin_config_grid.html' %}
+{% extends 'django_abxconfig/plugin_config_grid.html' %}
 
 {% block preview %}
 {% include 'plugins/config_preview.html' %}
@@ -10,13 +10,10 @@
 {% endblock %}
 
 {% block fields %}
-{% if plugin.config_fields %}
-{% include 'plugins/config_field_sections.html' with fields=plugin.primary_fields %}
-{% if plugin.advanced_fields %}<details class="plugin-advanced"{% if not plugin.primary_fields %} open{% endif %}>
-    <summary>Advanced · {{ plugin.advanced_fields|length }}</summary>
-    {% include 'plugins/config_field_sections.html' with fields=plugin.advanced_fields %}
-</details>{% endif %}
-{% endif %}
+{% with section_template="plugins/config_field_sections.html" %}{{ block.super }}{% endwith %}
+{% endblock %}
+
+{% block links %}
 {% if plugin.required_binary_links %}
 <div class="plugin-config-uses">Uses {% for binary in plugin.required_binary_links %}<a href="{{ binary.url }}" target="_blank" rel="noopener"><code>{{ binary.name }}</code></a>{% if not forloop.last %}, {% endif %}{% endfor %}</div>
 {% endif %}

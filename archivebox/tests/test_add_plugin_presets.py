@@ -11,7 +11,7 @@ from archivebox.config.common import get_config
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Machine
 from archivebox.plugins.discovery import get_enabled_plugins
-from archivebox.plugins.selection import parse_plugin_selection
+from django_abx_plugins.selection import parse_plugin_selection
 
 
 @pytest.mark.django_db(transaction=True)

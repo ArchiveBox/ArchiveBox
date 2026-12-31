@@ -1435,7 +1435,7 @@ def capture_add(plan, plugin_names, source_url, *, tag="screenshot-gallery"):
     from archivebox.cli import main
 
     from archivebox.config.django import setup_django
-    from archivebox.core.shutdown_util import foreground_shutdown_signals
+    from django_supervisord_takeover.shutdown_util import foreground_shutdown_signals
 
     # A shared supervisor does not inherit a later CLI's execution flags.
     # This also applies to reused collections: their existing supervisor cannot

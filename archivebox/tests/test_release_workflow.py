@@ -391,7 +391,7 @@ def test_pr_image_exports_use_release_compression_and_size_budget():
 def test_docker_dependencies_use_proxy_only_on_trusted_pushes(workflow, job):
     steps = yaml.safe_load(workflow.read_text())["jobs"][job]["steps"]
     setup = next(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/setup-docker")
-    (proxy,) = [step for step in steps[:setup] if "/setup-archivebox-proxy@" in step.get("uses", "")]
+    (proxy,) = (step for step in steps[:setup] if "/setup-archivebox-proxy@" in step.get("uses", ""))
     # A manual Docker build may select any source SHA, including one with
     # modified local actions. Only the repository's own release branches qualify.
     assert proxy["if"] == (

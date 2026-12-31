@@ -7,7 +7,6 @@ from copy import copy
 from functools import reduce
 from itertools import islice
 from operator import and_
-from urllib.parse import quote
 
 from django.contrib import admin
 from django.contrib.admin.actions import delete_selected
@@ -43,7 +42,7 @@ from archivebox.misc.logging_util import printable_filesize
 from django_abx_search.pagination.paginators import AcceleratedPaginator, queryset_page
 from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon, get_plugin_name
 from archivebox.plugins.documentation import get_plugin_documentation
-from archivebox.plugins.views import LIVE_PLUGIN_BASE_URL
+from archivebox.plugins.views import get_plugin_admin_url
 
 
 def _get_replay_source_url(result: ArchiveResult) -> str:
@@ -72,22 +71,6 @@ def build_abx_dl_replay_command(result: ArchiveResult, config=None) -> str:
     if env_items:
         return f"cd {snapshot_dir}; env {env_items} {display_command}"
     return f"cd {snapshot_dir}; {display_command}"
-
-
-def get_plugin_admin_url(plugin_name: str) -> str:
-    from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR, USER_PLUGINS_DIR, iter_plugin_dirs
-
-    plugin_dir = next((path.resolve() for path in iter_plugin_dirs() if path.name == plugin_name), None)
-    if plugin_dir:
-        builtin_root = BUILTIN_PLUGINS_DIR.resolve()
-        if plugin_dir.is_relative_to(builtin_root):
-            return f"{LIVE_PLUGIN_BASE_URL}builtin.{quote(plugin_name)}/"
-
-        user_root = USER_PLUGINS_DIR.resolve()
-        if plugin_dir.is_relative_to(user_root):
-            return f"{LIVE_PLUGIN_BASE_URL}user.{quote(plugin_name)}/"
-
-    return f"{LIVE_PLUGIN_BASE_URL}builtin.{quote(plugin_name)}/"
 
 
 def get_process_link_label(process) -> str:

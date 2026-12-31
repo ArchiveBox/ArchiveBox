@@ -92,9 +92,10 @@ def process_stdin_records() -> int:
     from archivebox.core.models import Snapshot, ArchiveResult
     from archivebox.api.v1_core import _uuid_ref_query
     from archivebox.crawls.models import Crawl
-    from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
+    from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from archivebox.machine.models import Binary
-    from archivebox.workers.runner import run_binary, run_crawl
+    from archivebox.workers.runner import run_crawl
+    from archivebox.services.binary_service import run_binary
 
     records = list(read_stdin())
     is_tty = sys.stdout.isatty()
@@ -258,9 +259,9 @@ def run_runner(
     from django.db import OperationalError, connections
 
     from archivebox.config import CONSTANTS
-    from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
+    from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from archivebox.machine.models import Machine, Process
-    from archivebox.core.takeover_util import enter_single_runner_gate, standby_until_foreground_runner_needed
+    from archivebox.core.takeover_util import runner_gate, foreground_runner
     from archivebox.core.recovery_util import is_postgres_disconnect, recover_orchestrator_state
     from archivebox.workers.runner import run_pending_crawls
     from archivebox.crawls.locks import renew_queued_crawls
@@ -289,8 +290,8 @@ def run_runner(
         # on the normal runner path while preventing a server restart loop from
         # immediately stealing the single-runner gate back from the newer CLI.
         foreground_runner_command = root_command
-        standby_until_foreground_runner_needed(root_command, data_dir=CONSTANTS.DATA_DIR)
-    if not enter_single_runner_gate(current, data_dir=CONSTANTS.DATA_DIR):
+        foreground_runner().standby(root_command)
+    if not runner_gate().enter_single_runner_gate(current):
         current.mark_exited()
         return 0
 
@@ -342,7 +343,7 @@ def run_runner(
                         # failed too, or a peer may have retired our expired claim.
                         # Only clear this PID's claim and re-enter normal election.
                         Process.objects.filter(pk=current.pk).update(env=current.env, retry_at=None, ended_at=None, exit_code=None)
-                        if not enter_single_runner_gate(current, data_dir=CONSTANTS.DATA_DIR):
+                        if not runner_gate().enter_single_runner_gate(current):
                             break
                         recover_orchestrator_state(crawl_id=crawl_id)
                         reconnecting = False
@@ -437,7 +438,7 @@ def main(
     - --snapshot-id: Run one snapshot through its crawl only
     - --binary-id: Run one queued binary install directly on the bus
     """
-    from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
+    from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
 
     if daemon and not snapshot_id and not binary_id and not crawl_id:
         try:
@@ -459,7 +460,7 @@ def main(
 
         if binary_id:
             try:
-                from archivebox.workers.runner import run_binary
+                from archivebox.services.binary_service import run_binary
 
                 run_binary(binary_id)
                 sys.exit(0)
@@ -488,9 +489,8 @@ def main(
 
 
 def run_snapshot_worker(snapshot_id: str, *, daemon: bool = False) -> int:
-    from archivebox.config import CONSTANTS
-    from archivebox.core.takeover_util import enter_single_runner_gate
-    from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
+    from archivebox.core.takeover_util import runner_gate
+    from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from archivebox.machine.models import Process
     from archivebox.core.models import Snapshot
     from archivebox.workers.runner import run_due_snapshot
@@ -498,7 +498,7 @@ def run_snapshot_worker(snapshot_id: str, *, daemon: bool = False) -> int:
     from django.utils import timezone
 
     current = Process.current()
-    if not enter_single_runner_gate(current, data_dir=CONSTANTS.DATA_DIR):
+    if not runner_gate().enter_single_runner_gate(current):
         current.mark_exited()
         return 0
 

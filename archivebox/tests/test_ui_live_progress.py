@@ -759,7 +759,9 @@ print(local)
                 with page.expect_response(lambda response: urlsplit(response.url).path == "/progress.json"):
                     settings.click()
                 expect(persona).to_be_visible()
-                expect(header.locator('.crawl-badges > [title="Edit persona config"] + [aria-label="URLs"] + [href$="#id_tags_editor"]')).to_have_count(1)
+                expect(
+                    header.locator('.crawl-badges > [title="Edit persona config"] + [aria-label="URLs"] + [href$="#id_tags_editor"]'),
+                ).to_have_count(1)
                 expect(header.locator('[title^="Average "]')).to_have_count(0)
                 expect(persona).to_have_attribute("href", f"/admin/personas/persona/{crawl.persona_id}/change/")
                 settings.press("Enter")

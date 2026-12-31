@@ -51,12 +51,10 @@ from django.views.generic.list import ListView
 
 from archivebox.config import CONSTANTS, CONSTANTS_CONFIG, VERSION
 from archivebox.config.common import (
-    PLUGIN_CONFIG_SCHEMAS,
+    AllCapturePluginsDisabledError,
     SENSITIVE_CONFIG_VALUE_REDACTED,
     UI_MANAGED_CONFIG_KEYS,
     _config_source_inputs,
-    _plugin_config_properties,
-    _plugin_enabled_input_names,
     find_config_default,
     find_config_section,
     find_config_source,
@@ -119,6 +117,7 @@ from archivebox.misc.util import (
     without_fragment,
 )
 from archivebox.plugins.discovery import (
+    plugins,
     discover_plugin_configs,
     get_plugin_default_output_path,
     get_screenshot_filenames,
@@ -132,7 +131,6 @@ from archivebox.plugins.discovery import (
     get_saved_page_roots,
 )
 from archivebox.plugins.forms import build_required_binary_url_lookup, get_plugin_config_binary_urls
-from archivebox.plugins.selection import AllCapturePluginsDisabledError
 from archivebox.personas.models import Persona
 from archivebox.plugins.views import get_config_definition_link
 from archivebox.progressmonitor.views import live_progress_view
@@ -2791,7 +2789,7 @@ class AddView(UserPassesTestMixin, FormView):
                 host_config_keys()
                 | UI_MANAGED_CONFIG_KEYS
                 | {"DEFAULT_URL_DENYLIST", "CRAWL_AFFINITY"}
-                | {name.upper() for key, names in _plugin_enabled_input_names() if key in picker_flags for name in names}
+                | {name.upper() for key, names in plugins.enabled_input_names if key in picker_flags for name in names}
             )
             raw_config = redact_sensitive_config(
                 {key: value for key, value in (persona.config or {}).items() if key.upper() not in excluded_keys},
@@ -2901,7 +2899,7 @@ class AddView(UserPassesTestMixin, FormView):
 
     def _create_crawl_from_form(self, form, *, created_by_id=None, anonymous=False) -> Crawl:
         from archivebox.cli.archivebox_add import add, http_add_label
-        from archivebox.plugins.selection import format_plugin_selection
+        from django_abx_plugins.selection import format_plugin_selection
 
         urls_input = form.cleaned_data["url"]
         urls = urls_input
@@ -3302,7 +3300,7 @@ def live_config_value_view(request: HttpRequest, key: str, **kwargs) -> ItemCont
 
     # Default value
     default_val = find_config_default(key)
-    if key in _plugin_config_properties(PLUGIN_CONFIG_SCHEMAS):
+    if key in plugins.properties:
         sources_info.append(("Plugin Default", default_val, "light-dark(gray, var(--muted))"))
     elif default_val:
         sources_info.append(("Default", default_val, "light-dark(gray, var(--muted))"))

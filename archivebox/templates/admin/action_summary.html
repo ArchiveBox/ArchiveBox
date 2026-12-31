@@ -6,7 +6,7 @@
     {% with total_label="tag" %}{{ block.super }}{% endwith %}
   {% else %}{{ block.super }}{% endif %}
 {% endblock %}
-{% block summary_attrs %} data-select-all-param="_archivebox_select_all" data-preserve-params="o ot viewer sidebar sidebar_sort search_mode"{% endblock %}
+{% block summary_attrs %} data-select-all-param="_archivebox_select_all" data-preserve-params="o ot viewer sidebar sidebar_sort search_mode"{% endblock %}{# codespell:ignore ot #}
 {% block selection_menu %}
   {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
   {% include "django_abx_search/change_list/selection_menu.html" with prefix="snapshot" menu_class="folder-menu" %}

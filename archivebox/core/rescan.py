@@ -23,11 +23,12 @@ from django.db import IntegrityError, transaction
 from rich import print
 
 from archivebox.config import CONSTANTS
-from archivebox.config.common import SENSITIVE_CONFIG_VALUE_REDACTED
+from archivebox.config.common import ArchiveBoxBaseConfig, SENSITIVE_CONFIG_VALUE_REDACTED, normalize_runtime_config
 from archivebox.core.models import ArchiveResult, Snapshot, SnapshotMigrationError
 from archivebox.crawls.models import Crawl
 from django_model_workers.scanner import Scanner
 from archivebox.machine.models import Process
+from archivebox.plugins.discovery import current_process_attributes, plugin_operation
 from archivebox.storage.backends import close_thread_storage
 from archivebox.storage.cleanup import DELETED_AT, read_deletion_marker, destination
 from archivebox.workers.resource_admission import resource_admission
@@ -183,7 +184,12 @@ def _marked_deleted(directory, snapshot, remote=None, *, collect=False, leftover
         if not leftovers and state is not None:
             state.get("expired", {}).pop(directory.name, None)
     elif snapshot and directory == snapshot.get_storage_path_for_version(Snapshot._fs_current_version()):
-        Snapshot.settled().filter(pk=snapshot.pk, crawl_id=snapshot.crawl_id, modified_at__lte=when, crawl__status="sealed").request_delete()
+        Snapshot.settled().filter(
+            pk=snapshot.pk,
+            crawl_id=snapshot.crawl_id,
+            modified_at__lte=when,
+            crawl__status="sealed",
+        ).request_delete()
     return True
 
 
@@ -1298,7 +1304,7 @@ def _previous_jobs(ids):
     return Process.objects.archive_jobs(job_queue.worker_types(scanned=True)).filter(pk__in=ids).values("status", "exit_code")
 
 
-continuous_rescan = Scanner(
+continuous_rescan = Scanner[ArchiveBoxBaseConfig](
     lambda: CONSTANTS.CACHE_DIR / "storage" / "rescan.json",
     _scans,
     interval=SCAN_INTERVAL,
@@ -1311,6 +1317,11 @@ continuous_rescan = Scanner(
     recent=scan_plugins,
     recent_key="plugins",
     close=close_thread_storage,
+    operation=lambda config: plugin_operation(
+        "archivebox.core.rescan.continuous_rescan",
+        normalize_runtime_config(config),
+        attributes=current_process_attributes(),
+    ),
     name="snapshot-rescan",
     logger=logger,
 )

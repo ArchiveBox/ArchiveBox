@@ -47,7 +47,7 @@ from archivebox.plugins.discovery import (
     get_snapshot_role_outputs,
     get_snapshot_role_result,
 )
-from archivebox.plugins.selection import parse_plugin_selection
+from django_abx_plugins.selection import parse_plugin_selection
 from archivebox.progressmonitor.collection import NAVIGATION_ERROR, rate_limit_until, snapshot_retry_history
 from archivebox.workers.models import RETRY_AT_MAX
 

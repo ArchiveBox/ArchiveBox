@@ -128,7 +128,7 @@ def add(
     from archivebox.personas.models import Persona
     from archivebox.misc.logging_util import printable_filesize
     from archivebox.misc.system import get_dir_size
-    from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
+    from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from django.utils import timezone
 
     from archivebox.core.models import Folder, Snapshot
@@ -157,13 +157,13 @@ def add(
     command = None
     if not bg and not index_only:
         from archivebox.machine.models import Process
-        from archivebox.core.takeover_util import current_command
+        from archivebox.core.takeover_util import foreground_runner
         from archivebox.crawls.affinity import matches_current_machine
 
         # This foreground reservation is itself a claim. Leave it to a peer
         # if we cannot run the crawl, or the local supervisor will loop forever.
         if matches_current_machine(config_overrides.get("CRAWL_AFFINITY", effective_persona_config.CRAWL_AFFINITY)):
-            command = current_command(Process.TypeChoices.ADD, data_dir=CONSTANTS.DATA_DIR)
+            command = foreground_runner().current_command(Process.TypeChoices.ADD)
         else:
             bg = True
 
@@ -282,13 +282,9 @@ def add(
         print("[green]\\[*] Starting crawl runner to process crawl...[/green]")
         from django.db import DatabaseError
 
-        from archivebox.core.takeover_util import (
-            command_owns_foreground_runner,
-            foreground_runner_owner,
-            standby_until_foreground_runner_needed,
-        )
+        from archivebox.core.takeover_util import foreground_runner
         from archivebox.workers.models import RETRY_AT_MAX
-        from archivebox.workers.supervisord_util import get_existing_supervisord_process, run_runner_worker, stop_own_supervisord_process
+        from archivebox.workers.supervisord_util import supervisord, run_runner_worker
 
         assert command is not None
         exit_code = 0
@@ -304,7 +300,7 @@ def add(
 
         def takeover_in_progress() -> bool:
             try:
-                owner = foreground_runner_owner(data_dir=CONSTANTS.DATA_DIR)
+                owner = foreground_runner().owner()
             except DatabaseError:
                 # Keep the original disconnect traceback unless the new owner is known.
                 return False
@@ -320,11 +316,7 @@ def add(
                     foreground_parent_watchdog(),
                 ):
                     while True:
-                        standby = standby_until_foreground_runner_needed(
-                            command,
-                            data_dir=CONSTANTS.DATA_DIR,
-                            work_is_complete=crawl_is_complete,
-                        )
+                        standby = foreground_runner().standby(command, work_is_complete=crawl_is_complete)
                         if standby["work_completed"]:
                             break
                         exit_code = run_runner_worker(
@@ -343,12 +335,12 @@ def add(
                         # this add's crawl is still runnable. Keep the add
                         # process alive so it can re-enter the normal
                         # foreground-runner ownership loop and finish its crawl.
-                        supervisor_gone = exit_code == 1 and get_existing_supervisord_process(quiet=True) is None
+                        supervisor_gone = exit_code == 1 and supervisord().get_existing_supervisord_process(quiet=True) is None
                         if crawl.status in crawl.RUNNABLE_STATES and (exit_code in (0, 130, 143) or supervisor_gone):
                             continue
                         if exit_code == 0:
                             break
-                        if not command_owns_foreground_runner(command, data_dir=CONSTANTS.DATA_DIR):
+                        if not foreground_runner().owns(command):
                             continue
                         raise SystemExit(exit_code)
             except KeyboardInterrupt:
@@ -359,7 +351,7 @@ def add(
                 raise SystemExit(exit_code)
         finally:
             command.mark_exited(exit_code=exit_code)
-            stop_own_supervisord_process()
+            supervisord().stop_own_supervisord_process()
 
         # Print summary for foreground runs
         try:
@@ -477,7 +469,7 @@ def add(
 def main(**kwargs):
     """Add a new URL or list of URLs to your archive"""
 
-    from archivebox.core.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
+    from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
 
     with foreground_shutdown_signals(), foreground_parent_watchdog():
         raw_urls = kwargs.pop("urls")

@@ -1,6 +1,6 @@
 [project]
 name = "archivebox"
-version = "1.0.0rc221"
+version = "1.0.0rc228"
 requires-python = ">=3.13"
 description = "Self-hosted internet archiving solution."
 authors = [{name = "Nick Sweeting", email = "pyproject.toml@archivebox.io"}]
@@ -41,25 +41,27 @@ dependencies = [
     ### Django libraries
     "setuptools>=84.1.0",   # for: django 5 on python >=3.12, distutils is no longer in stdlib but django 5.1 expects distutils (TODO: check if this can be removed eventually)
     "django>=6.1.4",
-    "django-abxbus @ https://github.com/ArchiveBox/django-abxbus/archive/67685b4a4693bcdfb613c99cf52f65061cb951da.tar.gz",
+    "django-abxbus @ https://github.com/ArchiveBox/django-abxbus/archive/9e9742b049a60e0bf12cdd73eac154bd0292aaa3.tar.gz",
+    "django-abxconfig @ https://github.com/ArchiveBox/django-abxconfig/archive/2c405b36774cf5d840c63f25007d33e0db6c682e.tar.gz",
+    "django-abx-plugins @ https://github.com/ArchiveBox/django-abx-plugins/archive/b711b22a3a7f57e068a78a06e1e1db36d8347a70.tar.gz",
     "django-admin-change-form @ https://github.com/ArchiveBox/django-admin-change-form/archive/f8cbf7d9d24f3a400583bf177d206a391dc066d4.tar.gz",
-    "django-abx-search @ https://github.com/ArchiveBox/django-abx-search/archive/5a6cef1b5844837fda698c2411a9c690531b0f29.tar.gz",
+    "django-abx-search @ https://github.com/ArchiveBox/django-abx-search/archive/b94b756ec83d25cd04033dd06282335f25c68fab.tar.gz",
     "django-admin-timing @ https://github.com/ArchiveBox/django-admin-timing/archive/f0298ed81dc3d59cc8092ae710fd697056bcb3ca.tar.gz",
     "django-compact-uuid @ https://github.com/ArchiveBox/django-compact-uuid/archive/00706dfe613f2634c6377d415f2df3045992efc7.tar.gz",
     "django-folder-sidebar @ https://github.com/ArchiveBox/django-folder-sidebar/archive/4fe8e7cc1086b5c5d55b84c7cea5883cc0a1be07.tar.gz",
     "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/b833afd48ed41b3c23f071d4c8c272f000f5b70c.tar.gz",
     "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/2520691ab70dada86807ca78cf37b7737038c743.tar.gz",
-    "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/13b55221f45325c4c9cde5685916252a759f8057.tar.gz",
+    "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/a581aef2e06b933ad6bc39d292a920c79ac5167b.tar.gz",
     "django-migration-live-progress @ https://github.com/ArchiveBox/django-migration-live-progress/archive/79efb41821b0f1490606f0b70f50793745828d54.tar.gz",
-    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/0f1926c2c73f20f50ec12616d6dae2d9a540da6d.tar.gz",
+    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/ed27a07f38a022c94cbb41c144c0c66f90edecef.tar.gz",
     "django-permission-grid @ https://github.com/ArchiveBox/django-permission-grid/archive/7846656b45eadf1fbbd61b48488a96fb59c303fa.tar.gz",
     "django-record-picker>=0.1.0",
     "django-rules-engine @ https://github.com/ArchiveBox/django-rules-engine/archive/89f8b89280bfed8b91011e0f8ba5bea4437c1187.tar.gz",
     "django-schedule-presets @ https://github.com/ArchiveBox/django-schedule-presets/archive/e69cd5f3eb8dbbaa18c996cb63789c3dd62487b7.tar.gz",
-    "django-smart-folders @ https://github.com/ArchiveBox/django-smart-folders/archive/f164799039113f52d2160846507bf93cd72ed8ed.tar.gz",
+    "django-smart-folders @ https://github.com/ArchiveBox/django-smart-folders/archive/9c2d4a4b5617b90a93f8da0c895c7750f61610f9.tar.gz",
     "django-sqlite-backend @ https://github.com/ArchiveBox/django-sqlite-backend/archive/16ba3cacac6728ea23af22e5a64c14ff45c11808.tar.gz",
     "django-streaming-zip @ https://github.com/ArchiveBox/django-streaming-zip/archive/f3ff770966ae818646717deacb8d799a8f25cafc.tar.gz",
-    "django-supervisord-takeover @ https://github.com/ArchiveBox/django-supervisord-takeover/archive/8fae262cc1267a1a3437035a6dec8f51f0009d6f.tar.gz",
+    "django-supervisord-takeover @ https://github.com/ArchiveBox/django-supervisord-takeover/archive/90177bc7b74888bb74e29fe25a874c9ccaa48104.tar.gz",
     "django-tag-editor @ https://github.com/ArchiveBox/django-tag-editor/archive/659ecf9bb438a334b5c2cfda3df9627cdc8821e2.tar.gz",
     "django-template-streaming @ https://github.com/ArchiveBox/django-template-streaming/archive/a61650b3937f97703941ddaadbbebd62f311232e.tar.gz",
     "django-url-rules @ https://github.com/ArchiveBox/django-url-rules/archive/67c3761eb6a6694cb539cff76e7bca1c9a3db745.tar.gz",
@@ -472,7 +474,7 @@ Donate = "https://github.com/ArchiveBox/ArchiveBox/wiki/Donations"
 
 
 [tool.bumpver]
-current_version = "v1.0.0rc221"
+current_version = "v1.0.0rc228"
 version_pattern = "vMAJOR.MINOR.PATCH[PYTAGNUM]"
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"

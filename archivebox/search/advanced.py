@@ -14,7 +14,7 @@ from django.db.models.lookups import Exact, IRegex, Regex
 
 from archivebox.core.models import ArchiveResult, Snapshot
 from django_rules_engine import RuleQuery as ModelQuery, clean_field_value
-from django_abx_search.language import leaves, parse, sql_bounds
+from django_abx_search.language import leaves, parse, sql_bounds, substring
 from django_abx_search.language.search import SQLSearch
 from django_smart_folders.models import NEGATIVE_LOOKUPS, OPERATORS
 from archivebox.core.smart_folders import RuleQuery
@@ -160,14 +160,16 @@ def regex_term(field, lookup, text, db):
     return Q(Exists(Snapshot.objects.filter(pk=OuterRef("pk")).filter(test)))
 
 
-def advanced_term(rules, field, lookup, text, stack, db):
+def advanced_term(rules, field, lookup, term, stack, db):
+    text = term.value
     # A plugin's top-level output_json key can be searched directly, e.g.
     # headers__status:429. Keep real Snapshot fields and their lookups first.
     plugin, _, key = field.partition("__")
     if plugin not in RuleQuery.model_fields() and plugin in get_plugin_catalog():
         if not key:
             column = Cast(KT(f"output_json__{lookup}"), models.TextField())
-            return result_predicate({"plugin": plugin}, Exact(column, Value(text)), db)
+            predicate = substring(column, term) if term.lookup else Exact(column, Value(text))
+            return result_predicate({"plugin": plugin}, predicate, db)
         if lookup in REGEX_LOOKUPS and "__" not in key:
             field = f"archiveresult__{plugin}__output_json__{key}"
     if lookup in REGEX_LOOKUPS:
@@ -177,16 +179,25 @@ def advanced_term(rules, field, lookup, text, stack, db):
     if not spec or lookup not in spec["operators"]:
         raise ValidationError("Choose a supported model field and comparison.")
     value = field_value(spec, lookup, text)
-    if not filters:
-        return rules.compile({"field": field, "lookup": lookup, "value": value}, stack)
+    # Validate the requested comparison before narrowing it. Related rows
+    # still need the same EXISTS boundary, especially for negative matches.
+    negative = lookup in NEGATIVE_LOOKUPS
+    lookup = term.comparison(NEGATIVE_LOOKUPS.get(lookup, lookup), insensitive=field == "domain")
+    if not filters and lookup not in {"startswith", "endswith"}:
+        predicate = rules.compile_field(field, lookup, value, stack=stack)
+        return ~predicate if negative else predicate
 
     # Scope and comparison must hold on one result, even when two hooks for
     # the same plugin have different statuses. Keep negation outside EXISTS
     # just like the unscoped multi-valued relationship in Smart Folders.
-    negative = lookup in NEGATIVE_LOOKUPS
-    lookup, value = clean_field_value(RuleQuery.model_fields()[field][0], spec, NEGATIVE_LOOKUPS.get(lookup, lookup), value)
-    path = field.removeprefix("archiveresult__")
-    predicate = result_predicate(filters, Q(**{f"{path}__{lookup}": value}), db, path=path)
+    model_field, multi = rules.fields[field]
+    lookup, value = clean_field_value(model_field, spec, lookup, value)
+    path = field.removeprefix("archiveresult__") if filters else field
+    predicate = substring(path, term) if lookup in {"startswith", "endswith"} else Q(**{f"{path}__{lookup}": value})
+    if filters:
+        predicate = result_predicate(filters, predicate, db, path=path)
+    elif multi:
+        predicate = Q(Exists(Snapshot.objects.filter(pk=OuterRef("pk")).filter(predicate)))
     return ~predicate if negative else predicate
 
 
@@ -235,5 +246,10 @@ def result_query(query):
             continue
         if lookup not in spec["operators"]:
             raise ValidationError(f"Unsupported comparison for {field}: {lookup}")
-        predicates[term] = rules.compile_field(field, lookup, field_value(spec, lookup, term.value))
+        value = field_value(spec, lookup, term.value)
+        if term.lookup and spec["type"] == "text" and (lookup in {"icontains", "not_contains"} or field == term.field):
+            predicate = substring(field, term)
+            predicates[term] = ~predicate if lookup == "not_contains" else predicate
+        else:
+            predicates[term] = rules.compile_field(field, lookup, value)
     return sql_bounds(tree, predicates)[0]

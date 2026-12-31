@@ -458,7 +458,7 @@ def test_replay_finds_url_aliases_that_keep_escapes(client, saved_site, initiali
         "lib/a%7Cb.gif": "lib/a%7Cb.gif",
         "lib/a%20b.gif": "lib/a%20b.gif",
         "lib/%C3%A9.gif": "lib/%C3%A9.gif",
-        "Caf%C3%A9%28USDA%29.gif": "Caf%C3%A9%28USDA%29.gif",
+        "Caf%C3%A9%28USDA%29.gif": "Caf%C3%A9%28USDA%29.gif",  # codespell:ignore caf
         "lib/%c3%a9%20%28%2a%29.gif": "lib/%c3%a9%20%28%2a%29.gif",
         "callback%3A6761": "callback:6761",
         "w%2Ax.gif": "w*x.gif",

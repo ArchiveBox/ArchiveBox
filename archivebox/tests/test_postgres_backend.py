@@ -1253,13 +1253,13 @@ with crawl_lifecycle_lock(str(Crawl.objects.order_by("pk").first().pk)) as claim
     # a peer must leave the resumed crawl for its original machine.
     paused = """
 from archivebox.config import CONSTANTS
-from archivebox.core.takeover_util import enter_single_runner_gate
+from archivebox.core.takeover_util import runner_gate
 from archivebox.crawls.locks import crawl_lifecycle_lock
 from archivebox.crawls.models import Crawl
 from archivebox.core.models import Snapshot
 from archivebox.machine.models import Process
 runner = Process.current()
-assert enter_single_runner_gate(runner, data_dir=CONSTANTS.DATA_DIR)
+assert runner_gate().enter_single_runner_gate(runner)
 crawl = Crawl.objects.create(urls='https://www.postgresql.org/docs/17/sql-select.html', status='started')
 with crawl_lifecycle_lock(str(crawl.pk)) as claimed:
     assert claimed
@@ -1742,20 +1742,26 @@ from archivebox.machine.models import Process
 from django.contrib.auth import get_user_model
 Process.current()
 """
-    submit = common + """
+    submit = (
+        common
+        + """
 with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
     crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/", status="sealed")
     owner = get_user_model().objects.create_user(username="archivebox")
     job = enqueue_crawl_owner_transfer(crawl, owner.pk)
     assert job_queue.pending().get().pk == job.pk
 """
+    )
     run_archivebox_cmd(["manage", "shell", "-c", submit], cwd=web[0], env=web[1], check=True)
-    dispatch = common + """
+    dispatch = (
+        common
+        + """
 assert not Process.objects.archive_jobs([TRANSFER_WORKER_TYPE]).exists()
 assert job_queue.pending().get().worker_type == TRANSFER_WORKER_TYPE
 with override_settings(STORAGES={"default": settings.STORAGES["default"]}):
     assert not job_queue.pending().exists()
 """
+    )
     run_archivebox_cmd(["manage", "shell", "-c", dispatch], cwd=worker[0], env=worker[1], check=True)
 
 
@@ -2131,7 +2137,7 @@ remote = bucket / snapshot.output_dir.relative_to(storage.location)
         capture
         + """
 from archivebox.services.process_service import ProcessService
-from archivebox.workers.runner import create_bus
+from archivebox.services import create_bus
 service = ProcessService(create_bus(name="crawl_config"))
 service.record_crawl_config(Machine.current(), None, snapshot.crawl)
 config_id, _ = service.split_env({"PATH": "/bin"})
@@ -2375,7 +2381,7 @@ from archivebox.machine.models import Machine, Process
 from archivebox.services.process_service import ProcessService
 from archivebox.storage.backends import archive_storage
 from archivebox.storage.workers import checkpoint_path, reconcile
-from archivebox.workers.runner import create_bus
+from archivebox.services import create_bus
 
 storage = archive_storage()
 crawl = Crawl.objects.get()
@@ -2538,8 +2544,7 @@ def test_independent_sonic_indexes_follow_the_same_collection(
         _run_archivebox_manage_shell(
             server.data_dir,
             server.env,
-            "from archivebox.workers.supervisord_util import get_existing_supervisord_process;"
-            "s = get_existing_supervisord_process();" + action,
+            "from archivebox.workers.supervisord_util import supervisord;s = supervisord().get_existing_supervisord_process();" + action,
         )
 
     supervisor("assert s.stopProcess('worker_sonic', True)")

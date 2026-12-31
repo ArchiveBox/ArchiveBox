@@ -142,7 +142,13 @@ def test_compact_progress_header_reveals_overflow_on_expand(admin_user, snapshot
     Snapshot.objects.create(crawl=snapshot.crawl, url="https://news.ycombinator.com/", status="queued")
     saved = Snapshot.objects.create(crawl=snapshot.crawl, url="https://archivebox.io/", status="sealed", downloaded_at=now)
     ArchiveResult.objects.create(
-        snapshot=saved, plugin="dom", hook_name="on_Snapshot__51_dom", status="succeeded", output_size=500, start_ts=now, end_ts=now
+        snapshot=saved,
+        plugin="dom",
+        hook_name="on_Snapshot__51_dom",
+        status="succeeded",
+        output_size=500,
+        start_ts=now,
+        end_ts=now,
     )
     for node in (machine, _create_machine(), _create_machine()):
         Machine.objects.filter(pk=node.pk).update(

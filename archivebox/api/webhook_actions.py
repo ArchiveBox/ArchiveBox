@@ -20,7 +20,7 @@ from signal_webhooks.utils import truncate
 
 from archivebox.config.common import ArchiveBoxConfig, config_field_metadata, get_config
 from archivebox.plugins.discovery import get_enabled_plugins, get_plugin_catalog
-from archivebox.plugins.selection import format_plugin_selection, parse_plugin_selection
+from django_abx_plugins.selection import format_plugin_selection, parse_plugin_selection
 
 logger = logging.getLogger(__name__)
 

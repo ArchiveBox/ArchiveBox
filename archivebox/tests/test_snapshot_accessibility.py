@@ -78,7 +78,11 @@ def test_article_card_selects_saved_header(client, snapshot, reader):
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     result = save_output(
-        snapshot, reader, "content.html", (Path(__file__).parent / "fixtures/crontab-resources/page.html").read_bytes(), "text/html"
+        snapshot,
+        reader,
+        "content.html",
+        (Path(__file__).parent / "fixtures/crontab-resources/page.html").read_bytes(),
+        "text/html",
     )
     assert not detail(client, snapshot).xpath('//*[@id="snapshot-article"]')
     save_output(

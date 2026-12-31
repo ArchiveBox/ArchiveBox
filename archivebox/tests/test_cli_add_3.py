@@ -247,10 +247,10 @@ def test_add_summary_points_to_snapshot_outputs(initialized_archive):
 
 
 def test_initial_crawl_creation_does_not_warn_as_an_outside_runner_update(initialized_archive, caplog):
-    from archivebox.core.takeover_util import current_command
+    from archivebox.core.takeover_util import foreground_runner
 
     with use_archivebox_db(initialized_archive):
-        command = current_command(Process.TypeChoices.ADD, data_dir=initialized_archive)
+        command = foreground_runner(initialized_archive).current_command(Process.TypeChoices.ADD)
         caplog.clear()
         with caplog.at_level("WARNING", logger="archivebox.workers.models"):
             crawl = Crawl.objects.create(urls="https://example.com", status=Crawl.StatusChoices.QUEUED)

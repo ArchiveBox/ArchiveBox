@@ -6,8 +6,8 @@ import textwrap
 
 import pytest
 
-from archivebox.core.shutdown_util import foreground_shutdown_signals
-from archivebox.core.shutdown_util import raise_if_shutdown_requested
+from django_supervisord_takeover.shutdown_util import foreground_shutdown_signals
+from django_supervisord_takeover.shutdown_util import raise_if_shutdown_requested
 from archivebox.misc.checks import _migration_interrupt_message
 from archivebox.misc.checks import is_archivebox_source_root
 

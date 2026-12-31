@@ -368,7 +368,10 @@ def index(request):
                 "result_list": domains,
                 "result_count": domain_total if domain_total is not None else len(domains),
                 "display_result_count": domain_total if domain_total is not None else len(domains),
-                "result_count_exact": domain_total is not None,
+                # The first page without a next cursor gives an exact count
+                # of matching domains without a second scan of the collection.
+                "result_count_exact": domain_total is not None
+                or (fragment and not parent and not request.GET.get("cursor") and not next_url),
                 "full_result_count": domain_total,
                 "search_fields": ["domain"],
                 "search_placeholder": "Search domains...",

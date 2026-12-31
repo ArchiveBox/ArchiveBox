@@ -28,7 +28,12 @@ async def serve_frames(crawl_id, previews, tmp_dir):
 
     import psycopg
     from psycopg import sql
-    from archivebox.plugins.discovery import get_plugin_default_output_path, get_plugin_name, get_screenshot_filenames, get_snapshot_role_names
+    from archivebox.plugins.discovery import (
+        get_plugin_default_output_path,
+        get_plugin_name,
+        get_screenshot_filenames,
+        get_snapshot_role_names,
+    )
 
     # The transport takes a filename only. Resolve it locally from the
     # registered providers and never open an arbitrary path from the request.

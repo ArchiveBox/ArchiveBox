@@ -204,6 +204,7 @@ def test_seal_snapshot_pauses_queued_descendants_at_limit(limit, admin_client):
     from archivebox.core.models import Snapshot
     from archivebox.progressmonitor.collection import crawl_summary
     from archivebox.services.snapshot_service import SnapshotService
+    from archivebox.plugins.discovery import get_plugin_catalog
     from abx_dl.events import SnapshotCleanupEvent, SnapshotCompletedEvent, SnapshotEvent
     from abx_dl.orchestrator import create_bus
 
@@ -235,7 +236,7 @@ def test_seal_snapshot_pauses_queued_descendants_at_limit(limit, admin_client):
     async def emit_events() -> None:
         bus = create_bus(name=f"test_snapshot_limit_cancel_{str(crawl.id).replace('-', '_')}")
         try:
-            service = SnapshotService(bus, crawl_id=str(crawl.id))
+            service = SnapshotService(bus, crawl_id=str(crawl.id), catalog=get_plugin_catalog())
             bus.on(SnapshotCleanupEvent, service.on_SnapshotCleanupEvent)
             attempt = await run_event_now(bus.emit(SnapshotEvent(url=root.url, snapshot_id=str(root.id), output_dir=root_output_dir)))
             # Cleanup publishes files and discovered URLs before completion

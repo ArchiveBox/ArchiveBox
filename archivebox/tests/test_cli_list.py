@@ -351,6 +351,51 @@ def test_list_allows_sort_with_limit(initialized_archive):
     assert len(rows) == 2
 
 
+def test_filter_by_several_tags_selects_each_snapshot_once(initialized_archive):
+    """A snapshot with more than one of the requested tags must not be repeated or use up --limit."""
+    env = cli_env(disable_extractors=True)
+    tags_by_url = {
+        "https://docs.python.org/3/library/json.html": "python,docs",
+        "https://docs.python.org/3/library/csv.html": "python",
+        "https://www.sqlite.org/lang.html": "docs",
+        "https://news.ycombinator.com/": "news",
+    }
+    for url, tags in tags_by_url.items():
+        run_archivebox_cmd(["snapshot", "create", f"--tag={tags}", url], cwd=initialized_archive, env=env, check=True)
+
+    by_tag = ["--filter-type=tag", "python", "docs"]
+    matching = [url for url in sorted(tags_by_url) if url != "https://news.ycombinator.com/"]
+    for limit in ([], ["--limit=3"]):
+        result = run_archivebox_cmd(["list", "--sort=url", "--csv=url", *limit, *by_tag], cwd=initialized_archive, env=env, check=True)
+        assert result.stdout.splitlines() == matching
+        assert "Listed 3 snapshots" in result.stderr
+
+    for sort in ("tags__name", "-tags__name"):
+        result = run_archivebox_cmd(
+            ["list", f"--sort={sort}", "--csv=url", "--limit=3", *by_tag],
+            cwd=initialized_archive,
+            env=env,
+            check=True,
+        )
+        assert sorted(result.stdout.splitlines()) == matching
+
+    result = run_archivebox_cmd(["remove", *by_tag], input="n\n", cwd=initialized_archive, env=env)
+    assert result.returncode == 0, result.stderr
+    assert "Found 3 matching URLs to remove" in result.stdout + result.stderr
+
+
+def test_sorting_by_tag_ignores_unrequested_tags(initialized_archive):
+    """Tags that were not asked for must not repeat a snapshot and use up --limit."""
+    env = cli_env(disable_extractors=True)
+    sqlite_url, ruby_url = "https://www.sqlite.org/json1.html", "https://docs.ruby-lang.org/en/master/"
+    for url, tags in ((sqlite_url, "docs,ai,api"), (ruby_url, "ruby")):
+        run_archivebox_cmd(["snapshot", "create", f"--tag={tags}", url], cwd=initialized_archive, env=env, check=True)
+
+    args = ["list", "--filter-type=tag", "docs", "ruby", "--sort=tags__name", "--limit=2", "--csv=url"]
+    result = run_archivebox_cmd(args, cwd=initialized_archive, env=env, check=True)
+    assert result.stdout.splitlines() == [sqlite_url, ruby_url]
+
+
 def test_snapshot_list_search_meta(initialized_archive):
     """snapshot list should support metadata search mode."""
     url = create_test_url(domain="meta-search-example.com")

@@ -177,7 +177,7 @@ For example, the HTML parser reads each producer’s primary HTML document. It s
 
 Handle `SIGTERM` by flushing output, emitting the final result and exiting. yt-dlp blocks `SIGTERM` during downloads so FFmpeg can finish merging files within the grace period. [Hashes](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/hashes/config.json) and Sonic use `run: "all"` to read the finished files.
 
-ArchiveBox handles [`SIGHUP`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/core/shutdown_util.py) in the parent process. The hook shutdown sequence starts with `SIGTERM`.
+ArchiveBox handles [`SIGHUP`](https://github.com/ArchiveBox/django-supervisord-takeover/blob/main/django_supervisord_takeover/shutdown_util.py) in the parent process. The hook shutdown sequence starts with `SIGTERM`.
 
 ## 📥 Inputs and outputs
 

@@ -97,7 +97,7 @@ def test_mixed_patch_applies_fields_and_one_requested_transition(submission):
             "folder_id": str(folder.pk),
             "max_depth": 2,
             "delete_existing_snapshots": True,
-        }
+        },
     )
     assert crawl.label == "Books" and crawl.notes == "Reading list"
     assert crawl.folder_id == folder.pk and crawl.max_depth == 2 and crawl.is_paused and crawl.retry_at == RETRY_AT_MAX
@@ -114,7 +114,7 @@ def test_mixed_patch_applies_fields_and_one_requested_transition(submission):
             "delete_existing_snapshots": False,
             "tags": ["history"],
             "folder_id": None,
-        }
+        },
     )
     assert crawl.max_depth == 3 and crawl.tags_str == "history" and crawl.folder_id is None
     assert crawl.status == "queued" and crawl.retry_at == later
@@ -220,7 +220,7 @@ def test_existing_snapshot_metadata_is_optional(submission, propagate):
             "folder_id": str(folder.pk),
             "config": {"PERMISSIONS": "private", "DELETE_AFTER": "7d"},
             "update_existing_snapshots": propagate,
-        }
+        },
     )
     assert not response["delete_existing_snapshots"]
     assert crawl.config["PERMISSIONS"] == "private" and crawl.delete_at == crawl.created_at + timedelta(days=7)

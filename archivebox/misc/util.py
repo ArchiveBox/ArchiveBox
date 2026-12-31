@@ -313,7 +313,13 @@ def equivalent_urls(url: str) -> list[str]:
     # password is %20 in the URI). Decoding everything can also change the
     # URL (%26 -> &), so keep that spelling only if it still encodes back.
     decoded = unquote(iri)
-    forms = (url, uri, iri, decoded) if iri_to_uri(decoded) == uri else (url, uri, iri)
+    forms = [url, uri, iri]
+    try:
+        if iri_to_uri(decoded) == uri:
+            forms.append(decoded)
+    except ValueError:
+        # Decoded brackets in credentials can look like an invalid IPv6 host.
+        pass
     return list(dict.fromkeys(forms))
 
 

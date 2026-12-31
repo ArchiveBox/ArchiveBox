@@ -61,7 +61,12 @@ class KeyValueWidget(key_value.KeyValueWidget):
     def __init__(self, attrs=None, *, can_remove: bool = False, excluded_keys: frozenset[str] = frozenset()):
         from archivebox.config.common import UI_MANAGED_CONFIG_KEYS, is_sensitive_config_key
 
-        super().__init__(attrs, can_remove=can_remove, excluded_keys=excluded_keys | UI_MANAGED_CONFIG_KEYS, is_sensitive=is_sensitive_config_key)
+        super().__init__(
+            attrs,
+            can_remove=can_remove,
+            excluded_keys=excluded_keys | UI_MANAGED_CONFIG_KEYS,
+            is_sensitive=is_sensitive_config_key,
+        )
 
     @classmethod
     def render_options(cls, properties, excluded_keys, is_sensitive):
@@ -76,7 +81,8 @@ class KeyValueWidget(key_value.KeyValueWidget):
         # wastes CPU under concurrent requests. Values, IDs and saved secrets
         # remain in render(); only public schema metadata is shared here.
         from archivebox.config.common import config_field_metadata, get_live_config_url
-        from archivebox.plugins.forms import config_field_label, config_quantity_unit
+        from archivebox.plugins.forms import config_field_label
+        from django_abxconfig.forms import config_quantity_unit
 
         metadata = config_field_metadata()
         properties = {}

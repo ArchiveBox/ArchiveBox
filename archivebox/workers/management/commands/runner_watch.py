@@ -24,15 +24,10 @@ class Command(BaseCommand):
         import psutil
 
         from archivebox.config import CONSTANTS
-        from archivebox.core.shutdown_util import kill_remaining_processes
+        from django_supervisord_takeover.shutdown_util import kill_remaining_processes
         from archivebox.machine.models import Machine, Process
-        from archivebox.workers.supervisord_util import (
-            RUNNER_WORKER,
-            SupervisordConnectionCache,
-            get_worker,
-            start_worker,
-            stop_worker,
-        )
+        from archivebox.workers.supervisord_util import RUNNER_WORKER, supervisord
+        from django_supervisord_takeover.supervisord_util import SupervisordConnectionCache, get_worker, stop_worker
 
         bind_url = kwargs.get("bind_url") or os.environ.get("ARCHIVEBOX_RUNSERVER_BIND_URL") or ""
         current = Process.current()
@@ -46,7 +41,7 @@ class Command(BaseCommand):
 
         interval = max(0.2, float(kwargs.get("interval", 1.0)))
         last_runserver_id = None
-        supervisor_cache = SupervisordConnectionCache()
+        supervisor_cache = SupervisordConnectionCache(supervisord())
         supervisor_pid = os.getppid()
 
         def get_supervisor():
@@ -79,7 +74,7 @@ class Command(BaseCommand):
 
         # Supervisord already owns exactly one worker with this name. Do not
         # kill other watchers by DATA_DIR: a newer server may be taking over.
-        start_worker(get_supervisor(), RUNNER_WORKER(), lazy=True)
+        supervisord().start_worker(get_supervisor(), RUNNER_WORKER(), lazy=True)
 
         def restart_runner() -> None:
             supervisor = get_supervisor()
@@ -102,7 +97,7 @@ class Command(BaseCommand):
             # descendant. Keep psutil identities from before reparenting/PID
             # reuse, and finish cleanup before the replacement enters the gate.
             kill_remaining_processes(children)
-            start_worker(get_supervisor(), worker)
+            supervisord().start_worker(get_supervisor(), worker)
 
         def runner_running() -> bool:
             proc = get_worker(get_supervisor(), RUNNER_WORKER()["name"])

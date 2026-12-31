@@ -114,8 +114,8 @@ def test_reload_restarts_only_server_runner_once(initialized_archive, recursive_
                 "-c",
                 (
                     "from archivebox.workers.supervisord_util import "
-                    "get_existing_supervisord_process, start_worker, RUNNER_WATCH_WORKER; "
-                    f"start_worker(get_existing_supervisord_process(), RUNNER_WATCH_WORKER('http://127.0.0.1:{port}'))"
+                    "supervisord, RUNNER_WATCH_WORKER; "
+                    f"supervisord().start_worker(supervisord().get_existing_supervisord_process(), RUNNER_WATCH_WORKER('http://127.0.0.1:{port}'))"
                 ),
             ],
             cwd=initialized_archive,
@@ -162,8 +162,8 @@ def test_reload_restarts_only_server_runner_once(initialized_archive, recursive_
                 "shell",
                 "-c",
                 (
-                    "from archivebox.workers.supervisord_util import get_existing_supervisord_process; "
-                    "s = get_existing_supervisord_process(); "
+                    "from archivebox.workers.supervisord_util import supervisord; "
+                    "s = supervisord().get_existing_supervisord_process(); "
                     "s.stopProcessGroup('worker_runserver'); s.startProcessGroup('worker_runserver')"
                 ),
             ],

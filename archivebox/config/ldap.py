@@ -2,7 +2,7 @@ __package__ = "archivebox.config"
 
 from pydantic import Field, PrivateAttr
 
-from archivebox.config.configset import BaseConfigSet
+from django_abxconfig.configset import BaseConfigSet
 
 
 class LDAPConfig(BaseConfigSet):

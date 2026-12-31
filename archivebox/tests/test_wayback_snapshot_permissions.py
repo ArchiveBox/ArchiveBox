@@ -115,11 +115,11 @@ def test_prepared_payload_reloads_persisted_permissions():
     runner = CrawlRunner(crawl, show_progress=False)
     try:
         runner.load_run_state()
-        initial = async_to_sync(runner.load_snapshot_payload)(str(snapshot.id), prepare=False)
-        assert initial["permissions"] == "public"
+        initial = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id), prepare=False)
+        assert initial.snapshot.permissions == "public"
         Snapshot.objects.filter(pk=snapshot.pk).update(config={"PERMISSIONS": "private"})
-        prepared = initial["_prepare"]()
-        assert prepared["permissions"] == "private"
+        prepared = initial.prepare()
+        assert prepared.snapshot.permissions == "private"
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
 
