@@ -9,7 +9,7 @@ from django.conf import settings
 from django.urls import reverse
 from playwright.sync_api import expect, sync_playwright
 
-from archivebox.config.configset import read_ini_config
+from django_abxconfig.configset import read_ini_config
 from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
 

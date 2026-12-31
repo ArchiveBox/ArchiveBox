@@ -101,10 +101,10 @@ def test_provider_hook_env_obeys_real_dependency_graph(admin_user, tmp_path):
     snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl)
     runner = CrawlRunner(crawl, show_progress=False)
     try:
-        payload = async_to_sync(runner.load_snapshot_payload)(str(snapshot.pk))
+        payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.pk))
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
-    runtime = RuntimeConfig(user=GlobalConfig(**payload["config"]), derived={})
+    runtime = RuntimeConfig(user=GlobalConfig(**payload.config), derived={})
     catalog = get_plugin_catalog()
     selection = catalog.select(["browserharness"])
     assert "opencode_providers" in selection

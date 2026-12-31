@@ -303,7 +303,7 @@ class Binary(machine_models.Binary, ModelWithQueue):
         """
         Execute binary installation through the ArchiveBox binary runner.
         """
-        from archivebox.workers.runner import run_binary
+        from archivebox.services.binary_service import run_binary
 
         run_binary(str(self.id))
 
@@ -751,6 +751,10 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
         elif "archivebox search" in argv_str or "archivebox list" in argv_str:
             return cls.TypeChoices.SEARCH
         elif "archivebox run" in argv_str:
+            # The runner gate can see this row before mark_running() sets worker_type.
+            # A maintenance daemon must never compete with the runner for ownership.
+            if "--maintenance-only" in argv and ("--daemon" in argv or "-d" in argv):
+                return cls.TypeChoices.WORKER
             return cls.TypeChoices.ORCHESTRATOR
         elif "archivebox" in argv_str:
             return cls.TypeChoices.CLI

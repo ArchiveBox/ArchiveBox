@@ -9,7 +9,6 @@ from archivebox.machine.forms import MachineAdminForm
 from archivebox.machine.models import Machine
 from archivebox.personas.forms import PersonaAdminForm
 from archivebox.personas.models import Persona
-from archivebox.plugins.forms import _plugin_config_input_name
 from django_key_value_editor.fields import jsonish, schema_enum
 
 router = Router(tags=["Config"])
@@ -60,7 +59,7 @@ def _settings(persona: str | None, search: str, patch: dict | None = None):
             if value is None:
                 continue
             plugin, prop = fields[key]
-            name = _plugin_config_input_name(plugin, key)
+            name = form.config_input_name(plugin, key)
             if isinstance(value, list) and schema_enum(prop):
                 data.setlist(name, [jsonish(item) for item in value] or [""])
             else:

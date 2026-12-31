@@ -464,3 +464,40 @@ def test_api_queue_hands_storage_creation_to_runner(tmp_path, recursive_test_sit
     assert (state["snapshot_dir"] / "index.jsonl").is_file()
     assert any(row["plugin"] == "wget" and row["status"] == "succeeded" for row in state["results"])
     assert any("Root" in path.read_text(errors="ignore") for path in (state["snapshot_dir"] / "wget").rglob("*.html"))
+
+
+def test_previous_attempt_cannot_fail_a_different_request_with_the_same_deadline(admin_user):
+    from django.utils import timezone
+    from archivebox.crawls.models import Crawl
+    from archivebox.services.snapshot_service import finalize_completed_snapshot, prepare_completed_snapshot
+
+    crawl = Crawl.objects.create(urls="https://theblazehen.github.io/texfont/", created_by=admin_user)
+    snapshot = Snapshot.objects.create(
+        url=crawl.urls,
+        crawl=crawl,
+        status=Snapshot.StatusChoices.STARTED,
+        retry_at=timezone.now(),
+        config={"RETRY_PLUGINS": ["title"]},
+    )
+    result = ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status=ArchiveResult.StatusChoices.STARTED)
+    assert (
+        prepare_completed_snapshot(
+            str(snapshot.pk),
+            owned_retry_at=snapshot.retry_at,
+            consumed_retry_plugins=[],
+            error="Connection closed",
+        )
+        is None
+    )
+    finalize_completed_snapshot(
+        str(snapshot.pk),
+        owned_retry_at=snapshot.retry_at,
+        consumed_retry_plugins=[],
+        error="Connection closed",
+    )
+    result.refresh_from_db()
+    snapshot.refresh_from_db()
+    assert result.status == ArchiveResult.StatusChoices.STARTED
+    assert snapshot.status == Snapshot.StatusChoices.STARTED
+    assert snapshot.downloaded_at is None
+    assert not snapshot.notes

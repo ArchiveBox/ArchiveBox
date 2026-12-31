@@ -330,7 +330,7 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bo
 
         from archivebox.crawls.models import Crawl
         from archivebox.machine.models import Process
-        from archivebox.core.shutdown_util import raise_if_shutdown_requested
+        from django_supervisord_takeover.shutdown_util import raise_if_shutdown_requested
 
         process = Process.current()
         # A local takeover retires the previous runner Process immediately.

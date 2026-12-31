@@ -309,8 +309,9 @@ def test_importer_settings_are_persona_only_over_real_server(tmp_path):
 def _worker_state(cwd, worker_name: str) -> str | None:
     script = f"""
 import json
-from archivebox.workers.supervisord_util import get_existing_supervisord_process, get_worker
-supervisor = get_existing_supervisord_process()
+from archivebox.workers.supervisord_util import supervisord
+from django_supervisord_takeover.supervisord_util import get_worker
+supervisor = supervisord().get_existing_supervisord_process()
 worker = get_worker(supervisor, {worker_name!r}) if supervisor else None
 print(json.dumps(worker))
 """
@@ -325,8 +326,9 @@ print(json.dumps(worker))
 
 def _stop_worker(cwd, worker_name: str) -> None:
     script = f"""
-from archivebox.workers.supervisord_util import get_existing_supervisord_process, stop_worker
-supervisor = get_existing_supervisord_process()
+from archivebox.workers.supervisord_util import supervisord
+from django_supervisord_takeover.supervisord_util import stop_worker
+supervisor = supervisord().get_existing_supervisord_process()
 assert supervisor is not None
 stop_worker(supervisor, {worker_name!r})
 print("stopped")

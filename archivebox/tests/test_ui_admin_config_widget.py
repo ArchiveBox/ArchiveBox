@@ -101,10 +101,13 @@ def test_cold_config_widget_metadata_does_not_validate_live_values():
 
 def test_config_widget_metadata_flattens_plugin_schemas_once():
     import cProfile
+    from inspect import isfunction
 
     from archivebox.config import common
+    from archivebox.plugins.discovery import plugins
 
     # Start cold even if another form has already checked sensitive settings.
+    plugins.__dict__.pop("properties", None)
     common._plugin_sensitive_config_keys.cache_clear()
     common.config_field_metadata.cache_clear()
     KeyValueWidget._render_config_options.cache_clear()
@@ -112,7 +115,9 @@ def test_config_widget_metadata_flattens_plugin_schemas_once():
         with cProfile.Profile() as profile:
             editor = str(KeyValueWidget().render("config", {"TIMEOUT": 47}))
         assert '"CHROME_WAIT_FOR":' in editor and 'value="47"' in editor
-        assert sum(item.callcount for item in profile.getstats() if item.code is common._plugin_config_properties.__code__) == 1
+        flatten = type(plugins).properties.func
+        assert isfunction(flatten)
+        assert sum(item.callcount for item in profile.getstats() if item.code is flatten.__code__) == 1
         assert common.find_config_section("TIMEOUT") == "ARCHIVING_CONFIG"
         assert common.find_config_section("CHROME_WAIT_FOR") == "PLUGINS"
     finally:

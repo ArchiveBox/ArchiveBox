@@ -55,7 +55,7 @@ stop_background_runner() {
     (
         cd "$DATA_DIR"
         uv run --no-cache --project "$REPO_DIR" archivebox manage shell --no-imports -c \
-            'from archivebox.workers.supervisord_util import get_existing_supervisord_process, stop_worker; supervisor=get_existing_supervisord_process(quiet=True); supervisor is not None and stop_worker(supervisor, "worker_runner")'
+            'from archivebox.workers.supervisord_util import supervisord; from django_supervisord_takeover.supervisord_util import stop_worker; supervisor=supervisord().get_existing_supervisord_process(quiet=True); supervisor is not None and stop_worker(supervisor, "worker_runner")'
     ) >/dev/null
 }
 
@@ -68,7 +68,7 @@ cleanup() {
         "$SITE_EXPORT_SERVER_PID" "$SETUP_SERVER_PID" "$ARCHIVE_PID" "$SERVER_PID" <<'PYSTOP'
 import sys
 import psutil
-from archivebox.core.shutdown_util import kill_remaining_processes, wait_psutil_and_kill_children
+from django_supervisord_takeover.shutdown_util import kill_remaining_processes, wait_psutil_and_kill_children
 
 owner_pid = int(sys.argv[1])
 trees = []

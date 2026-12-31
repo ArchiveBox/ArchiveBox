@@ -202,11 +202,7 @@ class CrawlQuerySet(PagedQuerySet):
         # snapshot's hooks, which may overwrite their previous output.
         with transaction.atomic():
             paused_crawls = self.filter(status=Crawl.StatusChoices.PAUSED).order_by().values("pk")
-            Snapshot.objects.filter(crawl_id__in=paused_crawls, status=Snapshot.StatusChoices.PAUSED).update(
-                status=Snapshot.StatusChoices.QUEUED,
-                retry_at=now,
-                modified_at=now,
-            )
+            Snapshot.objects.filter(crawl_id__in=paused_crawls).resume_paused(when=now, modified_at=now)
             return self.filter(status__in=Crawl.INACTIVE_STATES).update(
                 status=Crawl.StatusChoices.QUEUED,
                 retry_at=now,
@@ -221,15 +217,7 @@ class CrawlQuerySet(PagedQuerySet):
         if not crawl_ids:
             return None
 
-        Snapshot.objects.filter(
-            crawl_id__in=crawl_ids,
-            status__in=Snapshot.OPEN_STATES,
-        ).filter(
-            Q(retry_at__isnull=True) | Q(retry_at__gt=now),
-        ).update(
-            retry_at=now,
-            modified_at=now,
-        )
+        Snapshot.objects.filter(crawl_id__in=crawl_ids).schedule_for_sealing(when=now)
         return (
             Crawl.objects.filter(pk__in=crawl_ids)
             .exclude(status=Crawl.StatusChoices.SEALED)
@@ -407,11 +395,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             if resumed and self.pk:
                 from archivebox.core.models import Snapshot
 
-                self.snapshot_set.filter(status=Snapshot.StatusChoices.PAUSED).update(
-                    status=Snapshot.StatusChoices.QUEUED,
-                    retry_at=resume_at,
-                    modified_at=timezone.now(),
-                )
+                Snapshot.objects.filter(crawl_id=self.pk).resume_paused(when=resume_at, modified_at=timezone.now())
         return resumed
 
     def capture_processes(self):
@@ -474,8 +458,10 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
     setattr(delete, "alters_data", True)
 
     def cancel(self) -> None:
+        from archivebox.core.models import Snapshot
+
         now = timezone.now()
-        self.schedule_child_snapshots_for_sealing()
+        Snapshot.objects.filter(crawl_id=self.pk).schedule_for_sealing(when=now)
         # User-initiated cancellation may come from an admin/API request while
         # the runner owns the crawl lease. This is intentionally a plain
         # conditional UPDATE instead of CAS: cancellation is an idempotent user
@@ -488,40 +474,6 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         )
         self.status = self.StatusChoices.SEALED
         self.retry_at = now
-
-    def schedule_child_snapshots_for_sealing(self) -> int:
-        from archivebox.core.models import Snapshot
-
-        now = timezone.now()
-        # Cancellation seals the Crawl first, then lets the runner seal each
-        # child Snapshot through its own lifecycle. Active children that
-        # are already due need no write; the runner will claim them as-is.
-        active_children = self.snapshot_set.filter(
-            status__in=Snapshot.OPEN_STATES,
-        )
-        return active_children.filter(
-            Q(retry_at__isnull=True) | Q(retry_at__gt=now),
-        ).update(
-            retry_at=now,
-            modified_at=now,
-        )
-
-    def schedule_child_snapshots_for_pause(self) -> int:
-        from archivebox.core.models import Snapshot
-
-        now = timezone.now()
-        # Parent pause is a scheduler command. Wake child rows only; each
-        # Snapshot runner claim performs the real pause transition, keeping
-        # request/admin transactions tiny.
-        active_children = self.snapshot_set.filter(
-            status__in=Snapshot.RUNNABLE_STATES,
-        )
-        return active_children.filter(
-            Q(retry_at__isnull=True) | Q(retry_at__gt=now),
-        ).update(
-            retry_at=now,
-            modified_at=now,
-        )
 
     @classmethod
     def missing_delete_at_candidates(cls):
@@ -1724,6 +1676,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
     def seal(self) -> bool:
         """Finalize a runner-owned Crawl without dispatching hooks directly."""
+        from archivebox.core.models import Snapshot
+
         now = timezone.now()
         updated = self.safe_update(
             {
@@ -1740,7 +1694,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         self.status = self.StatusChoices.SEALED
         self.retry_at = None
         self.modified_at = now
-        self.schedule_child_snapshots_for_sealing()
+        Snapshot.objects.filter(crawl_id=self.pk).schedule_for_sealing(when=timezone.now())
         self.cleanup_runtime()
         return True
 

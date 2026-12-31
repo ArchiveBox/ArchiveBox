@@ -49,8 +49,9 @@ def other_user(db):
 
 def stop_runner_worker(cwd: Path) -> None:
     script = """
-from archivebox.workers.supervisord_util import get_existing_supervisord_process, stop_worker
-supervisor = get_existing_supervisord_process()
+from archivebox.workers.supervisord_util import supervisord
+from django_supervisord_takeover.supervisord_util import stop_worker
+supervisor = supervisord().get_existing_supervisord_process()
 assert supervisor is not None
 stop_worker(supervisor, "worker_runner")
 print("stopped")
