@@ -39,11 +39,20 @@ from itertools import islice
 
 import rich_click as click
 
-from archivebox.cli import cli_queryset, get_cli_user_pk
+from archivebox.cli import (
+    cli_action_queryset,
+    cli_action_record,
+    cli_can_create_record,
+    cli_queryset,
+    cli_user_is_restricted,
+    get_cli_user,
+    get_cli_user_pk,
+    require_cli_add,
+)
 from rich import print as rprint
 from django.db.models import QuerySet
 
-SNAPSHOT_FILTER_TYPE_CHOICES = ("exact", "substring", "regex", "domain", "tag", "timestamp")
+SNAPSHOT_FILTER_TYPE_CHOICES = ("exact", "substring", "regex", "domain", "tag", "timestamp", "query")
 SNAPSHOT_LIST_CHUNK_SIZE = 5000
 
 
@@ -101,6 +110,7 @@ def create_snapshots(
 
     if status not in Snapshot.StatusChoices.values:
         raise click.BadParameter(f"Invalid snapshot status: {status}", param_hint="--status")
+    require_cli_add(Snapshot)
     created_by_id = created_by_id or get_cli_user_pk()
     is_tty = sys.stdout.isatty()
 
@@ -131,10 +141,12 @@ def create_snapshots(
                 crawl_id = record.get("id")
                 if crawl_id:
                     try:
-                        crawl = cli_queryset(Crawl, "change").get(id=crawl_id)
+                        crawl = cli_action_record(Crawl, id=crawl_id)
                     except Crawl.DoesNotExist:
+                        if cli_user_is_restricted():
+                            continue
                         crawl = Crawl.from_json(record, overrides={"created_by_id": created_by_id})
-                else:
+                elif cli_can_create_record(Crawl, record):
                     crawl = Crawl.from_json(record, overrides={"created_by_id": created_by_id})
 
                 if not crawl:
@@ -158,6 +170,8 @@ def create_snapshots(
                         "depth": depth,
                         "status": status,
                     }
+                    if not cli_can_create_record(Snapshot, snapshot_record):
+                        continue
                     snapshot = Snapshot.from_json(
                         snapshot_record,
                         overrides={"created_by_id": created_by_id, "crawl": crawl},
@@ -178,6 +192,14 @@ def create_snapshots(
                     record["status"] = status
                 record["depth"] = record.get("depth", depth)
 
+                if record.get("id") and cli_user_is_restricted():
+                    # The generic importer patches arbitrary model attributes.
+                    # Never let a JSONL patch reassign ownership or parent IDs.
+                    if cli_action_record(Snapshot, pk=record["id"]) is None:
+                        continue
+                    record = {key: record[key] for key in ("id", "title", "status", "bookmarked_at") if key in record}
+                elif not cli_can_create_record(Snapshot, record):
+                    continue
                 snapshot = Snapshot.from_json(record, overrides={"created_by_id": created_by_id}, queue_for_extraction=False)
                 if snapshot:
                     created_snapshots.append(snapshot)
@@ -195,6 +217,9 @@ def create_snapshots(
             continue
 
     if not created_snapshots:
+        ctx = click.get_current_context(silent=True)
+        if ctx and ctx.meta.get("archivebox.skipped"):
+            return 0
         if pass_through_count > 0:
             rprint(f"[dim]Passed through {pass_through_count} records, no new snapshots[/dim]", file=sys.stderr)
             return 0
@@ -216,6 +241,17 @@ def create_snapshots(
 
 
 def snapshot_filter_options(*, default_filter_type: str):
+    def validate_patterns(ctx, param, patterns):
+        from click.core import ParameterSource
+
+        # An explicit query that expands to an empty shell variable must never
+        # become an unfiltered update or removal. Bare list still lists all.
+        explicit = ctx.get_parameter_source("filter_type") == ParameterSource.COMMANDLINE
+        if ctx.params.get("search") == "query" or (ctx.params.get("filter_type") == "query" and (explicit or patterns)):
+            if not " ".join(patterns).strip():
+                raise click.UsageError("Provide a nonempty query.")
+        return patterns
+
     def decorate(func):
         for decorator in reversed(
             (
@@ -233,13 +269,12 @@ def snapshot_filter_options(*, default_filter_type: str):
                 click.option(
                     "--filter-type",
                     "-f",
-                    type=click.Choice(
-                        (*SNAPSHOT_FILTER_TYPE_CHOICES, "query") if default_filter_type == "query" else SNAPSHOT_FILTER_TYPE_CHOICES,
-                    ),
+                    type=click.Choice(SNAPSHOT_FILTER_TYPE_CHOICES),
+                    show_default=True,
                     default=default_filter_type,
-                    help="Type of pattern matching to use for positional filters",
+                    help="Use -f query for UI searches, e.g. 'tag:docs AND (site:python.org OR ~url:csv)'.",
                 ),
-                click.argument("filter_patterns", nargs=-1),
+                click.argument("filter_patterns", nargs=-1, callback=validate_patterns),
             ),
         ):
             func = decorator(func)
@@ -272,12 +307,11 @@ def snapshot_output_options(func):
 def build_snapshot_queryset(
     *,
     user=None,
-    action="view",
     **kwargs,
 ) -> QuerySet:
     from archivebox.core.models import Snapshot
 
-    return cli_queryset(Snapshot, action, user=user).search(**kwargs)
+    return cli_queryset(Snapshot, user=user).search(**kwargs)
 
 
 def list_snapshots(
@@ -330,7 +364,10 @@ def list_snapshots(
         if export_query is not None or export_format:
             from archivebox.core.exports import get_export_queryset
 
-            queryset = get_export_queryset(export_query or "", public_only=False).search(**kwargs)
+            from archivebox.core.models import Snapshot
+
+            queryset = get_export_queryset(export_query or "", user=get_cli_user(), public_only=False, queryset=cli_queryset(Snapshot))
+            queryset = queryset.search(**kwargs)
         else:
             queryset = build_snapshot_queryset(**kwargs)
     except (ValueError, IncorrectLookupParameters, SuspiciousOperation, ValidationError) as err:
@@ -339,6 +376,16 @@ def list_snapshots(
 
     if getattr(queryset, "search_partial", False):
         rprint("Showing confirmed matches. Search limits or unavailable content left some snapshots unchecked.", file=sys.stderr)
+
+    metadata_options = {}
+    if cli_user_is_restricted():
+        from archivebox.core.models import Folder
+        from django.utils.functional import SimpleLazyObject
+
+        metadata_options = {
+            "include_private_fields": False,
+            "visible_folders": SimpleLazyObject(lambda: set(cli_queryset(Folder).values_list("pk", flat=True))),
+        }
 
     if export_format:
         from archivebox.core.exports import ARCHIVE_FORMATS, write_snapshot_metadata
@@ -357,9 +404,9 @@ def list_snapshots(
                 sys.stdout.write(json.dumps(result, default=str) + "\n")
             elif output is not None:
                 with output.open("x", encoding="utf-8", newline="") as destination:
-                    write_snapshot_metadata(queryset, export_format, destination)
+                    write_snapshot_metadata(queryset, export_format, destination, **metadata_options)
             else:
-                write_snapshot_metadata(queryset, export_format, sys.stdout)
+                write_snapshot_metadata(queryset, export_format, sys.stdout, **metadata_options)
         except (ValueError, OSError) as error:
             rprint(f"[red]{error}[/red]", file=sys.stderr)
             return 2
@@ -397,7 +444,7 @@ def list_snapshots(
         return 0
 
     if not is_tty:
-        count = write_records(iter_snapshot_json(queryset))
+        count = write_records(iter_snapshot_json(queryset, **metadata_options))
         rprint(f"[dim]Listed {count} snapshots[/dim]", file=sys.stderr)
         return 0
 
@@ -442,6 +489,10 @@ def update_snapshots(
 
     is_tty = sys.stdout.isatty()
 
+    from archivebox.core.models import Folder
+
+    if folder_id is not None and not cli_queryset(Folder, "change").filter(pk=folder_id).exists():
+        raise click.ClickException("Folder not found.")
     if folder_id is not None and unfile:
         raise click.UsageError("Choose --folder-id or --unfile.")
     records = list(read_stdin())
@@ -456,7 +507,9 @@ def update_snapshots(
             continue
 
         try:
-            snapshot = cli_queryset(Snapshot, "change").get(id=snapshot_id)
+            snapshot = cli_action_record(Snapshot, id=snapshot_id)
+            if snapshot is None:
+                continue
 
             if status:
                 if status not in Snapshot.StatusChoices.values:
@@ -466,14 +519,12 @@ def update_snapshots(
             if tag:
                 from archivebox.core.models import Tag
 
-                tag_obj, _ = Tag.objects.get_or_create(name=tag)
+                tag_obj, _ = Tag.get_or_create_by_name(tag, defaults={"created_by_id": get_cli_user_pk()})
                 snapshot.tags.add(tag_obj)
                 snapshot.safe_update({"modified_at": timezone.now()}, refresh=False)
 
             if folder_id is not None or unfile:
-                from archivebox.core.models import Folder
-
-                Folder.move_snapshots(Snapshot.objects.filter(pk=snapshot.pk), None if unfile else folder_id)
+                Folder.move_snapshots(cli_queryset(Snapshot, "change").filter(pk=snapshot.pk), None if unfile else folder_id)
             if not status and not tag and folder_id is None and not unfile:
                 snapshot.safe_update({"modified_at": timezone.now()}, refresh=False)
             updated_count += 1
@@ -519,7 +570,7 @@ def delete_snapshots(yes: bool = False, dry_run: bool = False) -> int:
         rprint("[yellow]No valid snapshot IDs in input[/yellow]", file=sys.stderr)
         return 1
 
-    snapshots = cli_queryset(Snapshot, "delete").filter(id__in=snapshot_ids)
+    snapshots = cli_action_queryset(cli_queryset(Snapshot).filter(id__in=snapshot_ids), "delete")
     count = snapshots.count()
 
     if count == 0:
@@ -584,10 +635,9 @@ def update_cmd(status: str | None, tag: str | None, folder_id, unfile):
 
 
 @main.command("delete")
-@click.option("--user", default="system", help="Username to record in deletion markers.")
 @click.option("--yes", "-y", is_flag=True, help="Confirm deletion")
 @click.option("--dry-run", is_flag=True, help="Show what would be deleted")
-def delete_cmd(yes: bool, dry_run: bool, user: str):
+def delete_cmd(yes: bool, dry_run: bool):
     """Delete Snapshots from stdin JSONL."""
     sys.exit(delete_snapshots(yes=yes, dry_run=dry_run))
 

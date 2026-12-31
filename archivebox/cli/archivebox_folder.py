@@ -4,7 +4,7 @@ import json
 
 import rich_click as click
 
-from archivebox.cli import cli_queryset, get_cli_user_pk
+from archivebox.cli import cli_action_queryset, cli_action_record, cli_queryset, cli_user_is_restricted, get_cli_user_pk, require_cli_add
 from archivebox.misc.jsonl import write_record, write_record_table
 
 
@@ -45,6 +45,9 @@ def create_folder(name, parent_id, rules, position):
     from django.core.exceptions import ValidationError
     from archivebox.core.models import Folder
 
+    require_cli_add(Folder)
+    if parent_id and not cli_queryset(Folder, "change").filter(pk=parent_id).exists():
+        raise click.ClickException("Parent folder not found.")
     try:
         folder = Folder.objects.create(
             name=name,
@@ -68,12 +71,16 @@ def update_folder(folder_id, data):
     from archivebox.core.models import Folder
 
     try:
-        folder = cli_queryset(Folder, "change").get(pk=folder_id)
+        folder = cli_action_record(Folder, pk=folder_id)
+        if folder is None:
+            return
         values = json.loads(data)
         if not isinstance(values, dict) or set(values) - {"name", "parent_id", "position", "rules"}:
             raise ValueError("Use name, parent_id, position, or rules.")
         if values.get("parent_id") is not None and not isinstance(values["parent_id"], str):
             raise ValueError("parent_id must be a UUID string or null.")
+        if values.get("parent_id") and not cli_queryset(Folder, "change").filter(pk=values["parent_id"]).exists():
+            raise click.ClickException("Parent folder not found.")
         for key, value in values.items():
             setattr(folder, key, value)
         folder.save()
@@ -94,7 +101,10 @@ def delete_folder(folder_id, yes):
     from archivebox.core.models import Folder
 
     try:
-        cli_queryset(Folder, "delete").get(pk=folder_id).delete()
+        folder = cli_action_record(Folder, "delete", pk=folder_id)
+        if folder is None:
+            return
+        folder.delete()
     except Folder.DoesNotExist as error:
         raise click.ClickException(f"Folder not found: {folder_id}") from error
     except ValidationError as error:
@@ -119,14 +129,14 @@ def move_snapshots(snapshot_ids, destination_id):
     from django.core.exceptions import ValidationError
     from archivebox.core.models import Folder, Snapshot
 
-    snapshots = cli_queryset(Snapshot, "change").filter(pk__in=snapshot_ids)
+    snapshots = cli_queryset(Snapshot).filter(pk__in=snapshot_ids)
     if destination_id and not cli_queryset(Folder, "change").filter(pk=destination_id).exists():
         raise click.ClickException(f"Destination folder not found: {destination_id}")
     missing = set(snapshot_ids) - set(snapshots.values_list("pk", flat=True))
-    if missing:
+    if missing and not cli_user_is_restricted():
         raise click.ClickException(f"Snapshots not found: {', '.join(sorted(str(pk) for pk in missing))}")
     try:
-        count = Folder.move_snapshots(snapshots, destination_id)
+        count = Folder.move_snapshots(cli_action_queryset(snapshots), destination_id)
     except Folder.DoesNotExist as error:
         raise click.ClickException(f"Destination folder not found: {destination_id}") from error
     except ValidationError as error:

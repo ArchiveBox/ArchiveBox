@@ -172,7 +172,7 @@ EXPORT_SORT_FIELDS = frozenset(
 )
 
 
-def get_export_queryset(query, *, user=None, public_only=True, config=None, request=None, selection_before=None):
+def get_export_queryset(query, *, user=None, public_only=True, config=None, request=None, selection_before=None, queryset=None):
     from django.contrib.admin.utils import build_q_object_from_lookup_parameters, prepare_lookup_value
     from django.core.exceptions import FieldDoesNotExist, FieldError
     from django.db.models import Count, Subquery
@@ -229,7 +229,11 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
         raise ValueError("Invalid public snapshot filters.")
     if not public_only:
         require_snapshot_provenance_permissions(params, user=user, request=request)
-    queryset = Snapshot.objects.all()
+    # The CLI supplies its permission-filtered rows. Web exports and workers
+    # construct their own scope here, before applying any sort or limit.
+    scope_user = queryset is None
+    if queryset is None:
+        queryset = Snapshot.objects.all()
     if selection_before is not None:
         queryset = queryset.filter(created_at__lte=selection_before)
     folders_by_id = None
@@ -240,9 +244,8 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
             if request is not None:
                 request._public_folder_ids = set(folders_by_id)
     elif user is not None:
-        # Web requests and export workers must start with the same rows as the
-        # snapshot list, before searching or limiting. Local CLI exports have no user.
-        queryset = scoped_records(user, queryset)
+        if scope_user:
+            queryset = scoped_records(user, queryset)
         if not user.is_superuser and (params.get("folder") or params.get("folder_name")):
             folders_by_id = {f.pk: f for f in scoped_records(user, Folder.objects.all())}
     if folders_by_id is not None and params.get("folder_name"):
@@ -382,7 +385,7 @@ def selection_digest(snapshots, *, stream_queryset=False):
     return digest.hexdigest()
 
 
-def write_snapshot_metadata(snapshots, format, output, *, request=None):
+def write_snapshot_metadata(snapshots, format, output, *, request=None, include_private_fields=True, visible_folders=None):
     from archivebox.cli.archivebox_snapshot import iter_snapshot_json
 
     if format == "rss":
@@ -457,7 +460,7 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
     if writer:
         writer.writeheader()
     # Web exports drop these fields below; do not fetch or serialize them.
-    folders = None
+    folders = visible_folders
     if request is not None and (not request.user.is_superuser or request.GET.get("public_only") == "1"):
         from archivebox.core.models import Folder
 
@@ -469,7 +472,7 @@ def write_snapshot_metadata(snapshots, format, output, *, request=None):
         folders = getattr(request, "_public_folder_ids", None)
         if folders is None:
             folders = SimpleLazyObject(lambda: {folder.pk for folder in Folder.tree(public=True, request=reader)})
-    for record in iter_snapshot_json(snapshots, include_private_fields=request is None, visible_folders=folders):
+    for record in iter_snapshot_json(snapshots, include_private_fields=include_private_fields and request is None, visible_folders=folders):
         row = {field: record[field] for field in EXPORT_FIELDS}
         if writer:
             writer.writerow(row)

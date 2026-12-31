@@ -6,7 +6,14 @@ __package__ = "archivebox.cli"
 
 import rich_click as click
 
-from archivebox.cli import cli_queryset, get_cli_user_pk
+from archivebox.cli import (
+    cli_action_queryset,
+    cli_queryset,
+    cli_user_is_restricted,
+    get_cli_user_pk,
+    require_cli_add,
+    require_cli_superuser,
+)
 from rich import print
 
 from archivebox.misc.util import enforce_types, docstring
@@ -40,6 +47,11 @@ def schedule(
 
     if folder_id is not None and not cli_queryset(Folder, "change").filter(pk=folder_id).exists():
         raise ValueError("Folder does not exist")
+    if foreground or (every or add) and not import_path:
+        require_cli_superuser()
+    if every or add:
+        require_cli_add(Crawl)
+        require_cli_add(CrawlSchedule)
     config_overrides = dict(config or {})
     depth = int(depth)
     result: dict[str, object] = {
@@ -51,10 +63,10 @@ def schedule(
     }
 
     def _active_schedules():
-        return CrawlSchedule.objects.filter(is_enabled=True).select_related("template").order_by("created_at")
+        return cli_queryset(CrawlSchedule).filter(is_enabled=True).select_related("template").order_by("created_at")
 
     if clear:
-        disabled_count = CrawlSchedule.objects.filter(is_enabled=True).update(
+        disabled_count = cli_action_queryset(_active_schedules()).update(
             is_enabled=False,
             modified_at=timezone.now(),
         )
@@ -133,6 +145,9 @@ def schedule(
             print("[yellow]\\[*] No scheduled crawls are enabled.[/yellow]")
 
     if run_all:
+        schedules = list(cli_action_queryset(_active_schedules()))
+        if cli_user_is_restricted() and any(item.config.get("SCHEDULE_KIND") == "update" for item in schedules):
+            raise click.ClickException("Scheduled collection maintenance requires a superuser.")
         enqueued = 0
         maintained = 0
         now = timezone.now()

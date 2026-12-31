@@ -17,6 +17,7 @@ from uuid import UUID
 
 import rich_click as click
 from click.exceptions import Exit
+from django.core.exceptions import ValidationError
 
 from archivebox.misc.util import enforce_types, docstring
 from archivebox.misc.progress import current_progress, migration_progress, track
@@ -39,13 +40,16 @@ def _get_snapshot_crawl(snapshot: Snapshot) -> Crawl | None:
 def _build_filtered_snapshots_queryset(
     **kwargs,
 ):
+    from archivebox.cli import cli_action_queryset
     from archivebox.cli.archivebox_snapshot import build_snapshot_queryset
 
     limit = kwargs.pop("limit", None)
     reverse = kwargs.pop("reverse", False)
     from archivebox.core.models import SnapshotQuerySet
 
-    snapshots = cast(SnapshotQuerySet, build_snapshot_queryset(action="change", **kwargs))
+    snapshots = cast(SnapshotQuerySet, build_snapshot_queryset(**kwargs))
+    if getattr(snapshots, "search_partial", False):
+        raise click.ClickException("Search incomplete. Refusing to update a partial selection.")
     # Keyset paging reads the explicit ordering to choose range predicates.
     # QuerySet.reverse() only flips SQL generation, skipping later pages.
     order = [kwargs.get("sort") or "-created_at", "-id"]
@@ -61,7 +65,7 @@ def _build_filtered_snapshots_queryset(
         snapshot_ids = list(snapshots.values_list("id", flat=True)[:limit])
         snapshots = snapshots.filter(id__in=snapshot_ids)
 
-    return snapshots
+    return cli_action_queryset(snapshots, user=kwargs.get("user"))
 
 
 def run_scheduled_maintenance(*, batch_size: int = 500):
@@ -138,6 +142,10 @@ def update(
     # lazy Snapshot.save() filesystem migration path.
     print("[*] Checking the database schema...")
     check_migrations(auto_apply=True)
+    from archivebox.cli import get_cli_user
+
+    if user is None:
+        user = get_cli_user()
 
     from archivebox.machine.models import Machine, Process
     from archivebox.storage.maintenance import update_storage
@@ -240,6 +248,9 @@ def update(
 
     is_filtered_update = any(
         (
+            # A scoped scan must not discover unrelated directories or migrate
+            # collection-wide process environments, even without URL filters.
+            user is not None and not user.is_superuser and (migrate_only or rescan),
             filter_patterns,
             status,
             url__icontains,
@@ -370,6 +381,8 @@ def update(
         exit_code = 130
         exact_resume = err.__dict__.get("archivebox_resume")
         resume_cmd = ["archivebox", "update"]
+        if user is not None:
+            resume_cmd.append(f"--user={user.username}")
         if rescan:
             resume_cmd.append("--rescan")
         if reverse:
@@ -883,8 +896,8 @@ def main(**kwargs):
     try:
         with foreground_shutdown_signals(), foreground_parent_watchdog():
             update(**kwargs)
-    except ValueError as err:
-        raise click.BadParameter(str(err), param_hint="--status") from err
+    except (ValueError, ValidationError) as err:
+        raise click.UsageError(str(err)) from err
     except KeyboardInterrupt:
         raise SystemExit(130) from None
 

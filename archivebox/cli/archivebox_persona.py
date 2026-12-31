@@ -38,6 +38,8 @@ from dataclasses import replace
 from collections.abc import Iterable
 
 import rich_click as click
+
+from archivebox.cli import cli_action_queryset, cli_action_record, cli_queryset, get_cli_user_pk, require_cli_add
 from rich import print as rprint
 
 from archivebox.cli.cli_util import apply_filters
@@ -106,6 +108,7 @@ def create_personas(
         rprint("[yellow]No persona names provided. Pass names as arguments.[/yellow]", file=sys.stderr)
         return 1
 
+    require_cli_add(Persona)
     import_source = None
     if source and not import_from:
         rprint("[red]--source requires --import (the source browser name).[/red]", file=sys.stderr)
@@ -139,10 +142,12 @@ def create_personas(
             continue
 
         created = Persona.find_named(name) is None
-        persona = Persona.get_or_create_named(
-            name,
-            defaults={"config": {"PERMISSIONS": permissions}} if permissions else {},
-        )
+        defaults = {"created_by_id": get_cli_user_pk()}
+        if permissions:
+            defaults["config"] = {"PERMISSIONS": permissions}
+        persona = Persona.get_or_create_named(name, defaults=defaults)
+        if not created and not cli_action_queryset(cli_queryset(Persona).filter(pk=persona.pk)).exists():
+            continue
 
         if created:
             persona.ensure_dirs()
@@ -219,7 +224,7 @@ def list_personas(
 
     is_tty = sys.stdout.isatty()
 
-    queryset = Persona.objects.all().order_by("name")
+    queryset = cli_queryset(Persona).order_by("name")
 
     # Apply filters
     filter_kwargs = {
@@ -287,12 +292,17 @@ def update_personas(name: str | None = None) -> int:
 
         try:
             if persona_id:
-                persona = Persona.objects.get(id=persona_id)
+                persona = cli_action_record(Persona, id=persona_id)
+                if persona is None:
+                    continue
             else:
                 assert old_name is not None
                 persona = Persona.find_named(old_name)
                 if persona is None:
                     raise Persona.DoesNotExist
+                persona = cli_action_record(Persona, pk=persona.pk)
+                if persona is None:
+                    continue
 
             # Apply updates from CLI flags
             if name:
@@ -375,7 +385,7 @@ def delete_personas(yes: bool = False, dry_run: bool = False) -> int:
     if persona_names:
         query |= Q(name__in=persona_names)
 
-    personas = Persona.objects.filter(query)
+    personas = cli_action_queryset(cli_queryset(Persona).filter(query), "delete")
     count = personas.count()
 
     if count == 0:
@@ -495,7 +505,12 @@ def open_cmd(name: str, headless: bool = False, background: bool = False):
     valid, reason = persona_importers.validate_persona_name(name)
     if not valid:
         raise click.ClickException(reason)
-    persona = Persona.get_or_create_named(name)
+    persona = Persona.find_named(name)
+    if persona is None:
+        require_cli_add(Persona)
+        persona = Persona.get_or_create_named(name, defaults={"created_by_id": get_cli_user_pk()})
+    elif not cli_action_queryset(cli_queryset(Persona).filter(pk=persona.pk)).exists():
+        return
     persona.ensure_dirs()
     from archivebox.storage.inputs import refresh_persona
 

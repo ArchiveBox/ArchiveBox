@@ -25,6 +25,8 @@ __command__ = "archivebox machine"
 import sys
 
 import rich_click as click
+
+from archivebox.cli import cli_queryset
 from rich import print as rprint
 
 from archivebox.cli.cli_util import apply_filters
@@ -51,7 +53,7 @@ def list_machines(
 
     is_tty = sys.stdout.isatty()
 
-    queryset = Machine.objects.all().order_by("-created_at")
+    queryset = cli_queryset(Machine).order_by("-created_at")
 
     # Apply filters
     filter_kwargs = {
