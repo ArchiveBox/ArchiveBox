@@ -38,7 +38,7 @@ overrides = [{ name = "django-key-value-editor", url = "https://github.com/Archi
 
 [[package]]
 name = "abx-dl"
-version = "1.14.239"
+version = "1.14.242"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abx-plugins" },
@@ -52,9 +52,9 @@ dependencies = [
     { name = "rich" },
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e0/ea/dc316b150f61f3fb9195e77a40156d4aba0d5c4e6d7e8478d0b52d910d86/abx_dl-1.14.239.tar.gz", hash = "sha256:fc86e771f9884143f159a211696c18b04d96dcc8744b6c5113ebc508e229f05b", size = 139607, upload-time = "2027-01-01T06:45:44.959Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3f/02/8d6539f97c5c18b2896aec52cc88f0adbcd0b40bee3ed4b8937754faea89/abx_dl-1.14.242.tar.gz", hash = "sha256:49ff52258862b8fd492048bd596316610045c8e9e04d2896919d33a89eef420e", size = 139107, upload-time = "2027-01-01T07:40:23.256Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8d/1b/b50d0907e5c7c28095541ac3c1f0a779d1c3cb13cae2a3434367848e53b2/abx_dl-1.14.239-py3-none-any.whl", hash = "sha256:c4b02b86056cc6db259d1ea0aa4513a3bcb55e5ee825c5de814ad1d3bbae85e8", size = 143750, upload-time = "2027-01-01T06:45:42.779Z" },
+    { url = "https://files.pythonhosted.org/packages/08/77/2315d3ba8b5ff9fb435eaf08c10e13f47eaa38ae2bfa55c867cca4808712/abx_dl-1.14.242-py3-none-any.whl", hash = "sha256:730b6f135a5b99a462ec71d8637df8368bca099121e3343c795df0f08469933a", size = 143264, upload-time = "2027-01-01T07:40:21.18Z" },
 ]
 
 [[package]]
@@ -322,7 +322,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "abx-dl", specifier = "==1.14.239" },
+    { name = "abx-dl", specifier = "==1.14.242" },
     { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.584" },
     { name = "abxbus", specifier = "==2.5.117" },
     { name = "abxpkg", specifier = "==1.13.263" },
