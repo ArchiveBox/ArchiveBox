@@ -140,9 +140,16 @@ def test_bandwidth_disk_history_without_processes(admin_client, crawl, cached_ab
     data = history("disk")
     job = data["crawls"][str(crawl.pk)]
     totals = history("transfers")
-    assert totals["plugins"]["wget"]["bandwidth"] == totals["crawls"][str(crawl.pk)]["bandwidth"] == size
-    assert sum(event["bytes"] for event in totals["events"].values()) == size
-    assert sum(row["bandwidth"] for row in totals["sites"].values()) == size
+    # The WARC is a second copy of the download. Only the host directories
+    # contribute to transfer, while disk still includes every saved file.
+    transfer = sum(
+        meta["size"] for result in captures for path, meta in result.output_files.items() if "/" in path and not path.startswith("warc/")
+    )
+    assert 0 < transfer <= size
+    assert totals["plugins"]["wget"]["bandwidth"] == totals["crawls"][str(crawl.pk)]["bandwidth"] == transfer
+    assert sum(event["bytes"] for event in totals["events"].values()) == transfer
+    assert sum(row["bandwidth"] for row in totals["sites"].values()) == transfer
+    assert "archivebox.io" in totals["sites"] and "warc" not in totals["sites"]
     assert job["disk"] == history("plugins")["plugins"]["wget"]["disk"] == size
     assert job["snapshots"] == 2
     assert sum(row["disk"] for row in data["events"].values()) == size

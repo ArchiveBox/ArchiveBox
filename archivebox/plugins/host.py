@@ -916,21 +916,40 @@ class ArchiveBoxHost:
             )
         }
 
-    def archive_result_sizes(self, request, since, source, plugins=()):
+    def archive_result_sizes(self, request, since, source, plugins=(), file_hosts=None, until=None):
         """Group before reading labels so a snapshot's URL never repeats for each hook."""
+        from collections import Counter
+        from functools import cache
         from itertools import batched
+        from django.db import connection
+        from django.db.models.expressions import RawSQL
         from django.db.models.functions import Cast, Substr
-        from archivebox.core.domain_grouping import domain_label_from_key
+        from archivebox.core.domain_grouping import domain_label_from_key, group_host
         from archivebox.core.models import ArchiveResult, Snapshot
         from archivebox.machine.models import Process
 
         require_superuser(request)
+        file_hosts = file_hosts or {}
         results = ArchiveResult.objects.order_by()
         if since:
             results = results.filter(start_ts__gt=since)
+        if until:
+            results = results.filter(start_ts__lte=until)
         if source == "transfers":
             results = results.filter(plugin__in=plugins, output_size__gt=0)
-            aggregates = {name: Sum("output_size", filter=Q(plugin=name)) for name in plugins}
+            aggregates: dict = {name: Sum("output_size", filter=Q(plugin=name)) for name in plugins}
+            # Each manifest describes the whole output directory. Group it
+            # inside PostgreSQL to keep millions of file records off the wire.
+            domain_for = cache(group_host)
+            for name, (prefix, sep) in file_hosts.items():
+                files = "output_files"
+                if connection.vendor == "postgresql":
+                    sql = """(SELECT jsonb_object_agg(host, bytes) FROM (
+                        SELECT split_part(split_part(key, %s, -1), %s, 1) host, sum((value->>'size')::bigint) bytes
+                        FROM jsonb_each(output_files) WHERE strpos(key, %s)>0 GROUP BY 1
+                    ) totals)::text"""
+                    files = RawSQL(sql, (prefix, sep, prefix or sep), output_field=CharField())
+                aggregates[name] = Max(files, filter=Q(plugin=name))
         elif source == "starts":
             results = results.filter(process_id__isnull=False, start_ts__isnull=False)
             aggregates = dict(hits=Count("pk"), pid=Min(Cast("process_id", CharField())))
@@ -949,9 +968,11 @@ class ArchiveBoxHost:
         # without tracking snapshot IDs. The chart uses the first start,
         # while admission uses actual hook times and IP addresses.
         groups = results.values_list("snapshot_id").annotate(Min("start_ts"), **aggregates)
-        # Bound SQLite parameters without a PostgreSQL server cursor, which
-        # biases the planner toward an index walk for long date ranges.
-        for rows in batched(groups, 8000):
+
+        # Stream local manifests. PostgreSQL already returns small totals,
+        # and server cursors bias its planner towards a slow index scan.
+        batches = batched(groups, 8000) if connection.vendor == "postgresql" else batched(groups.iterator(chunk_size=256), 256)
+        for rows in batches:
             snapshots = Snapshot.objects.filter(pk__in=[r[0] for r in rows]).order_by()
             fields = ("pk", "crawl_id", "reversed_domain", Substr("url", 1, 256), "crawl__label")
             meta = {pk: (str(c), domain_label_from_key(d), url, label) for pk, c, d, url, label in snapshots.values_list(*fields)}
@@ -966,7 +987,21 @@ class ArchiveBoxHost:
                 if source == "starts":
                     values[1] = ips.get(pids[meta[pk][0]])
                 elif source == "transfers":
-                    values = [dict(zip(plugins, values, strict=True))]
+                    sizes = {k: v for k, v in zip(plugins, values, strict=True) if v}
+                    for name in sizes.keys() & file_hosts:
+                        prefix, sep = file_hosts[name]
+                        files, sizes[name] = sizes[name], Counter()
+                        # SQLite already has the manifest locally. Split
+                        # its paths with the same delimiters as PostgreSQL.
+                        if isinstance(files, str):
+                            files = json.loads(files)
+                        else:
+                            files = {k: v.get("size") for k, v in files.items() if (prefix or sep) in k}
+                        for path, size in files.items():
+                            host = (path.rpartition(prefix)[2] if prefix else path).partition(sep)[0]
+                            if host and size:
+                                sizes[name][domain_for(host)[0]] += size
+                    values = [sizes]
                 yield str(pk), *meta[pk], start.timestamp() if start else 0, *values
 
     def storage_domain(self, request):
