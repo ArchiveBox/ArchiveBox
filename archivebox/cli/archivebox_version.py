@@ -243,10 +243,11 @@ def version(
 
             setup_django()
 
+            from archivebox.config.common import _environment_config
             from archivebox.machine.models import Machine
+            from archivebox.services.machine_service import MachineService
 
-            machine = Machine.current()
-            derived_config = normalize_runtime_config(machine.config, json_safe=False)
+            derived_config = MachineService.derived_config(Machine.current(), config, _environment_config())
 
         except Exception as e:
             prnt()

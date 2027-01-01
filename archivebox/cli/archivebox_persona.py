@@ -522,9 +522,12 @@ def open_cmd(name: str, headless: bool = False, background: bool = False):
     except ValueError as error:
         raise click.ClickException(str(error)) from error
     values = config.model_dump(mode="json")
-    values.update(persona.get_derived_config())
+    # Opening a named browser binds its profile and credentials together.
+    # Reapplying saved settings here would undo the worker's environment.
     values.update(
         ABX_RUNTIME="archivebox",
+        ACTIVE_PERSONA=persona.path.name,
+        PERSONAS_DIR=str(persona.path.parent),
         CHROME_USER_DATA_DIR=persona.CHROME_USER_DATA_DIR,
         AUTH_STORAGE_FILE=persona.AUTH_STORAGE_FILE,
         COOKIES_FILE=persona.COOKIES_FILE,

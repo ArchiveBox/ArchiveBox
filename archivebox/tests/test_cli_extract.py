@@ -344,3 +344,40 @@ def test_extract_preserves_snapshot_count(archive_with_extractors):
     assert archiveresults["wget"].status == ArchiveResult.StatusChoices.SUCCEEDED
     assert archiveresults["wget"].output_str == "wget/archivebox.io/tests/index.html"
     assert archiveresults["wget"].output_files["archivebox.io/tests/index.html"]["size"] == wget_path.stat().st_size
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_extract_respects_worker_disabled_plugin(initialized_archive, recursive_test_site, queued):
+    from archivebox.plugins.discovery import get_plugin_catalog
+
+    plugin = next(p for p in get_plugin_catalog().values() if {"text/html", "application/warc"}.issubset(p.config.output_mimetypes))
+    name, key = plugin.name, plugin.enabled_key
+    # A targeted retry can select a plugin outside the default set, but
+    # an explicit worker opt-out still wins over the saved Machine value.
+    run_archivebox_cmd(["config", "--set", f"{key}=True"], cwd=initialized_archive, check=True)
+    env = cli_env({key: "False"}, PLUGINS=name)
+    created = run_archivebox_cmd(
+        ["snapshot", "create", recursive_test_site["root_url"]],
+        cwd=initialized_archive,
+        check=True,
+    )
+    snapshot = next(record for record in parse_jsonl_output(created.stdout) if record.get("type") == "Snapshot")
+    run_archivebox_cmd(
+        ["extract", *(["--no-wait"] if queued else []), f"--plugins={name}", snapshot["id"]],
+        cwd=initialized_archive,
+        env=env,
+        check=True,
+    )
+    if queued:
+        with use_archivebox_db(initialized_archive):
+            row = Snapshot.objects.get(pk=snapshot["id"])
+            assert row.config["RETRY_PLUGINS"] == [name]
+            crawl_id = str(row.crawl_id)
+        run_archivebox_cmd(["run", f"--crawl-id={crawl_id}"], cwd=initialized_archive, env=env, check=True)
+
+    # If every requested plugin was excluded, no hook should run. Falling
+    # back to the full worker selection would reprocess unrelated outputs.
+    with use_archivebox_db(initialized_archive):
+        row = Snapshot.objects.get(pk=snapshot["id"])
+        assert row.status == Snapshot.StatusChoices.SEALED
+        assert not ArchiveResult.objects.filter(snapshot=row).exists()

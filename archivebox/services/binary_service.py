@@ -461,18 +461,14 @@ def _persisted_overrides_for_request(request: BinaryRequestEvent | None) -> dict
 
 
 async def binary_config() -> tuple[dict[str, Any], dict[str, Any]]:
-    from archivebox.config.common import RUNTIME_REPORTING_CONFIG_KEYS, get_config, normalize_runtime_config
+    from archivebox.config.common import _environment_config, get_config, normalize_runtime_config
     from archivebox.machine.models import Machine
+    from archivebox.services.machine_service import MachineService
 
-    config = get_config(include_machine=False)
     machine = await sync_to_async(Machine.current, thread_sensitive=True)()
-    derived_config = normalize_runtime_config(
-        machine.config,
-        exclude_keys=RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB", "_COLLECTION_ID"},
-    )
-    config = config.for_crawl()
-    config = normalize_runtime_config(config)
-    return config, derived_config
+    config = get_config(machine=machine)
+    derived = MachineService.derived_config(machine, config, _environment_config())
+    return normalize_runtime_config(config.for_crawl()), normalize_runtime_config(derived)
 
 
 @asynccontextmanager
@@ -558,7 +554,12 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
     from abx_dl.services import PluginBinariesService
     from abx_dl.orchestrator import compute_install_phase_timeout, get_install_plugins
 
-    from archivebox.plugins.discovery import get_enabled_plugins, get_plugin_catalog, prepare_installed_static_assets
+    from archivebox.plugins.discovery import (
+        enable_requested_plugins,
+        get_enabled_plugins,
+        get_plugin_catalog,
+        prepare_installed_static_assets,
+    )
     from archivebox.search.backends import get_available_backends
 
     catalog = get_plugin_catalog()
@@ -577,9 +578,7 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
         return
     plugins_label = ", ".join(plugin_names) if plugin_names else f"enabled ({len(selected_plugins)} of {len(catalog)} available)"
     install_config = dict(config)
-    for plugin in selected_plugins.values():
-        if plugin.enabled_key in plugin.config.properties:
-            install_config[plugin.enabled_key] = True
+    enable_requested_plugins(install_config, selected_plugins)
     install_config["ABX_RUNTIME"] = "archivebox"
     install_timeout = compute_install_phase_timeout(get_install_plugins(selected_plugins), install_config)
     timeout_seconds = config["TIMEOUT"]

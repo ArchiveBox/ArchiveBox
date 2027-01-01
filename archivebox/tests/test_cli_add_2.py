@@ -522,3 +522,42 @@ def test_cli_recursive_crawl_processes_discovered_html_urls(initialized_archive,
     urls_outputs = list((initialized_archive / "archive/users/system/snapshots").rglob("parse_html_urls/urls.jsonl"))
     assert urls_outputs
     assert any(child_url in path.read_text() for path in urls_outputs)
+
+
+@pytest.mark.parametrize("source", ["crawl", "environment"])
+def test_add_plugin_selection_precedence(initialized_archive, recursive_test_site, source):
+    from archivebox.plugins.discovery import get_plugin_catalog
+    from archivebox.tests.conftest import find_snapshot_dir
+
+    plugin = next(p for p in get_plugin_catalog().values() if {"text/html", "application/warc"}.issubset(p.config.output_mimetypes))
+    name, enabled_key = plugin.name, plugin.enabled_key
+    env = cli_env()
+    selection = name
+    if source == "crawl":
+        run_archivebox_cmd(["config", "--set", f"{enabled_key}=False"], cwd=initialized_archive, env=env, check=True)
+    else:
+        # The worker's selector controls execution. Keep the submitted selection
+        # on the Crawl so a different worker can still use it.
+        env["PLUGINS"] = name
+        selection = IMPORT_FORMAT_ENV["PLUGINS"]
+
+    queued = source == "environment"
+    run_archivebox_cmd(
+        ["add", *(["--bg"] if queued else []), f"--plugins={selection}", recursive_test_site["root_url"]],
+        cwd=initialized_archive,
+        check=True,
+    )
+    if queued:
+        with use_archivebox_db(initialized_archive):
+            crawl_id = str(Crawl.objects.get().pk)
+        run_archivebox_cmd(["run", f"--crawl-id={crawl_id}"], cwd=initialized_archive, env=env, check=True)
+    with use_archivebox_db(initialized_archive):
+        snapshot = Snapshot.objects.select_related("crawl").get()
+        assert snapshot.crawl.config["PLUGINS"] == selection
+        assert snapshot.status == Snapshot.StatusChoices.SEALED
+        result = ArchiveResult.objects.get(snapshot=snapshot, plugin=name)
+        assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
+        assert result.process.exit_code == 0
+        output_dir = find_snapshot_dir(initialized_archive, str(snapshot.pk))
+        assert output_dir is not None and (output_dir / result.output_str).is_file()
+        assert not ArchiveResult.objects.filter(plugin__in=IMPORT_FORMAT_ENV["PLUGINS"].split(",")).exists()

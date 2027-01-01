@@ -77,7 +77,7 @@ def test_provider_hook_env_obeys_real_dependency_graph(admin_user, tmp_path):
     from abx_dl.config import GlobalConfig, RuntimeConfig, get_plugin_env
     from asgiref.sync import async_to_sync
 
-    from archivebox.config.common import build_crawl_config_snapshot, get_config
+    from archivebox.config.common import build_crawl_config_snapshot
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.importers.models import ImporterSource
@@ -95,7 +95,6 @@ def test_provider_hook_env_obeys_real_dependency_graph(admin_user, tmp_path):
         created_by=admin_user,
         config={"OPENAI_API_KEY": "synthetic-persona-marker", "EXA_SEARCH_API_KEY": "synthetic-exa-marker"},
     )
-    config = get_config(persona=persona, machine=machine)
     assert not set(PROVIDER_KEYS).intersection(build_crawl_config_snapshot(persona=persona))
     crawl = Crawl.objects.create(urls="https://example.com/provider-fixture", persona=persona, created_by=admin_user)
     snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl)
@@ -129,7 +128,7 @@ def test_provider_hook_env_obeys_real_dependency_graph(admin_user, tmp_path):
 
     for plugin, feed in (("importer_search", "exa"), ("importer_rss", "rss"), ("importers_browser", "x_bookmarks")):
         source = ImporterSource(name=plugin, plugin=plugin, feed=feed, created_by=admin_user, persona=persona)
-        env = _importer_env(source, config)
+        env = _importer_env(source)
         if plugin == "importers_browser":
             assert env["OPENAI_API_KEY"] == "synthetic-persona-marker"
             assert env["ANTHROPIC_API_KEY"] == "synthetic-machine-marker"

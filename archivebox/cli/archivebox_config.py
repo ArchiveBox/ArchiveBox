@@ -55,6 +55,8 @@ def config(
     config_options: list[str] = list(kwargs.pop("key=value", []) or keys or [f"{key}={val}" for key, val in kwargs.items()])
     no_args = not (get or set or reset or config_options)
 
+    # Print configuration values literally. Regex character classes can be
+    # parsed as Rich tags, and wrapping long lines changes the TOML output.
     matching_config = {}
     if search:
         if config_options:
@@ -73,7 +75,7 @@ def config(
                     if key in readable_config and any(term in key.lower() or term in str(metadata).lower() for term in search_terms):
                         matching_config[key] = readable_config[key]
 
-        print(printable_config(matching_config))
+        click.echo(printable_config(matching_config))
         raise SystemExit(not matching_config)
 
     elif get or no_args:
@@ -85,7 +87,7 @@ def config(
             failed_config = [key for key in config_options if key not in readable_config]
             if failed_config:
                 print("\n[red][X] These options failed to get[/red]")
-                print("    {}".format("\n    ".join(failed_config)))
+                click.echo("    {}".format("\n    ".join(failed_config)))
                 raise SystemExit(1)
         else:
             matching_config = readable_config
@@ -99,13 +101,13 @@ def config(
                 print("[grey53]\\[CONSTANTS]                                        # (read-only)[/grey53]")
 
             kv_in_section = {key: val for key, val in dict(config_section).items() if key in matching_config}
-            print(_format_toml(kv_in_section))
+            click.echo(_format_toml(kv_in_section))
             print("[grey53]################################################################[/grey53]")
 
         readonly_keys = {key: val for key, val in readonly_config.items() if key in matching_config}
         if readonly_keys:
             print("[grey53]\\[CONSTANTS]                                        # (read-only)[/grey53]")
-            print(_format_toml(readonly_keys))
+            click.echo(_format_toml(readonly_keys))
             print("[grey53]################################################################[/grey53]")
 
         plugin_keys = {}
@@ -119,7 +121,7 @@ def config(
         # Display all plugin config in single [PLUGINS] section
         if plugin_keys:
             print("[grey53]\\[PLUGINS][/grey53]")
-            print(_format_toml(plugin_keys))
+            click.echo(_format_toml(plugin_keys))
             print("[grey53]################################################################[/grey53]")
 
         raise SystemExit(not matching_config)
@@ -132,7 +134,7 @@ def config(
                 continue
             if "=" not in line:
                 print("[red][X] Config KEY=VALUE must have an = sign in it[/red]")
-                print(f"    {line}")
+                click.echo(f"    {line}")
                 raise SystemExit(2)
 
             raw_key, val = line.split("=", 1)
@@ -152,7 +154,7 @@ def config(
             before = FLAT_CONFIG
             matching_config = write_config_file(new_config)
             after = get_config().as_dict()
-            print(printable_config(matching_config))
+            click.echo(printable_config(matching_config))
 
             side_effect_changes = {}
             for key, val in after.items():
@@ -162,12 +164,12 @@ def config(
             if side_effect_changes:
                 print(file=sys.stderr)
                 print("[yellow][i] Note: This change also affected these other options that depended on it:[/yellow]", file=sys.stderr)
-                print("    {}".format(printable_config(side_effect_changes, prefix="    ")), file=sys.stderr)
+                click.echo("    {}".format(printable_config(side_effect_changes, prefix="    ")), err=True)
 
         if failed_options:
             print()
             print("[red][X] These options failed to set (check for typos):[/red]")
-            print("    {}".format("\n    ".join(failed_options)))
+            click.echo("    {}".format("\n    ".join(failed_options)))
             raise SystemExit(1)
 
     elif reset:

@@ -1243,7 +1243,6 @@ def test_extension_refreshes_stale_persona_copies(snapshot, bucket, settings, cl
         state = json.loads((runtime / "auth.json").read_bytes())
         assert state["cookies"] == update["cookies"] and state["origins"] == []
         # An importer can be claimed on another node before its next persona sync.
-        from archivebox.config.common import get_config
         from archivebox.importers.models import ImporterSource
         from archivebox.importers.service import _importer_env
 
@@ -1256,7 +1255,7 @@ def test_extension_refreshes_stale_persona_copies(snapshot, bucket, settings, cl
         )
         cookies.write_bytes(first[0])
         auth.unlink()
-        env = _importer_env(source, get_config(persona=p))
+        env = _importer_env(source)
         assert Path(env["COOKIES_FILE"]).read_text() == jar
         assert json.loads(Path(env["AUTH_STORAGE_FILE"]).read_bytes())["cookies"] == update["cookies"]
         before = (runtime / "cookies.txt").stat().st_mtime_ns
@@ -1326,7 +1325,6 @@ def test_persona_directory_sync(snapshot, bucket, settings, tmp_path):
 @pytest.mark.django_db(transaction=True)
 def test_chrome_reopens_replicated_persona(snapshot, bucket, settings, tmp_path, browser_runtime, recursive_test_site):
     from playwright.sync_api import sync_playwright
-    from archivebox.config.common import get_config
     from archivebox.importers.models import ImporterSource
     from archivebox.importers.service import _importer_env
     from archivebox.personas.models import Persona
@@ -1368,7 +1366,7 @@ def test_chrome_reopens_replicated_persona(snapshot, bucket, settings, tmp_path,
         persona=persona,
         created_by=crawl.created_by,
     )
-    env = _importer_env(source, get_config(persona=persona))
+    env = _importer_env(source)
     profile = Path(env["PERSONAS_DIR"]) / env["ACTIVE_PERSONA"] / "chrome_profile"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch_persistent_context(str(profile), executable_path=binary, args=args)

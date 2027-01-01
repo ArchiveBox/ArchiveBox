@@ -36,6 +36,7 @@ def test_machine_events_preserve_config_saved_by_another_process(initialized_arc
         from archivebox.config.common import get_config
         from django_abx_config.configset import read_ini_config
         from archivebox.machine.models import Machine
+        from archivebox.services.binary_service import binary_config
         from archivebox.services.machine_service import MachineService
 
         machine = Machine.current()
@@ -75,6 +76,11 @@ def test_machine_events_preserve_config_saved_by_another_process(initialized_arc
             assert 'ABX_INSTALL_CACHE' not in machine.config
         else:
             assert machine.config['ABX_INSTALL_CACHE'] == {{'after': 'event'}}
+        # Only the install cache should reach binary resolution as derived
+        # state. Ordinary Machine settings would override the resolved config.
+        _, derived = asyncio.run(binary_config())
+        assert 'BASE_URL' not in derived and 'PUBLIC_INDEX' not in derived
+        assert derived.get('ABX_INSTALL_CACHE') == machine.config.get('ABX_INSTALL_CACHE')
         stored = read_ini_config('ArchiveBox.conf')
         assert stored['BASE_URL'] == base_url, stored.keys()
         assert stored['PUBLIC_INDEX'] == 'False'

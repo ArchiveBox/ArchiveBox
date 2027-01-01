@@ -282,8 +282,11 @@ class ArchiveBoxHost:
         config = get_config(snapshot=snapshot, crawl=crawl, persona=persona).model_dump(mode="json")
         config["ABX_RUNTIME"] = "archivebox"
         if persona_name and persona is not None:
-            config.update(persona.get_derived_config())
+            # Only bind the named browser's identity. get_config already
+            # resolved the Persona's settings against the worker environment.
             config.update(
+                ACTIVE_PERSONA=persona.path.name,
+                PERSONAS_DIR=str(persona.path.parent),
                 CHROME_USER_DATA_DIR=persona.CHROME_USER_DATA_DIR,
                 AUTH_STORAGE_FILE=persona.AUTH_STORAGE_FILE,
                 COOKIES_FILE=persona.COOKIES_FILE,

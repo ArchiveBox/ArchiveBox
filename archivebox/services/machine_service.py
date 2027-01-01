@@ -90,18 +90,15 @@ class MachineService(BaseService):
             current_process.save(update_fields=["iface", "machine", "modified_at"])
         return machine, current_iface, current_process
 
-    def derived_config(self, machine: Machine, config: ArchiveBoxBaseConfig, env: dict[str, Any]) -> dict[str, Any]:
-        from archivebox.config.common import RUNTIME_REPORTING_CONFIG_KEYS, _is_cookie_file_config_key
-
-        # The collection ID identifies this database across server addresses.
-        # It is not a machine setting for a hook to inherit or report back.
+    @staticmethod
+    def derived_config(machine: Machine, config: ArchiveBoxBaseConfig, env: dict[str, Any]) -> dict[str, Any]:
+        # abx-dl overlays derived values after resolving the hook settings.
+        # Only pass install state here. Reapplying Machine preferences would
+        # silently undo Persona, Crawl and Snapshot overrides (discussion #2157).
         return {
             key: value
-            for key, value in (machine.config or {}).items()
-            if key not in env
-            and key not in RUNTIME_REPORTING_CONFIG_KEYS | {"SECRET_KEY", "_SECRET_KEY_DB", "_COLLECTION_ID"}
-            and not _is_cookie_file_config_key(key)
-            and (not key.endswith("_BINARY") or value == config.get(key))
+            for key, value in _strip_to_binary_keys(machine.config).items()
+            if key not in env and (not key.endswith("_BINARY") or value == config.get(key))
         }
 
     def start_services(self, current_process: Process, config: ArchiveBoxBaseConfig, selected_plugins: list[str] | None) -> None:

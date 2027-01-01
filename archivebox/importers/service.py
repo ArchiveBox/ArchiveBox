@@ -15,7 +15,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Case, F, OuterRef, Q, Subquery, Value, When
 from django.utils import timezone
 
-from archivebox.config.common import build_crawl_config_snapshot, get_config
+from archivebox.config.common import _environment_config, build_crawl_config_snapshot, get_config
 from archivebox.config.constants import CONSTANTS
 from archivebox.crawls.models import Crawl
 from django_schedule_presets.schedule_util import next_run_for_schedule
@@ -135,10 +135,9 @@ class Cancellation:
         return self.cancelled
 
 
-def _importer_env(source, config):
+def _importer_env(source):
     from abx_dl.models import PluginEnv
 
-    payload = config.model_dump(mode="json")
     browser_importer = source.plugin == "importers_browser"
     if source.persona is not None:
         from archivebox.storage.inputs import refresh_persona
@@ -147,11 +146,15 @@ def _importer_env(source, config):
         # Browser imports also need the Chrome profile from the same revision.
         with source.persona.lock_runtime_for_crawl():
             refresh_persona(source.persona, profile=browser_importer)
-        payload.update(source.persona.get_derived_config())
-        payload.update(
-            AUTH_STORAGE_FILE=source.persona.AUTH_STORAGE_FILE,
-            COOKIES_FILE=source.persona.COOKIES_FILE,
-        )
+
+    # Remote refresh also reloads Persona.config. Resolve once from that
+    # revision so stale settings cannot override the worker's environment.
+    payload = get_config(persona=source.persona).model_dump(mode="json")
+    if source.persona is not None:
+        payload.update(ACTIVE_PERSONA=source.persona.path.name, PERSONAS_DIR=str(source.persona.path.parent))
+        env = _environment_config()
+        for key in ("AUTH_STORAGE_FILE", "COOKIES_FILE"):
+            payload[key] = (payload[key] or "") if key in env else getattr(source.persona, key)
     if not browser_importer:
         # Only browser importers learn scripts with OpenCode. Preserve the
         # existing config channel without passing its credentials to other tools.
@@ -162,12 +165,12 @@ def _importer_env(source, config):
     return PluginEnv(**payload).to_env()
 
 
-def _read_output(run, command, config, output_dir: Path, cancellation):
+def _read_output(run, command, output_dir: Path, cancellation):
     # Listing importers and serving the admin never execute a command. Keep
     # abx-dl's event schemas and orchestrator in the worker that does.
     from abx_dl.execution import iter_plugin_command
 
-    env = _importer_env(run.source, config)
+    env = _importer_env(run.source)
     env["DATA_DIR"] = str(CONSTANTS.DATA_DIR)
     env["IMPORTERS_STATE_DIR"] = str(output_dir.parent / "state")
     timeout = get_importer(run.source.plugin, run.source.feed).timeout
@@ -354,9 +357,8 @@ def run_next_importer(stop_event=None, *, run_id=None, daemon_machine_id=None) -
         command = catalog.command(run.source.plugin, "import")
         output_dir = CONSTANTS.DATA_DIR / "importers" / str(run.source_id) / str(run.pk)
         output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        config = get_config(persona=run.source.persona)
         cancellation = Cancellation(run.pk, stop_event)
-        items, result = _read_output(run, command, config, output_dir, cancellation)
+        items, result = _read_output(run, command, output_dir, cancellation)
         _finish(run, items, result)
     except (Exception, KeyboardInterrupt) as error:  # - isolate optional plugin failures from capture dispatch
         if isinstance(error, subprocess.CalledProcessError) and error.stderr and output_dir is not None:

@@ -390,6 +390,37 @@ def test_config_get_lists_only_unknown_keys_as_failed(initialized_archive, keys,
     assert failed == expected_failed
 
 
+def test_config_set_preserves_url_allowlist_regex(initialized_archive):
+    pattern = "^https://news[.]ycombinator[.]com[/?#]"
+    result = run_archivebox_cmd(["config", "--set", f"URL_ALLOWLIST={pattern}"], cwd=initialized_archive)
+    assert result.returncode == 0, result.stderr
+    assert f"URL_ALLOWLIST={pattern}" in result.stdout
+    assert read_ini_config(initialized_archive / "ArchiveBox.conf")["URL_ALLOWLIST"] == pattern
+    for option in ("--get", "--search"):
+        result = run_archivebox_cmd(["config", option, "URL_ALLOWLIST"], cwd=initialized_archive)
+        assert result.returncode == 0, result.stderr
+        assert pattern in result.stdout
+
+
+def test_find_config_source_prefers_environment_plugins_over_machine(initialized_archive):
+    from archivebox.config.common import _plugin_enabled_config_keys
+    from archivebox.config.schema import SYSTEM_PLUGIN_NAMES
+
+    name, key = next((name, key) for name, key in _plugin_enabled_config_keys().items() if name not in SYSTEM_PLUGIN_NAMES)
+    run_archivebox_cmd(["config", "--set", f"{key}=False"], cwd=initialized_archive, check=True)
+    command = (
+        f"import json; from archivebox.config.common import get_config_with_sources; print(json.dumps(get_config_with_sources()[{key!r}]))"
+    )
+    for env, value, source in (
+        ({"PLUGINS": name}, True, "Environment"),
+        ({"PLUGINS": name, key: "False"}, False, "Environment"),
+        ({"PLUGINS": "[]"}, False, "Machine"),
+    ):
+        result = run_archivebox_cmd(["manage", "shell", "-v", "0", "-c", command], cwd=initialized_archive, env=env)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout) == {"value": value, "source": source}
+
+
 def test_config_set_update_get_preserves_other_keys(initialized_archive):
     """Exercise each write path against one real config, checking each transition."""
     result = run_archivebox_cmd(["config", "--set", "TIMEOUT=120"])

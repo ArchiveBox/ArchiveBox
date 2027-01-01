@@ -754,12 +754,20 @@ def find_config_source(
         source_inputs = _config_source_inputs(machine, merged_config)
 
     source = ArchiveBoxConfig.find_config_source(key, merged_config, source_inputs)
+    # An environment selector replaces saved capture flags, including explicit
+    # opt-outs. Machine-only services stay independent of that selection.
+    if (
+        key in _plugin_enabled_config_keys().values()
+        and key not in machine_only_config_keys()
+        and parse_plugin_selection(merged_config.get("PLUGINS")) is not None
+    ):
+        selector_source = ArchiveBoxConfig.find_config_source("PLUGINS", merged_config, source_inputs)
+        if selector_source == "Environment" or source == "Default":
+            return selector_source
     if source != "Default":
         return source
     if key in ArchiveBoxConfig.runtime_derived_config_keys():
         return "Derived"
-    if key in _plugin_enabled_config_keys().values() and merged_config.get("PLUGINS"):
-        return find_config_source("PLUGINS", merged_config, source_inputs=source_inputs)
     return "Plugin Default" if key in ArchiveBoxConfig.properties else "Default"
 
 
