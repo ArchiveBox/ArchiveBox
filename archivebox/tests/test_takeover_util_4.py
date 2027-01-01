@@ -130,7 +130,13 @@ def test_behavior_update_yields_to_server_then_finishes_visible_indexing(tmp_pat
         update_log_handle.close()
         wait_for_log(update_log, "[*] Running --index-only", timeout=90)
 
-        server = start_archivebox_server(tmp_path, port=port, log_name="behavior-server-takes-update.log", env=env)
+        # SQLite can finish every batch before the server registers its Process.
+        # Pause the real update after it owns the runner so the two commands overlap.
+        update_proc.send_signal(signal.SIGSTOP)
+        try:
+            server = start_archivebox_server(tmp_path, port=port, log_name="behavior-server-takes-update.log", env=env)
+        finally:
+            update_proc.send_signal(signal.SIGCONT)
         assert get_http_response(port, host=f"archivebox.localhost:{port}").status_code < 500
         wait_for_log(update_log, "A newer archivebox process took over the orchestrator and plugin services", timeout=90)
 
