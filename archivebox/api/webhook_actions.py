@@ -244,13 +244,16 @@ def _apply_model_action(action, instance, hook, payload):
 
 
 def rendered_crawl_url(action, payload, snapshot):
+    from django.db.models.functions import Coalesce
+
     from archivebox.misc.util import validate_url
 
     # Only load plugin output for URL templates that use it. Different
     # plugins can report the same key, so keep their values separate.
     if "output_json." in action.get("url", ""):
         # Later hooks can add fields without repeating the URL from an earlier hook.
-        results = snapshot.archiveresult_set.exclude(output_json={}).order_by("end_ts", "pk")
+        # A retry clears end_ts while the last reported fields are still available.
+        results = snapshot.archiveresult_set.filter(output_json__isnull=False).order_by(Coalesce("end_ts", "modified_at"), "pk")
         outputs = {}
         for plugin, fields in results.values_list("plugin", "output_json"):
             if isinstance(fields, dict):
