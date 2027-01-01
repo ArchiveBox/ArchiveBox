@@ -26,7 +26,7 @@ from archivebox.config import CONSTANTS
 from archivebox.config.common import ArchiveBoxBaseConfig, SENSITIVE_CONFIG_VALUE_REDACTED, normalize_runtime_config
 from archivebox.core.models import ArchiveResult, Snapshot, SnapshotMigrationError
 from archivebox.crawls.models import Crawl
-from django_model_workers.scanner import Scanner
+from django_abx_model_workers.scanner import Scanner
 from archivebox.machine.models import Process
 from archivebox.plugins.discovery import current_process_attributes, plugin_operation
 from archivebox.storage.backends import close_thread_storage

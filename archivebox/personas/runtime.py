@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 from asgiref.sync import sync_to_async
 from django_abxbus import db_context
-from django_model_workers.events import TaskSetReleaseEvent, TaskSetCleanupEvent
-from django_model_workers.claims import claim_lost
+from django_abx_model_workers.events import TaskSetReleaseEvent, TaskSetCleanupEvent
+from django_abx_model_workers.claims import claim_lost
 
 from .models import Persona
 

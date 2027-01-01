@@ -3,8 +3,8 @@ from pathlib import Path
 from typing import ClassVar
 
 from django.db import models
-from django_model_workers import ACTIVE_STATE_LEASE_SECONDS as ACTIVE_STATE_LEASE_SECONDS, RETRY_AT_MAX as RETRY_AT_MAX
-from django_model_workers.models import ModelWithQueue as BaseModelWithQueue
+from django_abx_model_workers import ACTIVE_STATE_LEASE_SECONDS as ACTIVE_STATE_LEASE_SECONDS, RETRY_AT_MAX as RETRY_AT_MAX
+from django_abx_model_workers.models import ModelWithQueue as BaseModelWithQueue
 
 
 # Keep the stored terminal state shared by crawls and snapshots.

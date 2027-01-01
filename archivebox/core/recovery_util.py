@@ -14,7 +14,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     from archivebox.machine.models import Process
     from archivebox.crawls.locks import owned_crawl_ids, recover_expired_crawl_processes
     from django.db.models import Exists, OuterRef, Q, Subquery
-    from django_model_workers.queues import recover_task_sets, recover_tasks
+    from django_abx_model_workers.queues import recover_task_sets, recover_tasks
 
     now = timezone.now()
     recovery_console = Console(stderr=True, highlight=False, soft_wrap=True)

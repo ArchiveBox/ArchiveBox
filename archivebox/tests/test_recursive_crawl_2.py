@@ -21,7 +21,7 @@ from archivebox.tests.conftest import run_archivebox_cmd
 from archivebox.tests.test_crawl_memory_admission import fresh_memory_history as fresh_memory_history
 
 from archivebox.tests.test_orm_helpers import use_archivebox_db
-from django_model_workers.resource_admission import IO_FULL_STALL_PERCENT, IO_SATURATION_PERCENT
+from django_abx_model_workers.resource_admission import IO_FULL_STALL_PERCENT, IO_SATURATION_PERCENT
 from archivebox.workers.runner import CrawlRunner
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -314,7 +314,7 @@ def test_parser_queues_links_once_with_or_without_streaming(algorithm):
     source = root.output_dir / "staticfile" / "links.txt"
     source.parent.mkdir(parents=True)
     source.write_text("\n".join(sorted(links)))
-    runner = CrawlRunner(crawl, snapshot_ids=[str(root.id)], show_progress=False, process_discovered_snapshots_inline=False)
+    runner = CrawlRunner(crawl, snapshot_ids=[str(root.id)], show_progress=False)
     streamed = []
     runner.bus.on(ProcessStdoutEvent, lambda event: streamed.append(event.line))
     asyncio.run(runner.run())

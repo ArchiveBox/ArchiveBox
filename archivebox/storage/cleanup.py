@@ -422,7 +422,7 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None, marker=N
 
 @contextmanager
 def storage_claim(job):
-    from django_model_workers.claims import renew_process_claim
+    from django_abx_model_workers.claims import renew_process_claim
     from archivebox.misc.db import collection_read_only
     from archivebox.machine.models import Process
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS

@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from abxbus import BaseEvent
 from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessStartedEvent
-from django_abxbus import Projection, WriteTrace, drain_write
+from django_abxbus import Projection, WriteTrace, drain_write, run_event_now
 
 
 def parse_event_datetime(value: str | None):
@@ -190,8 +190,7 @@ class ProcessService(Projection):
         # ProcessStartedEvent handlers can run in parallel. Only this write
         # establishes the foreign key used by ArchiveResult.
         saved = event.emit(ProcessSavedEvent(process_id=str(process.id)))
-        await saved.now()
-        await saved.event_results_list()
+        await run_event_now(saved)
         return process.to_json()
 
     def _save_started_process_to_db(self, event: ProcessStartedEvent):

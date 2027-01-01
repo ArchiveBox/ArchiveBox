@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from functools import cache
-from django_model_workers.queues import QueuePolicy, live_machines
+from django_abx_model_workers.queues import QueuePolicy, live_machines
 from asyncio import Event, Task
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import ExitStack

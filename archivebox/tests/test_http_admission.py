@@ -688,7 +688,7 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
     # Sampling across a power of two changes the monotonic clock's float
     # precision. The second sample must refresh even at that exact deadline.
     tick = nextafter(127.0, 128.0)
-    from django_model_workers import resource_admission as measurements
+    from django_abx_model_workers import resource_admission as measurements
 
     monkeypatch.setattr(measurements, "time", SimpleNamespace(monotonic=lambda: tick))
     monkeypatch.setattr(admission, "cgroup_paths", lambda: [leaf])
@@ -823,7 +823,7 @@ def test_overload_reports_cached_capacity_without_measurement(snapshot, caplog):
             calls = []
 
             def profile(frame, event, arg):
-                if event == "call" and frame.f_globals.get("__name__") == "django_model_workers.resource_admission":
+                if event == "call" and frame.f_globals.get("__name__") == "django_abx_model_workers.resource_admission":
                     calls.append(frame.f_code.co_name)
 
             previous = sys.getprofile()

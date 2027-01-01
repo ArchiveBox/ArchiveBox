@@ -220,7 +220,8 @@ class SnapshotService(snapshot_service.SnapshotService):
         self.queues = queues
         assert queues.refill is not None
         self.refill = queues.refill
-        self.promote_at = asyncio.get_running_loop().time() + self.snapshot_phase_timeout / 2
+        assert self.request.event_timeout is not None
+        self.promote_at = asyncio.get_running_loop().time() + self.request.event_timeout / 2
         self.useful: set[str] = set()
         self.held: set[str] = set()
         self.inputs = _input_plugins(self.catalog)
@@ -232,29 +233,12 @@ class SnapshotService(snapshot_service.SnapshotService):
         self.locks: dict[str, asyncio.Lock] = {}
         self.launches: dict[str, asyncio.Task[None]] = {}
 
-    async def wait_for_turn(self, event: events.SnapshotEvent, pending) -> bool:
-        # A parked URL has no process to kill. Wake its wait directly so X
-        # frees the lease without waiting for another URL on the same host.
-        # acquire records ownership before returning, even if both finish
-        # together. The normal cleanup below releases exactly those slots.
-        stopped = asyncio.create_task(event._force_stop_signal.wait())
-        turn = asyncio.ensure_future(pending)
-        try:
-            await asyncio.wait((turn, stopped), return_when=asyncio.FIRST_COMPLETED)
-            if turn.done():
-                turn.result()
-            return not event._force_stop_signal.is_set()
-        finally:
-            stopped.cancel()
-            turn.cancel()
-            await asyncio.gather(stopped, turn, return_exceptions=True)
-
     async def on_SnapshotEvent(self, event: events.SnapshotEvent) -> None:
         if event.output_dir != str(self.output_dir) or event.snapshot_id != self.snapshot.id:
             return
         try:
             if not self.queues.depth:
-                await self.wait_for_turn(event, self.queues.acquire("", self))
+                await event.wait_for(self.queues.acquire("", self))
             # Even stopped URLs need abx-dl's cleanup and completion events.
             await super().on_SnapshotEvent(event)
         finally:
@@ -383,7 +367,8 @@ class SnapshotService(snapshot_service.SnapshotService):
                 # A disabled hook emits no completion to wake the next URL.
                 if await self._runnable_hook_config(owner, command) is None:
                     return
-                if not await self.wait_for_turn(event, self.queues.acquire(name, self)):
+                await event.wait_for(self.queues.acquire(name, self))
+                if event.force_stop_requested:
                     return
                 if command is self.hooks[0][1] and name in self.queues.shared:
                     start_downloads(event, producers=False)
@@ -401,7 +386,8 @@ class SnapshotService(snapshot_service.SnapshotService):
                     elif not self.queues.start_setup.is_set():
                         for task in self.launches.values():
                             task.add_done_callback(lambda _: self.queues.start_setup.set())
-                    if not await self.wait_for_turn(event, asyncio.shield(self.queues.setup)) or await self.should_abort():
+                    await event.wait_for(asyncio.shield(self.queues.setup))
+                    if event.force_stop_requested or await self.should_abort():
                         return
                 if plugin.name not in self.queues.shared:
                     start_downloads(event, producers=False)

@@ -1,6 +1,6 @@
 __package__ = "archivebox.config"
 
-from django_model_workers.views import WorkerViews
+from django_abx_model_workers.views import WorkerViews
 from django_supervisord_takeover.workers import SupervisordWorkers
 from archivebox.workers.supervisord_util import supervisord
 from django_supervisord_takeover.supervisord_util import CONFIG_FILE_NAME

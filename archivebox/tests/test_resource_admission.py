@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 
 from django_machine_process.detect import cgroup_paths
-from django_model_workers import resource_admission as resources
+from django_abx_model_workers import resource_admission as resources
 from archivebox.workers.resource_admission import ResourceAdmission
-from django_model_workers.resource_admission import disk_backed_swap_free_bytes
+from django_abx_model_workers.resource_admission import disk_backed_swap_free_bytes
 
 
 def test_idle_capture_can_progress_during_snapshot_io_without_admitting_parallel_work():

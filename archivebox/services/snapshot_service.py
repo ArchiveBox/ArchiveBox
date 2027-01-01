@@ -3,11 +3,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from types import MappingProxyType
-from abxbus import BaseEvent
 from .archive_result_service import ArchiveResultSavedEvent
 from dataclasses import dataclass, field
 from django_abx_plugins.selection import parse_plugin_selection
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 from datetime import datetime
 from functools import partial
@@ -499,7 +499,12 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         self._known_outputs: dict[str, set[str]] = {}
         self._output_dirs: dict[str, dict] = {}
         self._previews = {}
-        self._listening = False
+
+    def listen(self) -> None:
+        # Preparation observers must run before the executor. The cleanup
+        # projection publishes files only after the executor stops recorders.
+        self.executions.listen()
+        self.bus.on(SnapshotCleanupEvent, self.on_SnapshotCleanupEvent)
 
     @property
     def previews(self):
@@ -513,7 +518,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
 
     async def on_ArchiveResultSavedEvent(self, event: ArchiveResultSavedEvent) -> None:
         owner = self.executions.active.get(event.snapshot_id)
-        if not owner or not owner.request or not self.bus.event_is_child_of(event, owner.request):
+        if not owner or not self.bus.event_is_child_of(event, owner.request):
             return
         if event.retry_at:
             self._payloads[event.snapshot_id].retry_at = event.retry_at
@@ -603,16 +608,15 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
 
             await discover_hook_files(snapshot_id, event, known, self._output_dirs[snapshot_id])
 
-    async def run(
+    @asynccontextmanager
+    async def capture(
         self,
-        parent: BaseEvent,
         payload: SnapshotPayload,
         *,
         defaults: list[str] | None,
         derived: dict[str, Any],
         factory: Callable[..., DownloadSnapshotService],
-        publish_config: bool,
-    ) -> bool:
+    ) -> AsyncGenerator[SnapshotEvent | None, None]:
         from abx_dl.models import Snapshot
         from archivebox.plugins.discovery import snapshot_attempt_timeout
 
@@ -622,20 +626,15 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         key = str(payload.snapshot.pk)
         output_dir = Path(payload.output_dir)
         if self.stopped(key) or self.interrupted():
-            return False
+            yield None
+            return
         self._known_outputs[key] = set()
         self._output_dirs[key] = {}
 
-        # Register the hook executor after preparation observers and publish
-        # only after abx-dl has finished its cleanup hooks.
-        if not self._listening:
-            self.executions.listen()
-            self.bus.on(SnapshotCleanupEvent, self.on_SnapshotCleanupEvent)
-            self._listening = True
         self._payloads[key] = payload
         try:
-            completed = await self.executions.run(
-                parent,
+            async with self.executions.capture(
+                parent=None,
                 snapshot=Snapshot(id=key, url=payload.snapshot.url, depth=int(payload.snapshot.depth), crawl_id=self.crawl_id),
                 output_dir=output_dir,
                 catalog=catalog,
@@ -643,16 +642,17 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
                 derived=derived,
                 timeout=snapshot_attempt_timeout(catalog, config),
                 factory=factory,
-                publish_config=publish_config,
+                publish_config=False,
                 defer_output_scan=True,
-            )
+            ) as service:
+                yield service.request
+            completed = service.completion
             if completed is None or self.interrupted():
-                return False
+                return
             if not completed.error and config.get("HASHES_COLLECTION_DEDUP") is True:
                 from archivebox.core.collection_dedupe import deduplicate_sealed
 
                 await asyncio.to_thread(deduplicate_sealed, key)
-            return True
         finally:
             if preview := self._previews.pop(key, None):
                 preview.close()
@@ -712,9 +712,11 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         prepared = await asyncio.to_thread(payload.prepare)
         config = prepared.execution_config(service.catalog)
         service.config = RuntimeConfig(user=GlobalConfig(**config), derived=service.config.derived)
+        # Publish only the post-claim config. Until shared setup finishes
+        # its hooks still need the crawl config, even during early downloads.
         setup = self.worker.algorithm.setup if self.worker and self.worker.algorithm else None
         if setup is None or setup.done():
-            await publish_config_events(self.bus, config, parent=event)
+            await publish_config_events(self.bus, config, service.config.derived, parent=event)
 
         def publish_input():
             from django.db import close_old_connections

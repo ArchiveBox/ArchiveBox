@@ -15,7 +15,7 @@ from django.utils import timezone
 from django_live_progress.cache import refresh_in_background
 from django_live_progress.metrics import node_health
 from django_machine_process.detect import LOW_DISK_THRESHOLD_GB, get_live_system_stats
-from django_model_workers.live import ResourceSample, ResourceUsage
+from django_abx_model_workers.live import ResourceSample, ResourceUsage
 
 from archivebox.config.constants import CONSTANTS
 from archivebox.misc.db import uses_crawl_claims

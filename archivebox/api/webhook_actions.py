@@ -282,7 +282,7 @@ def rendered_request(action, payload) -> dict[str, Any]:
 
 def _request(action, hook, payload):
     from archivebox.core.routes_util import get_api_base_url
-    from django_model_workers.claims import lifecycle_locks_held
+    from django_abx_model_workers.claims import lifecycle_locks_held
 
     request = rendered_request(action, payload)
     endpoint = request["endpoint"]

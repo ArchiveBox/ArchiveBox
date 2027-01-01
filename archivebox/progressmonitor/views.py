@@ -24,7 +24,7 @@ from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
 from django_live_progress.views import cached_counts, progress_response
-from django_model_workers.live import WorkerStatus, queue_status, runner_status
+from django_abx_model_workers.live import WorkerStatus, queue_status, runner_status
 
 from archivebox.core.permissions import can_view_snapshot, can_view_snapshots, scoped_records
 from archivebox.core.routes_util import (

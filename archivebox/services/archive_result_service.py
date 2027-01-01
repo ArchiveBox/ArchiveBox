@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessEvent, ProcessStartedEvent, SnapshotCleanupEvent, SnapshotEvent
 from abx_dl.output_files import OutputManifest
-from django_abxbus import EventBatch, Projection, drain_write
+from django_abxbus import EventBatch, Projection, drain_write, run_event_now
 
 from .process_service import ProcessService, ProcessSavedEvent, hook_writes, parse_event_datetime
 
@@ -385,8 +385,7 @@ class ArchiveResultService(Projection):
             saved = event.emit(
                 ArchiveResultSavedEvent(snapshot_id=str(event.snapshot_id), retry_at=snapshot if isinstance(snapshot, datetime) else None)
             )
-            await saved.now()
-            await saved.event_results_list()
+            await run_event_now(saved)
             if isinstance(snapshot, datetime):
                 return
             # Archive storage may block on remote reads. Keep title/URL discovery

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from django_model_workers.claims import claim_scope, held_claims, lifecycle_lock, lifecycle_locks_held, renew_process_claim
+from django_abx_model_workers.claims import claim_scope, held_claims, lifecycle_lock, lifecycle_locks_held, renew_process_claim
 import logging
 import sys
 import threading

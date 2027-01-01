@@ -12,8 +12,8 @@ from django.utils import timezone
 from archivebox.config import CONSTANTS
 from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY, Process
 from django_machine_process.models import get_current_pid_namespace
-from django_model_workers.progress import JobQueue
-from django_model_workers.jobs import run_next_job
+from django_abx_model_workers.progress import JobQueue
+from django_abx_model_workers.jobs import run_next_job
 
 
 TRANSFER_WORKER_TYPE = "crawl-owner-transfer"

@@ -205,6 +205,9 @@ def test_abort_before_first_snapshot_hook_preserves_capture_intent(
     else:
         asyncio.run(runner.run())
 
+    assert len(aborts) == 1
+    assert runner._abort is aborts[0]
+
     # Explicit abort settles the live attempt. Takeover emits no terminal fact:
     # the replacement starts a whole attempt, rather than resuming hook state.
     terminal = bool(user_initiated or error)

@@ -54,7 +54,7 @@ dependencies = [
     "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/64aaad0f1a7d081d5b8f8fbe2e191bf9c7cef59d.tar.gz",
     "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/7c4f37b0eaaa4eb70cfffe59b0e90921c1df3498.tar.gz",
     "django-migration-live-progress @ https://github.com/ArchiveBox/django-migration-live-progress/archive/75929ee5f9fb95772374c3db6b7e004e8a9d35cd.tar.gz",
-    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/5218fd0067a97adb00139d0875882ffcf08cc893.tar.gz",
+    "django-abx-model-workers @ https://github.com/ArchiveBox/django-abx-model-workers/archive/76d2d299a07d2158a32f016ff8185ce136d51f11.tar.gz",
     "django-permission-grid @ https://github.com/ArchiveBox/django-permission-grid/archive/632a14d69f51998caae56e5f423b2593de89efb7.tar.gz",
     "django-record-picker>=0.1.0",
     "django-rules-engine>=0.1.0",
@@ -117,8 +117,8 @@ dependencies = [
     ### Binary/Package Management
     "abxbus==2.5.117",                 # direct imports only; version constrained by abx-dl -> abx-plugins
     "abxpkg==1.13.263",                # direct imports only; version constrained by abx-dl -> abx-plugins
-    "abx-plugins[opencode]==1.14.584", # optional AI runtime clients are owned by the plugin
-    "abx-dl==1.14.242",       # shared abx-dl runtime
+    "abx-plugins[opencode]==1.14.586", # optional AI runtime clients are owned by the plugin
+    "abx-dl==1.14.244",       # shared abx-dl runtime
     ### UUID7 backport for Python <3.14
     "uuid7>=0.1.0; python_version < '3.14'",  # provides the uuid_extensions module on Python 3.13
     "browser-cookie3>=0.20.1",

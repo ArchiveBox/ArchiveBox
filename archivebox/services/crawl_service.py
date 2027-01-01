@@ -6,8 +6,8 @@ from django.utils import timezone
 
 from abx_dl.events import CrawlCleanupEvent, CrawlCompletedEvent, CrawlSetupEvent, CrawlStartEvent
 from abx_dl.services.base import BaseService
-from django_model_workers.claims import claim_lost
-from django_model_workers.events import TaskSetReleaseEvent
+from django_abx_model_workers.claims import claim_lost
+from django_abx_model_workers.events import TaskSetReleaseEvent
 from django_abxbus import db_context
 from asgiref.sync import sync_to_async
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS

@@ -1,7 +1,7 @@
 """Run Uvicorn with explicit listeners so [::] serves both IP families."""
 
 import argparse
-from django_model_workers.asgi import WorkerApplication as BaseWorkerApplication
+from django_abx_model_workers.asgi import WorkerApplication as BaseWorkerApplication
 import logging
 import os
 import socket

@@ -784,12 +784,9 @@ def test_crawl_runner_uses_real_lib_dir_for_machine_binary_config(tmp_path, herm
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("snapshot_id_format", ["queued", "compact", "dashed", "uuid"])
 def test_crawl_runner_without_capture_hooks_emits_lifecycle_and_seals_crawl(tmp_path, snapshot_id_format):
-    from django_model_workers.events import (
+    from django_abx_model_workers.events import (
         TaskSetAdmissionEvent,
         TaskSetReleaseEvent,
-        TaskSetStartEvent,
-        TaskStartEvent,
-        TaskCompletedEvent,
         WorkerCleanupEvent,
     )
     from abx_dl.events import CrawlAbortEvent, CrawlEvent, MachineEvent
@@ -818,9 +815,6 @@ def test_crawl_runner_without_capture_hooks_emits_lifecycle_and_seals_crawl(tmp_
 
     seen_events = {
         TaskSetAdmissionEvent: [],
-        TaskSetStartEvent: [],
-        TaskStartEvent: [],
-        TaskCompletedEvent: [],
         WorkerCleanupEvent: [],
         TaskSetReleaseEvent: [],
         CrawlAbortEvent: [],
@@ -849,7 +843,7 @@ def test_crawl_runner_without_capture_hooks_emits_lifecycle_and_seals_crawl(tmp_
 
     # The crawl aggregates failures by ancestry. A new root for any task
     # would let its CLI command report success after a failed capture.
-    for phase in (TaskSetAdmissionEvent, TaskSetStartEvent, WorkerCleanupEvent, TaskSetReleaseEvent):
+    for phase in (TaskSetAdmissionEvent, WorkerCleanupEvent, TaskSetReleaseEvent):
         assert [event.task_set_id for event in seen_events[phase]] == [str(crawl.id)]
     assert not seen_events[CrawlAbortEvent]
     assert len(crawl_events) == 1
@@ -859,18 +853,18 @@ def test_crawl_runner_without_capture_hooks_emits_lifecycle_and_seals_crawl(tmp_
     assert len(snapshot_completed_events) == 1
     assert len(cleanup_events) == 1
     assert len(completed_events) == 1
-    assert runner.bus.event_is_child_of(crawl_events[0], seen_events[TaskSetStartEvent][0])
-    assert runner.bus.event_is_child_of(snapshot_events[0], seen_events[TaskStartEvent][0])
-    for phase in (TaskStartEvent, TaskCompletedEvent):
-        assert [event.task_id for event in seen_events[phase]] == [snapshot_events[0].snapshot_id]
-        assert runner.bus.event_is_child_of(seen_events[phase][0], start_events[0])
+    assert crawl_events[0].event_parent_id is None
+    assert snapshot_events[0].event_parent_id == start_events[0].event_id
+    assert snapshot_completed_events[0].event_parent_id == snapshot_events[0].event_id
+    assert snapshot_completed_events[0].snapshot_id == snapshot_events[0].snapshot_id
     assert runner.bus.event_is_child_of(setup_events[0], crawl_events[0])
     assert runner.bus.event_is_child_of(start_events[0], crawl_events[0])
     assert runner.bus.event_is_child_of(cleanup_events[0], crawl_events[0])
     assert runner.bus.event_is_child_of(completed_events[0], crawl_events[0])
     assert runner.bus.event_is_child_of(snapshot_events[0], start_events[0])
     assert runner.bus.event_is_child_of(snapshot_completed_events[0], snapshot_events[0])
-    assert any(event.config_type == "user" for event in machine_events)
+    user_configs = [event for event in machine_events if event.config_type == "user"]
+    assert [event.event_parent_id for event in user_configs] == [None, snapshot_events[0].event_id]
 
     crawl.refresh_from_db()
     snapshot = Snapshot.objects.get(crawl=crawl)
@@ -1518,7 +1512,7 @@ def test_deferred_snapshot_releases_owned_lease(crawl):
 
     from archivebox.core.models import Snapshot
     from archivebox.workers.runner import run_due_snapshot
-    from django_model_workers.resource_admission import RESOURCE_RECHECK_SECONDS
+    from django_abx_model_workers.resource_admission import RESOURCE_RECHECK_SECONDS
 
     reserve = psutil.virtual_memory().total + psutil.swap_memory().total + 1
     crawl.status = crawl.StatusChoices.STARTED

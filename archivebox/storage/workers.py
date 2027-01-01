@@ -6,7 +6,7 @@ import heapq
 import json
 from django_filesystem_migrations.storage import fingerprint
 from django_filesystem_migrations.uploads import upload_file, upload_link
-from django_model_workers.scanner import read_checkpoint, save_checkpoint
+from django_abx_model_workers.scanner import read_checkpoint, save_checkpoint
 import logging
 import os
 import stat
@@ -201,7 +201,7 @@ def upload_claim(capture, *, all_machines=False):
     from archivebox.misc.db import notify_storage_upload, sqlite_immediate_transaction_mode
     from django.db import transaction
     from django.db.models.functions import Now
-    from django_model_workers.claims import renew_process_claim
+    from django_abx_model_workers.claims import renew_process_claim
     from archivebox.misc.db import collection_read_only
     from archivebox.machine.models import Process
     from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS

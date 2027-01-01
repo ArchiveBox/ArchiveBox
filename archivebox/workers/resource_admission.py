@@ -3,7 +3,7 @@
 import logging
 
 from django_machine_process.detect import cpu_capacity, DATA_DIR, LOW_DISK_THRESHOLD_GB, cgroup_paths, read_pressure
-from django_model_workers.resource_admission import ResourceAdmission as BaseResourceAdmission
+from django_abx_model_workers.resource_admission import ResourceAdmission as BaseResourceAdmission
 
 
 class ResourceAdmission(BaseResourceAdmission):

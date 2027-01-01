@@ -38,7 +38,7 @@ overrides = [{ name = "django-key-value-editor", url = "https://github.com/Archi
 
 [[package]]
 name = "abx-dl"
-version = "1.14.242"
+version = "1.14.244"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abx-plugins" },
@@ -52,14 +52,14 @@ dependencies = [
     { name = "rich" },
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3f/02/8d6539f97c5c18b2896aec52cc88f0adbcd0b40bee3ed4b8937754faea89/abx_dl-1.14.242.tar.gz", hash = "sha256:49ff52258862b8fd492048bd596316610045c8e9e04d2896919d33a89eef420e", size = 139107, upload-time = "2027-01-01T07:40:23.256Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/54/32/16cd27fdb4538ff58d2a30a883b628cf572223e6d1acf790e32e61c7e209/abx_dl-1.14.244.tar.gz", hash = "sha256:fca595f40e3af79a63948b9ad705bf158cfae9027c6d2bc2b4f7d8a69afc1b66", size = 139172, upload-time = "2027-01-01T08:26:51.958Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/08/77/2315d3ba8b5ff9fb435eaf08c10e13f47eaa38ae2bfa55c867cca4808712/abx_dl-1.14.242-py3-none-any.whl", hash = "sha256:730b6f135a5b99a462ec71d8637df8368bca099121e3343c795df0f08469933a", size = 143264, upload-time = "2027-01-01T07:40:21.18Z" },
+    { url = "https://files.pythonhosted.org/packages/b7/43/1a5b5b81dad7671f27e59c0546f744ac9ff5bf3733a0f54584ee7a3994c3/abx_dl-1.14.244-py3-none-any.whl", hash = "sha256:4c2361faacecccc7f35c5fe8084a2d121ed84c40996688742f60269c3549fdf9", size = 143308, upload-time = "2027-01-01T08:26:50.466Z" },
 ]
 
 [[package]]
 name = "abx-plugins"
-version = "1.14.584"
+version = "1.14.586"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "abxbus" },
@@ -73,9 +73,9 @@ dependencies = [
     { name = "warcio" },
     { name = "zeroconf" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/66/ef/71a94fc7a234bf9313e1612b08db695eac6484b6b1a69d48f5c25edff869/abx_plugins-1.14.584.tar.gz", hash = "sha256:b8d443b7bbe7cc105a23dd37dd5f264f214737a78ed2f87a8cac2085cb033a9d", size = 24610679, upload-time = "2027-01-01T06:34:41.238Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/ff/926ef96a37554cb990751295feffeda7df8ba1a82a7075e114a6595cae88/abx_plugins-1.14.586.tar.gz", hash = "sha256:e931efe2b9ed92c3deaf7cce301f7eb9ac6af9a2aec60019db6951ab1318c9c8", size = 24610766, upload-time = "2027-01-01T08:13:07.112Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/df/af/690300f283592ad6dfa1be1f8532e3740532a52c4bfa679f10c2355b183d/abx_plugins-1.14.584-py3-none-any.whl", hash = "sha256:39b49a3ab3d4a8ce5bf8e8cace01aa300e20e83b9ec4f13a28714816112ea94f", size = 25184229, upload-time = "2027-01-01T06:34:37.189Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/6e/1b2f9f8071a6e0b471d43712d767fc715481978a6403836a673a8677c2df/abx_plugins-1.14.586-py3-none-any.whl", hash = "sha256:6868b5f82e0050d1a08c31e88091dece62c79924f8f7f0578756054f4968df4b", size = 25184301, upload-time = "2027-01-01T08:13:04.167Z" },
 ]
 
 [package.optional-dependencies]
@@ -168,6 +168,7 @@ dependencies = [
     { name = "dateparser" },
     { name = "django" },
     { name = "django-abx-config" },
+    { name = "django-abx-model-workers" },
     { name = "django-abx-plugins" },
     { name = "django-abx-search" },
     { name = "django-abxbus" },
@@ -182,7 +183,6 @@ dependencies = [
     { name = "django-live-progress" },
     { name = "django-machine-process" },
     { name = "django-migration-live-progress" },
-    { name = "django-model-workers" },
     { name = "django-ninja" },
     { name = "django-object-actions" },
     { name = "django-permission-grid" },
@@ -323,8 +323,8 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "abx-dl", specifier = "==1.14.242" },
-    { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.584" },
+    { name = "abx-dl", specifier = "==1.14.244" },
+    { name = "abx-plugins", extras = ["opencode"], specifier = "==1.14.586" },
     { name = "abxbus", specifier = "==2.5.117" },
     { name = "abxpkg", specifier = "==1.13.263" },
     { name = "archivebox", extras = ["allauth"], marker = "extra == 'saml'" },
@@ -341,6 +341,7 @@ requires-dist = [
     { name = "dateparser", specifier = ">=1.2.0" },
     { name = "django", specifier = ">=6.1.4" },
     { name = "django-abx-config", url = "https://github.com/ArchiveBox/django-abx-config/archive/ad2407aec98119501a8a487aefa08d6fa47862f7.tar.gz" },
+    { name = "django-abx-model-workers", url = "https://github.com/ArchiveBox/django-abx-model-workers/archive/76d2d299a07d2158a32f016ff8185ce136d51f11.tar.gz" },
     { name = "django-abx-plugins", url = "https://github.com/ArchiveBox/django-abx-plugins/archive/6d42db99ab8d2de8b74730f60a2e55a8c4b6a516.tar.gz" },
     { name = "django-abx-search", url = "https://github.com/ArchiveBox/django-abx-search/archive/57cb90c574fb12d3d4c5e3f9960813e283633c45.tar.gz" },
     { name = "django-abxbus", url = "https://github.com/ArchiveBox/django-abxbus/archive/df8898d3974d1deb212b0d48a21b8c2480d6f272.tar.gz" },
@@ -360,7 +361,6 @@ requires-dist = [
     { name = "django-live-progress", url = "https://github.com/ArchiveBox/django-live-progress/archive/64aaad0f1a7d081d5b8f8fbe2e191bf9c7cef59d.tar.gz" },
     { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/7c4f37b0eaaa4eb70cfffe59b0e90921c1df3498.tar.gz" },
     { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/75929ee5f9fb95772374c3db6b7e004e8a9d35cd.tar.gz" },
-    { name = "django-model-workers", url = "https://github.com/ArchiveBox/django-model-workers/archive/5218fd0067a97adb00139d0875882ffcf08cc893.tar.gz" },
     { name = "django-ninja", specifier = ">=1.7.3" },
     { name = "django-object-actions", specifier = ">=4.3.0" },
     { name = "django-permission-grid", url = "https://github.com/ArchiveBox/django-permission-grid/archive/632a14d69f51998caae56e5f423b2593de89efb7.tar.gz" },
@@ -1194,6 +1194,29 @@ requires-dist = [
 ]
 
 [[package]]
+name = "django-abx-model-workers"
+version = "0.1.0"
+source = { url = "https://github.com/ArchiveBox/django-abx-model-workers/archive/76d2d299a07d2158a32f016ff8185ce136d51f11.tar.gz" }
+dependencies = [
+    { name = "abxbus" },
+    { name = "atomicwrites" },
+    { name = "django" },
+    { name = "psutil" },
+]
+sdist = { hash = "sha256:e4e933145172d111ee2ecbc0d50268598dac2a3f20e24010b82918fa72d8a23d" }
+
+[package.metadata]
+requires-dist = [
+    { name = "abxbus", specifier = ">=2.5.117" },
+    { name = "atomicwrites", specifier = ">=1.4.1" },
+    { name = "django", specifier = ">=5.2" },
+    { name = "django-admin-data-views", marker = "extra == 'admin'", specifier = ">=0.4.1" },
+    { name = "django-live-progress", marker = "extra == 'live'", git = "https://github.com/ArchiveBox/django-live-progress.git?rev=main" },
+    { name = "psutil", specifier = ">=6" },
+]
+provides-extras = ["admin", "live"]
+
+[[package]]
 name = "django-abx-plugins"
 version = "0.1.0"
 source = { url = "https://github.com/ArchiveBox/django-abx-plugins/archive/6d42db99ab8d2de8b74730f60a2e55a8c4b6a516.tar.gz" }
@@ -1459,29 +1482,6 @@ requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "rich", specifier = ">=14.2" },
 ]
-
-[[package]]
-name = "django-model-workers"
-version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-model-workers/archive/5218fd0067a97adb00139d0875882ffcf08cc893.tar.gz" }
-dependencies = [
-    { name = "abxbus" },
-    { name = "atomicwrites" },
-    { name = "django" },
-    { name = "psutil" },
-]
-sdist = { hash = "sha256:2ca523749022a94aeb9195315a05f75651c7af128fa926eee6e75214f8e03620" }
-
-[package.metadata]
-requires-dist = [
-    { name = "abxbus", specifier = ">=2.5.117" },
-    { name = "atomicwrites", specifier = ">=1.4.1" },
-    { name = "django", specifier = ">=5.2" },
-    { name = "django-admin-data-views", marker = "extra == 'admin'", specifier = ">=0.4.1" },
-    { name = "django-live-progress", marker = "extra == 'live'", git = "https://github.com/ArchiveBox/django-live-progress.git?rev=main" },
-    { name = "psutil", specifier = ">=6" },
-]
-provides-extras = ["admin", "live"]
 
 [[package]]
 name = "django-ninja"

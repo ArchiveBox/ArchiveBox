@@ -9,7 +9,7 @@ __package__ = "archivebox.misc"
 
 from functools import lru_cache
 
-from django_model_workers.scheduler import notify_db_change, wait_for_db_change
+from django_abx_model_workers.scheduler import notify_db_change, wait_for_db_change
 from django_migration_live_progress.history import migration_files, migration_graph_state
 
 # Historical migrations also import the transaction context from this module.
@@ -481,7 +481,7 @@ def install_write_guard(sender, connection, **kwargs):
 
 def _guard_write(execute, sql, params, many, context):
     from django.db import DatabaseError
-    from django_model_workers.claims import claim_lost, lifecycle_locks_held
+    from django_abx_model_workers.claims import claim_lost, lifecycle_locks_held
 
     db = context["connection"]
     # Django sends transaction control through the same wrapper. Include
