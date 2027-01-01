@@ -1,0 +1,97 @@
+archivebox/api/webhook_actions.py
+  s_f7f091a1158b0b::t_67fda2e75b8d3c 285
+archivebox/api/webhooks.py
+  s_f7f091a1158b0b::t_056b27bad69cec 118
+archivebox/config/views.py
+  s_f7f091a1158b0b::t_4a8795e5c96039 3
+archivebox/core/recovery_util.py
+  s_f7f091a1158b0b::t_4d21170928400a 17
+archivebox/core/rescan.py
+  s_f7f091a1158b0b::t_1a3cb18ac909cb 29
+archivebox/crawls/algorithm_urls_all_at_once.py
+  s_f7f091a1158b0b::t_1c4484553f32f3 223-224,241,370-371,389-390
+archivebox/crawls/base_algorithm.py
+  s_f7f091a1158b0b::t_ebe8c94b1754c3 7
+archivebox/crawls/locks.py
+  s_f7f091a1158b0b::t_055e706fa15c94 3
+archivebox/misc/db.py
+  s_f7f091a1158b0b::t_f0da588d6431d3 12,484
+archivebox/personas/runtime.py
+  s_f7f091a1158b0b::t_32e37ea2e1d1df 12-13
+archivebox/progressmonitor/metrics.py
+  s_f7f091a1158b0b::t_43afe708b5e221 18
+archivebox/progressmonitor/views.py
+  s_f7f091a1158b0b::t_725e6c3b253b65 27
+archivebox/services/archive_result_service.py
+  s_f7f091a1158b0b::t_072df652d23252 15,388
+archivebox/services/crawl_service.py
+  s_f7f091a1158b0b::t_2579d5dd5aeabe 9-10
+archivebox/services/process_service.py
+  s_f7f091a1158b0b::t_c374bb3328a9f4 17,193
+archivebox/services/snapshot_service.py
+  s_06443f41d0b963::t_ca7fc21384d0c2 9-10,502-507,521,611-612,619,629-630,636-637,645,647-649,651,715-716,719
+archivebox/storage/cleanup.py
+  s_f7f091a1158b0b::t_d484713ed790ba 425
+archivebox/storage/workers.py
+  s_557010352b5004::t_4685d30b7b2f39 9,204
+archivebox/tests/test_config_MAX_limits.py
+  s_06443f41d0b963::t_d76d5e37af88b4 158
+archivebox/tests/test_crawl_runner.py
+  s_f7f091a1158b0b::t_539c6aa054f933 787,846,856-859,866-867,1515
+archivebox/tests/test_crawl_runner_2.py
+  s_f7f091a1158b0b::t_11cb338f94d621 208-210
+archivebox/tests/test_http_admission.py
+  s_f7f091a1158b0b::t_f2ce7a790261b6 691,826
+archivebox/tests/test_output_path_deletion.py
+  s_f7f091a1158b0b::t_7f90d5c07fa560 123
+archivebox/tests/test_recursive_crawl_2.py
+  s_f7f091a1158b0b::t_17d9897d120935 24,317
+archivebox/tests/test_resource_admission.py
+  s_f7f091a1158b0b::t_df175c1d0d55b2 12,14
+archivebox/workers/archive_jobs.py
+  s_f7f091a1158b0b::t_8039c8481f5d9b 15-16
+archivebox/workers/http_server.py
+  s_f7f091a1158b0b::t_814afe88b73b11 4
+archivebox/workers/models.py
+  s_f7f091a1158b0b::t_e59344c87b8431 6-7
+archivebox/workers/resource_admission.py
+  s_f7f091a1158b0b::t_822da9664554c5 6
+archivebox/workers/runner.py
+  s_06443f41d0b963::t_f339790dfcdbf0 9,13,30,42,46,55,76,79,238,428,432,455,777-778,780-785,797,819-830,842-844,846-848,850-851,853,855,858,863-864
+pyproject.toml
+  s_f7f091a1158b0b::t_8516b991c488bd 57,120-121
+uv.lock
+  s_f7f091a1158b0b::t_154cee01a1eec1 41,55,57,62,76,78,171,326-327,344,1196-1218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6be3f83e0edc30bb0ad494a397664da4012a9584",
+  "prompts": {},
+  "sessions": {
+    "s_06443f41d0b963": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c63b-b898-7de0-bf45-189a5b3b13fc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_f7f091a1158b0b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cfe8-e04a-7a70-9c00-d88fe4c07914",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
