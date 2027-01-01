@@ -78,7 +78,7 @@ window.LiveProgress(ui => {
         const adminUrl = snapshot.admin_url || `/admin/core/snapshot/${snapshot.id || 'unknown'}/change/`;
         const canCancel = snapshot.status === 'queued' || snapshot.status === 'started';
         const cancelBtn = canCancel
-            ? `<button class="cancel-item-btn" data-cancel-type="snapshot" data-action="cancel" data-action-url="/api/v1/core/snapshot/${snapshot.id}" data-snapshot-id="${snapshot.id}" data-task-id="${snapshot.id}" data-label="✕" title="Cancel snapshot">✕</button>`
+            ? `<button class="cancel-item-btn" data-cancel-type="snapshot" data-action="cancel" data-action-url="/api/v1/core/snapshot/${snapshot.id}" data-snapshot-id="${snapshot.id}" data-task-id="${snapshot.id}" data-label="✕" aria-label="Cancel snapshot" title="Cancel snapshot">✕</button>`
             : '';
         // Queued snapshots with nothing to report yet render as one compact
         // line; the status badge and cancel button already convey the state.
@@ -258,7 +258,7 @@ window.LiveProgress(ui => {
             : '';
         const canCancel = crawl.status === 'queued' || crawl.status === 'started' || crawl.status === 'paused';
         const cancelBtn = canCancel
-            ? `<button class="cancel-item-btn" data-cancel-type="crawl" data-action="cancel" data-action-url="/api/v1/crawls/crawl/${crawl.id}" data-crawl-id="${crawl.id}" data-job-id="${crawl.id}" data-label="✕" title="Cancel crawl">✕</button>`
+            ? `<button class="cancel-item-btn" data-cancel-type="crawl" data-action="cancel" data-action-url="/api/v1/crawls/crawl/${crawl.id}" data-crawl-id="${crawl.id}" data-job-id="${crawl.id}" data-label="✕" aria-label="Cancel crawl" title="Cancel crawl">✕</button>`
             : '';
         const actions = canCancel ? crawlAction(crawl) + cancelBtn : '';
         const queued = crawl.status === 'queued';
