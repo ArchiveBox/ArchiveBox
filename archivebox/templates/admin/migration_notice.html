@@ -70,7 +70,9 @@
     @media (prefers-reduced-motion:no-preference) { :is(#archivebox-migrations,#archivebox-jobs) .running::before {animation:abx-rotate 1s linear infinite} }
     @keyframes abx-rotate { to {transform:rotate(360deg)} }
     :is(#archivebox-migrations,#archivebox-jobs) :is(.abx-versions,.abx-server,.abx-others,.abx-info) {display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
-    #archivebox-migrations .abx-versions,#archivebox-migrations .abx-action {grid-column:2/-1}
+    /* Only reserve the third column when there's a meter or detail to show. */
+    #archivebox-migrations :is(.abx-versions,.abx-action,.abx-state:last-child) {grid-column:2/-1}
+    #archivebox-migrations .abx-action {display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
     #archivebox-migrations .abx-chip {display:inline-flex;align-items:center;gap:6px;padding:1px 7px;border-radius:5px;background:color-mix(in srgb,var(--body-fg) 7%,transparent);color:var(--body-fg);font-size:11.5px}
     #archivebox-migrations .serving {background:light-dark(#e0eaff, var(--selected));color:light-dark(#204f9d, var(--blue));font-weight:600}
     #archivebox-migrations .target {background:light-dark(#d6f3eb, #203e34);color:light-dark(#126554, #7edbd5);font-weight:600}
@@ -79,7 +81,7 @@
     :is(#archivebox-migrations,#archivebox-jobs) :is(strong,time) {white-space:nowrap}
     :is(#archivebox-migrations,#archivebox-jobs) .abx-meter {display:grid;grid-template-columns:minmax(72px,11vw) 3.4em;gap:6px;align-items:center}
     :is(#archivebox-migrations,#archivebox-jobs) progress {width:100%;min-width:0;height:11px;accent-color:light-dark(#168979, #7edbd5)}
-    #archivebox-migrations code {display:block;width:fit-content;white-space:normal;padding:2px 6px;user-select:all;background:var(--body-bg);border-radius:4px}
+    #archivebox-migrations code {white-space:normal;padding:2px 6px;user-select:all;background:var(--body-bg);border-radius:4px}
     #abx-peers {display:contents}
     @media (min-width:681px) {
         #archivebox-migrations .abx-db .abx-info {flex-wrap:nowrap}
@@ -91,7 +93,7 @@
         :is(#archivebox-migrations,#archivebox-jobs) .abx-row {grid-template-columns:120px 158px minmax(0,1fr);column-gap:6px}
     }
     @media (max-width:680px) {
-        :is(#archivebox-migrations,#archivebox-jobs) .abx-row {grid-template-columns:118px minmax(0,1fr);column-gap:6px;padding-block:2px}
+        :is(#archivebox-migrations,#archivebox-jobs) .abx-row {grid-template-columns:min(118px,27vw) minmax(0,1fr);column-gap:6px;padding-block:2px}
         #archivebox-migrations .abx-versions {display:contents}
         :is(#archivebox-migrations,#archivebox-jobs) .abx-info,#archivebox-migrations .abx-others {grid-column:1/-1;margin-left:19px;gap:2px 6px}
         #archivebox-migrations .abx-others:has(#abx-peers:empty):not(:has(time)) {display:none}
