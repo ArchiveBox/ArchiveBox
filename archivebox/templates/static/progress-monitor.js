@@ -1000,6 +1000,7 @@ window.LiveProgress(ui => {
                 && data.scope?.snapshot_status === 'sealed'
                 && data.scope.snapshot_id.replace(/-/g, '') === progressEndpoint.searchParams.get('snapshot_id')?.replace(/-/g, '');
         },
+        showLastPing: false,
         taskParam: 'snapshot_id',
         jobParam: 'crawl_id',
         expandedParam: 'expanded_crawl',
