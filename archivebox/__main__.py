@@ -28,7 +28,8 @@ def main():
 
     from .cli import main as run_cli
 
-    run_cli(args=args)
+    # Importing cli consumes global flags such as --init before Click parses the subcommand.
+    run_cli()
 
 
 if __name__ == "__main__":

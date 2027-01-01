@@ -95,6 +95,23 @@ def test_cli_refuses_source_root_without_side_effects_and_allows_separate_data_d
     assert (data_dir / "logs").is_dir()
 
 
+def test_status_with_init_creates_collection_before_running(tmp_path):
+    # Exercise the module entrypoint even when an older console script still imports cli directly.
+    env = cli_env()
+    _set_test_source_pythonpath(env)
+    result = subprocess.run(
+        [sys.executable, "-m", "archivebox", "status", "--init"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert (tmp_path / "index.sqlite3").is_file()
+    assert "SQL Main Index: 0 links" in result.stdout
+
+
 def test_init_creates_collection_schema_directories_config_and_permissions(tmp_path):
     """Inspect all outputs of one real fresh init; upgrade cases stay separate."""
     result = run_archivebox_cmd(["init"])
