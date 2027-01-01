@@ -294,7 +294,7 @@ This option supersedes the removed `PUBLIC_SNAPSHOTS` boolean and is also driven
 **Possible Values:** [`""`]/`wget,favicon,screenshot`/`chrome,singlefile,dom`/...
 Comma-separated **whitelist** of plugins to load and run for this archiving run. When empty (the default), ArchiveBox uses the installed/enabled plugin set — i.e. every plugin whose `<PLUGIN>_ENABLED` config evaluates true.
 
-When set, only the listed plugins (plus any plugins they declare as `required_plugins` in their `config.json` — e.g. picking `singlefile` automatically pulls in `chrome`) participate in the run. Equivalent to the CLI flag:
+When set, only the listed plugins (plus any plugins they declare as `required_plugins` in their `config.json` — e.g. picking `singlefile` automatically pulls in `chrome`) participate in the run. If none of them is a `parse_*_urls` plugin, the enabled ones still read a submitted bookmark export, feed or other document to find its URLs. Equivalent to the CLI flag:
 
 ```bash
 archivebox add --plugins=wget,favicon,screenshot https://example.com

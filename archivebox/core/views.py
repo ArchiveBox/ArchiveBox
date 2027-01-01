@@ -2713,7 +2713,7 @@ class AddView(UserPassesTestMixin, FormView):
         # Ask the hooks for one more URL than the Add form displays. Let
         # them stop on record boundaries, including multiline CSV fields.
         with TemporaryDirectory() as directory:
-            snapshots = parse_crawl_input(text, Path(directory), settings.CONFIG, limit=101)
+            snapshots = parse_crawl_input(text, Path(directory), settings.CONFIG, plugins=settings.CONFIG.PLUGINS, limit=101)
         input_format = next((fmt for item in snapshots if (fmt := getattr(item, "format", None))), None)
         urls = list(dict.fromkeys(item.url for item in snapshots))[:101]
         return JsonResponse({"format": input_format, "urls": urls})

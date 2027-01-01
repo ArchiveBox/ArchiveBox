@@ -80,7 +80,9 @@ from django_abx_model_workers.claims import after_lifecycle_locks, claim_lost
 from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
 
 
-def parse_crawl_input(source: str, output_dir: Path, config, *, parser_name="auto", derived_config=None, limit=0):
+def parse_crawl_input(
+    source: str, output_dir: Path, config, *, parser_name="auto", derived_config=None, persona=None, plugins=None, limit=0
+):
     from abx_dl.orchestrator import parse_input
 
     # In auto mode each enabled input hook decides what it can read.
@@ -91,6 +93,26 @@ def parse_crawl_input(source: str, output_dir: Path, config, *, parser_name="aut
         parser = {"json": "jsonl", "atom": "rss", "wallabag_atom": "rss", "csv": "txt", "tsv": "txt"}.get(parser_name, parser_name)
         catalog = catalog.select([parser if parser.startswith("parse_") else f"parse_{parser}_urls"])
         enable_requested_plugins(runtime_config, catalog)
+    else:
+        # PLUGINS selects what captures each page. A selection without an input
+        # hook turns them all off, so the document would yield no URLs. Use each
+        # hook's own setting then. Enabling them all would also run a hook that
+        # was disabled by itself.
+        input_hooks = {name: plugin.enabled_key for name, plugin in catalog.items() if plugin.config.x_accepts_internal_input}
+        # A hook without an ENABLED setting has no flag, so look for its name too.
+        selected = input_hooks.keys() & set(parse_plugin_selection(plugins) or ())
+        if not selected and not any(runtime_config.get(key) for key in input_hooks.values()):
+            from archivebox.config.common import get_config
+            from archivebox.machine.models import Machine
+
+            # A saved PLUGINS already changes the flags while Machine.config loads.
+            # Blank it there too, not only in the overrides above the persona.
+            machine = Machine.current_readonly(fields=("config",)) or Machine()
+            machine.config = {**(machine.config or {}), "PLUGINS": ""}
+            own_config = get_config(machine=machine, persona=persona, overrides={"PLUGINS": ""}, include_env=False)
+            # This also keeps the hooks that the environment disables off. A hook
+            # without an ENABLED setting is always on and needs no change here.
+            enable_requested_plugins(runtime_config, catalog.select([name for name, key in input_hooks.items() if own_config.get(key)]))
 
     def input_env(env):
         # The crawl limit applies after filtering and deduplication. Only
@@ -731,6 +753,8 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
             runtime_config,
             parser_name=parser_name,
             derived_config=self.derived_config,
+            persona=self.profile.persona,
+            plugins=self.base_config.get("PLUGINS"),
         )
         records = [snapshot.model_dump(mode="json") for snapshot in discovered]
         created = self.task_set.create_discovered_snapshots(None, records, depth=0)

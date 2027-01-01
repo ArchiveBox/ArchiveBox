@@ -18,6 +18,7 @@ import psutil
 
 from archivebox.core.models import ArchiveResult, Snapshot, Tag
 from archivebox.crawls.models import Crawl
+from archivebox.personas.models import Persona
 from archivebox.tests.conftest import (
     cli_env,
     run_archivebox_cmd,
@@ -35,6 +36,9 @@ from .test_cli_add_1 import (
     malicious_add_inputs as malicious_add_inputs,
     assert_no_file_or_shell_payload_snapshots as assert_no_file_or_shell_payload_snapshots,
 )
+
+
+NOTE_PARSERS_OFF = {"PARSE_TXT_URLS_ENABLED": "False", "PARSE_HTML_URLS_ENABLED": "False"}
 
 
 @pytest.fixture
@@ -195,6 +199,90 @@ def test_add_bookmarks_import_reuses_tags_in_any_case(initialized_archive, https
         assert tags_by_url == {one: {"Python", "Linux"}, two: {"Python", "Linux"}}
         assert Tag.objects.filter(name__iexact="python").count() == 1
         assert Tag.objects.filter(name__iexact="linux").count() == 1
+
+
+@pytest.mark.timeout(180)
+@pytest.mark.parametrize(
+    ("args", "env", "machine_config", "persona_config", "imported"),
+    [
+        (["--plugins=wget"], {}, {}, {}, ["/bookmark", "/note"]),
+        ([], {"PLUGINS": "wget"}, {}, {}, ["/bookmark", "/note"]),
+        ([], {}, {"PLUGINS": "wget"}, {}, ["/bookmark", "/note"]),
+        # Parsers disabled by themselves stay off. Only the bookmark parser is left.
+        (["--plugins=wget"], NOTE_PARSERS_OFF, {}, {}, ["/bookmark"]),
+        ([], {}, {"PLUGINS": "wget", **NOTE_PARSERS_OFF}, {}, ["/bookmark"]),
+        ([], {}, {}, {"PLUGINS": "wget", **NOTE_PARSERS_OFF}, ["/bookmark"]),
+        # A parser enabled by itself, or selected, still reads the import alone.
+        (["--plugins=wget"], {"PARSE_NETSCAPE_URLS_ENABLED": "True"}, {}, {}, ["/bookmark"]),
+        (["--plugins=wget,parse_netscape_urls"], {}, {}, {}, ["/bookmark"]),
+    ],
+    ids=["cli", "env", "machine", "env-parsers-off", "machine-parsers-off", "persona-parsers-off", "env-parser-on", "selected-parser"],
+)
+def test_add_reads_import_with_selected_capture_plugins(
+    initialized_archive,
+    httpserver,
+    args,
+    env,
+    machine_config,
+    persona_config,
+    imported,
+):
+    for path in ("/bookmark", "/note"):
+        httpserver.expect_request(path).respond_with_data("<title>Saved</title>", content_type="text/html")
+    bookmarks = f"""<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+<DT><A HREF="{httpserver.url_for("/bookmark")}" ADD_DATE="1700000000">Bookmark</A>
+<DD>See also {httpserver.url_for("/note")}
+</DL><p>
+"""
+    if machine_config:
+        settings = [f"{key}={value}" for key, value in machine_config.items()]
+        run_archivebox_cmd(["config", "--set", *settings], cwd=initialized_archive, env=cli_env(), check=True)
+    if persona_config:
+        with use_archivebox_db(initialized_archive):
+            Persona.objects.create(name="Reading", config=persona_config)
+        args = [*args, "--persona=Reading"]
+
+    result = run_archivebox_cmd(["add", "--depth=0", *args], cwd=initialized_archive, env=cli_env(env), stdin=bookmarks, timeout=150)
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    with use_archivebox_db(initialized_archive):
+        assert set(Snapshot.objects.values_list("url", flat=True)) == {httpserver.url_for(path) for path in imported}
+        # Parsing the import must not add parsers to each page's capture.
+        captured = set(ArchiveResult.objects.values_list("plugin", flat=True))
+        assert captured == ({"wget", "parse_netscape_urls"} if "--plugins=wget,parse_netscape_urls" in args else {"wget"})
+
+
+@pytest.mark.timeout(180)
+@pytest.mark.parametrize(
+    ("plugins", "imported"),
+    [("wget", ["/custom", "/one"]), ("wget,parse_custom_urls", ["/custom"])],
+    ids=["not-selected", "selected"],
+)
+def test_add_reads_import_with_custom_parser_that_has_no_enabled_setting(initialized_archive, httpserver, plugins, imported):
+    """ENABLED is optional in a plugin manifest, so choosing parsers for an import must not require it."""
+    for path in ("/custom", "/one"):
+        httpserver.expect_request(path).respond_with_data("<title>Saved</title>", content_type="text/html")
+    plugin_dir = initialized_archive / "custom_plugins" / "parse_custom_urls"
+    plugin_dir.mkdir(parents=True)
+    manifest = {"name": plugin_dir.name, "title": "Parse Custom URLs", "properties": {}, "x-accepts-internal-input": True}
+    (plugin_dir / "config.json").write_text(json.dumps(manifest))
+    hook = plugin_dir / "on_Snapshot__75_parse_custom_urls.sh"
+    found = json.dumps({"type": "Snapshot", "url": httpserver.url_for("/custom"), "depth": 1, "plugin": plugin_dir.name})
+    hook.write_text(f"#!/bin/sh\necho '{found}'\n")
+    hook.chmod(0o755)
+
+    result = run_archivebox_cmd(
+        ["add", "--depth=0", f"--plugins={plugins}"],
+        cwd=initialized_archive,
+        env=cli_env(),
+        stdin=f"Reading list\n{httpserver.url_for('/one')}\n",
+        timeout=150,
+    )
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    with use_archivebox_db(initialized_archive):
+        assert set(Snapshot.objects.values_list("url", flat=True)) == {httpserver.url_for(path) for path in imported}
 
 
 def test_add_bg_queues_direct_url_snapshot(initialized_archive):
