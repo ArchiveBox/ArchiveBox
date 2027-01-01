@@ -91,24 +91,41 @@ def test_site_export_ui_requires_absolute_server_path(admin_client, saved_site):
     assert page.json() == {"format": "html_zip", "query": "domain=example.com", "count": 0, "jobs": []}
 
 
-def test_snapshot_setting_uses_machine_config(admin_client, saved_site):
+@pytest.mark.parametrize("config", [None, {"TIMEOUT": 127}])
+def test_snapshot_setting_uses_machine_config(admin_client, config):
+    from django.urls import reverse
+    from lxml.html import fromstring
     from archivebox.config.collection import _load_file_config_dict
     from archivebox.config.common import get_config
     from archivebox.machine.models import Machine
 
-    crawl = saved_site[0][0].crawl
-    crawl.tags_str = "site-clone"
-    crawl.save(update_fields=["tags_str"])
-    endpoint = f"/admin/domains/{crawl.pk}/link-settings/"
-    before = dict(require(Machine.current().config))
+    machine = Machine.current()
+    # The settings editor must merge the change into the latest persisted
+    # values even when Machine.current() has already been cached.
+    machine.save(update_fields=["config"])
+    Machine.objects.filter(pk=machine.pk).update(config=config)
+    url = reverse("admin:machine_machine_change", args=[machine.pk])
     for enabled in (True, False):
-        response = admin_client.post(endpoint, {"rewrite_archived_links": "on"} if enabled else {}, HTTP_HOST=ADMIN_TEST_HOST)
-        assert response.status_code == 302
-        assert response.url == "/admin/domains/"
-        assert get_config().REWRITE_ARCHIVED_LINKS is enabled
-        assert Machine.current().config == {**before, "REWRITE_ARCHIVED_LINKS": enabled}
+        page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+        assert page.status_code == 200
+        form = fromstring(page.content).get_element_by_id("machine_form")
+        fields = dict(form.form_values())
+        # The key-value widget fills the hidden JSON input on submit.
+        fields["config"] = json.dumps(page.context["adminform"].form.initial["config"] or {})
+        fields.update(
+            settings_editor="1",
+            settings_changed="REWRITE_ARCHIVED_LINKS",
+            plugin_config__archivebox__REWRITE_ARCHIVED_LINKS=str(enabled).lower(),
+        )
+        response = admin_client.post(url, fields, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 302, response.context["adminform"].form.errors
+        machine.refresh_from_db()
+        # The editor removes overrides when the user selects the default.
+        expected = {"REWRITE_ARCHIVED_LINKS": True} if enabled else {}
+        assert machine.config == {**(config or {}), **expected}
         file_config, _mtime = _load_file_config_dict()
-        assert file_config["REWRITE_ARCHIVED_LINKS"].lower() == str(enabled).lower()
+        assert file_config.get("REWRITE_ARCHIVED_LINKS") == ("True" if enabled else None)
+        assert get_config().REWRITE_ARCHIVED_LINKS is enabled
 
 
 def test_static_zip_export_and_size_limit_use_saved_pages(saved_site, tmp_path):

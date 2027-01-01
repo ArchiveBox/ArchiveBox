@@ -207,14 +207,8 @@ class TestArchiveResultAdminListView:
         assert response.status_code == 200
         assert b"Title result" in response.content
         assert b"TITLE_TIMEOUT" not in response.content
-        command_url = reverse("admin:core_archiveresult_command", args=[result.pk])
-        assert f'data-command-url="{command_url}"'.encode() in response.content
-        with CaptureQueriesContext(connection) as command_queries:
-            command = admin_client.get(command_url, HTTP_HOST=ADMIN_TEST_HOST)
-        assert command.status_code == 200
-        assert b"TITLE_TIMEOUT=60" in command.content
-        assert b"abx-dl --plugins=title" in command.content
-        assert all(f'"machine_process"."{field}"' not in query["sql"] for query in command_queries for field in ("stdout", "stderr"))
+        assert b"data-copy-command" in response.content
+        assert f"abx-dl --plugins={result.plugin} {snapshot.url}".encode() in response.content
 
         loaded = next(row for row in response.context["cl"].result_list if row.pk == result.pk)
         assert {"env", "stdout", "stderr"} <= loaded.process.get_deferred_fields()

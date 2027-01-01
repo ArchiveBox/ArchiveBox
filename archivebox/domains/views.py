@@ -20,7 +20,6 @@ from django.views.decorators.http import require_http_methods, require_POST
 from archivebox.core.permissions import superuser_required
 from archivebox.config import CONSTANTS
 from archivebox.config.common import get_request_config
-from archivebox.machine.models import Machine
 from .scope import crawl_site_scope, normalize_site_scope
 from archivebox.core.admin_site import archivebox_admin
 from archivebox.core.admin_snapshots import SnapshotActionMenu
@@ -390,19 +389,14 @@ def index(request):
     )
 
 
-def _site_context(request, clone_id=None):
-    crawl = get_object_or_404(Crawl.objects.select_related("persona", "schedule"), pk=clone_id) if clone_id else None
-    try:
-        scope = crawl_site_scope(crawl) if crawl else normalize_site_scope(request.POST.get("scope") or request.GET.get("scope"))
-    except ValueError as error:
-        raise Http404(str(error)) from error
-    return crawl, scope
-
-
 @superuser_required
 @require_http_methods(["GET"])
 def detail(request, clone_id=None):
-    _crawl, scope = _site_context(request, clone_id)
+    crawl = get_object_or_404(Crawl, pk=clone_id) if clone_id else None
+    try:
+        scope = crawl_site_scope(crawl) if crawl else normalize_site_scope(request.GET.get("scope"))
+    except ValueError as error:
+        raise Http404(str(error)) from error
     domains = []
     for part in scope.split(","):
         authority = part.split("/", 1)[0]
@@ -425,14 +419,3 @@ def action(request, clone_id, action):
         else:
             messages.info(request, "Crawl cannot be resumed in its current state.")
     return redirect(crawl.admin_change_url)
-
-
-@superuser_required
-@require_POST
-def link_settings(request, clone_id=None):
-    crawl, scope = _site_context(request, clone_id)
-    machine = Machine.current()
-    machine.refresh_from_db(fields=["config"])
-    machine.config = {**(machine.config or {}), "REWRITE_ARCHIVED_LINKS": request.POST.get("rewrite_archived_links") == "on"}
-    machine.save(update_fields=["config"])
-    return redirect("domains:index")

@@ -162,37 +162,6 @@ def test_explicit_empty_native_filters_clear_generic_config(admin_client):
     assert crawl.url_passes_filters("https://example.com/")
 
 
-def test_snapshot_toggle_preserves_config_changed_after_machine_cache(admin_client):
-    from archivebox.machine.models import Machine
-
-    cached = Machine.current()
-    cached.save(update_fields=["config"])
-    updated = {**(cached.config or {}), "TIMEOUT": 127}
-    Machine.objects.filter(pk=cached.pk).update(config=updated)
-    response = admin_client.post(
-        "/admin/domains/site/link-settings/",
-        {"scope": "example.com", "rewrite_archived_links": "on"},
-        HTTP_HOST=ADMIN_TEST_HOST,
-    )
-    assert response.status_code == 302
-    assert Machine.objects.get(pk=cached.pk).config == {**updated, "REWRITE_ARCHIVED_LINKS": True}
-
-
-def test_snapshot_toggle_with_null_machine_config(admin_client):
-    from archivebox.machine.models import Machine
-
-    machine = Machine.current()
-    Machine.objects.filter(pk=machine.pk).update(config=None)
-    response = admin_client.post(
-        "/admin/domains/site/link-settings/",
-        {"scope": "archivebox.io", "rewrite_archived_links": "on"},
-        HTTP_HOST=ADMIN_TEST_HOST,
-    )
-    assert response.status_code == 302
-    machine.refresh_from_db()
-    assert machine.config and machine.config["REWRITE_ARCHIVED_LINKS"] is True
-
-
 def test_repeated_pause_does_not_report_success(admin_client):
     from archivebox.crawls.models import Crawl
 

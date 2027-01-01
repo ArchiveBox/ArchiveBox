@@ -213,11 +213,11 @@ def test_process_env_admin_search_and_abx_dl_command(admin_client, snapshot, dja
     assert b"USER_AGENT=SharedAgent" in detail.content
     assert b"TITLE_TIMEOUT=31" in detail.content
     assert b"private-value" not in detail.content
-    command = admin_client.get(reverse("admin:core_archiveresult_command", args=[result.pk]), HTTP_HOST=ADMIN_TEST_HOST)
-    assert command.status_code == 200
-    assert "USER_AGENT=SharedAgent" in command.json()["command"]
-    assert "TITLE_TIMEOUT=31" in command.json()["command"]
-    assert b"private-value" not in command.content
+    result_page = admin_client.get(reverse("admin:core_archiveresult_change", args=[result.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+    assert result_page.status_code == 200
+    assert b"abx-dl --plugins=title" in result_page.content
+    for value in (b"SharedAgent", b"TITLE_TIMEOUT", b"private-value"):
+        assert value not in result_page.content
 
     admin_client.logout()
     for user in (
@@ -227,10 +227,12 @@ def test_process_env_admin_search_and_abx_dl_command(admin_client, snapshot, dja
     ):
         if user:
             admin_client.force_login(user)
-        for view, pk in (("machine_process_change", hook.pk), ("core_archiveresult_command", result.pk)):
-            response = admin_client.get(reverse(f"admin:{view}", args=[pk]), HTTP_HOST=ADMIN_TEST_HOST)
-            assert response.status_code in (302, 403)
-            assert b"SharedAgent" not in response.content
+        response = admin_client.get(reverse("admin:machine_process_change", args=[hook.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code in (302, 403)
+        assert b"SharedAgent" not in response.content
+        result_page = admin_client.get(reverse("admin:core_archiveresult_change", args=[result.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+        assert b"SharedAgent" not in result_page.content
+        assert b"data-copy-command" not in result_page.content
 
 
 def test_process_env_changes_do_not_change_other_hooks():

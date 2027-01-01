@@ -144,7 +144,12 @@
 {% endwith %}
 <details class="result-fields"{% if errors %} open{% endif %}>
   <summary>Result fields and raw data</summary>
-  {% if user.is_superuser %}<button type="button" class="admin-btn" data-command-url="{% url 'admin:core_archiveresult_command' original.pk %}">Copy abx-dl command</button>{% endif %}
+  {% if result_detail.abx_dl_command %}
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <button type="button" class="admin-btn" data-copy-command>Copy abx-dl command</button>
+      <code style="overflow-wrap:anywhere">{{ result_detail.abx_dl_command }}</code>
+    </div>
+  {% endif %}
   {{ block.super }}
 </details>
 {% else %}{{ block.super }}{% endif %}

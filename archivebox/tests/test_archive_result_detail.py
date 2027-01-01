@@ -83,7 +83,7 @@ def test_archive_result_detail_uses_persisted_metadata_and_native_form(client, a
     assert urlsplit(detail["files_url"]).query == "files=1"
     page = response.content.decode()
     assert escape(detail["command"]) in page
-    assert "abx-dl --plugins=screenshot" not in page
+    assert f"abx-dl --plugins={result.plugin} {snapshot.url}" in page
     assert page.index("Capture timeline") < page.index('name="output_str"')
     for field in (
         "snapshot",
@@ -275,10 +275,13 @@ def check_native_result_detail(browser, origin, admin_user, result, mode):
     expect(page.frame_locator(".result-files-frame").get_by_text("main.png", exact=True)).to_be_visible()
     expect(page.locator(".admin-toolbar button[name='_continue']")).to_be_visible()
     page.locator(".result-fields > summary").click()
-    expect(page.get_by_role("button", name="Copy abx-dl command")).to_have_attribute(
-        "data-command-url",
-        reverse("admin:core_archiveresult_command", args=[result.pk]),
-    )
+    command = page.locator(".result-fields button[data-copy-command] + code")
+    expected = f"abx-dl --plugins={result.plugin} {result.snapshot.url}"
+    expect(command).to_have_text(expected)
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
+    page.get_by_role("button", name="Copy abx-dl command").click()
+    expect(page.get_by_role("button", name="Copied")).to_be_visible()
+    assert page.evaluate("navigator.clipboard.readText()") == expected
     expect(page.locator('textarea[name="output_str"]')).to_have_value("main.png")
     page.close()
 

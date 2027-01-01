@@ -14,9 +14,8 @@ from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
 from django.core.exceptions import PermissionDenied, SuspiciousOperation, ValidationError
 from django.db.models import Min, Prefetch, Q, TextField
 from django.db.models.functions import Cast
-from django.http import JsonResponse
-from django.shortcuts import get_object_or_404, redirect
-from django.urls import path, resolve, reverse
+from django.shortcuts import redirect
+from django.urls import resolve, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -25,7 +24,7 @@ from django.utils.text import smart_split
 from archivebox.core.admin_permissions import ScopedAdminMixin
 from archivebox.base_models.admin import BaseModelAdmin
 from archivebox.core.models import ArchiveResult, Snapshot
-from archivebox.core.permissions import PERMISSIONS_PRIVATE, get_snapshot_permissions, is_superuser, require_superuser, scoped_records
+from archivebox.core.permissions import PERMISSIONS_PRIVATE, get_snapshot_permissions, is_superuser, scoped_records
 from archivebox.core.routes_util import (
     build_snapshot_detail_url,
     build_snapshot_files_url,
@@ -35,7 +34,6 @@ from archivebox.core.routes_util import (
 )
 from archivebox.core.widgets import InlineTagEditorWidget
 from archivebox.crawls.models import Crawl
-from archivebox.machine.env_util import env_to_shell_exports
 from archivebox.machine.models import Process
 from archivebox.misc.logging_util import printable_filesize
 from django_abx_search.change_list.pagination import PagedChangeList
@@ -52,18 +50,6 @@ def build_abx_dl_display_command(result: ArchiveResult) -> str:
         cmd.append(f"--plugins={plugin_name}")
     cmd.append(result.snapshot.url)
     return shlex.join(cmd)
-
-
-def build_abx_dl_command(result: ArchiveResult, config=None) -> str:
-    display_command = build_abx_dl_display_command(result)
-    process = result.process
-    env_items = env_to_shell_exports(process.env if process else {})
-    if config is not None:
-        result.snapshot._runtime_config = config
-    snapshot_dir = shlex.quote(str(result.pwd or result.snapshot_dir))
-    if env_items:
-        return f"cd {snapshot_dir}; env {env_items} {display_command}"
-    return f"cd {snapshot_dir}; {display_command}"
 
 
 def get_process_link_label(process) -> str:
@@ -181,7 +167,6 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
 
         display_cmd = build_abx_dl_display_command(result)
         cmd_str_escaped = html.escape(display_cmd)
-        command_url = html.escape(reverse("admin:core_archiveresult_command", args=[result.pk]), quote=True)
 
         # Build output link - use embed_path() which checks output_files first
         embed_path = result.embed_path()
@@ -284,7 +269,7 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
                         </div>
                         <div style="position: relative; margin: 0; padding: 8px 56px 8px 8px; background: #1e293b; border-radius: 4px;">
                             <button type="button"
-                                    data-command-url="{command_url}"
+                                    data-copy-command
                                     style="position: absolute; top: 50%; transform: translateY(-50%); right: 6px; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: #334155; color: #e2e8f0; font-size: 11px; cursor: pointer;">
                                 Copy
                             </button>
@@ -503,16 +488,6 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
         verbose_name = "Archive Result"
         verbose_name_plural = "Archive Results"
 
-    def get_urls(self):
-        return [
-            path(
-                "<hexuuid:object_id>/abx-dl-command/",
-                self.admin_site.admin_view(self.abx_dl_command),
-                name="core_archiveresult_command",
-            ),
-            *super().get_urls(),
-        ]
-
     def get_list_display(self, request):
         fields = super().get_list_display(request)
         return (
@@ -533,33 +508,6 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             fields["fields"] = tuple(field for field in options["fields"] if field != "process_link")
             visible.append((title, fields))
         return tuple(visible)
-
-    def abx_dl_command(self, request, object_id):
-        # The abx-dl command includes the machine's recorded environment. A grant
-        # to the result itself covers its output, not host configuration.
-        require_superuser(request)
-        # Only Copy needs the recorded environment. Loading it while rendering
-        # each row would undo defer() with one additional query per result.
-        result = get_object_or_404(
-            # Older results can have no recorded pwd. Its fallback uses the
-            # snapshot path and crawl owner, without loading crawl URLs or config.
-            ArchiveResult.objects.select_related("process", "snapshot__crawl__created_by").only(
-                "plugin",
-                "snapshot__crawl__created_by__username",
-                "snapshot__fs_version",
-                "snapshot__timestamp",
-                "snapshot__bookmarked_at",
-                "snapshot__created_at",
-                "snapshot__url",
-                "process__env",
-                "process__config_set_id",
-                "process__pwd",
-            ),
-            pk=object_id,
-        )
-        if not self.has_view_or_change_permission(request, result):
-            raise PermissionDenied
-        return JsonResponse({"command": build_abx_dl_command(result, config=request.archivebox_config)})
 
     def get_changelist(self, request, **kwargs):
         return ArchiveResultChangeList
@@ -620,6 +568,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             "snapshot_url": self.get_snapshot_view_url(result, request=request),
             "status_badge": self.status_badge(result),
             "process": process,
+            "abx_dl_command": build_abx_dl_display_command(result) if request.user.is_superuser else "",
             "command": shlex.join(str(arg) for arg in cmd) if isinstance(cmd, list) else str(cmd or ""),
             "output_preview": output_preview,
             "output_truncated": len(output) > limit or len(output_prefix) > limit,
@@ -968,16 +917,13 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             """
             <div style="position: relative; width: 100%; max-width: 100%; overflow: hidden; box-sizing: border-box;">
                 <button type="button"
-                        data-command-url="{}"
+                        data-copy-command
                         style="position: absolute; top: 50%; transform: translateY(-50%); right: 6px; margin: 0; z-index: 1; padding: 2px 8px; border: 0; border-radius: 4px; background: light-dark(#e2e8f0, var(--hint)); color: light-dark(#334155, var(--ink)); font-size: 11px; cursor: pointer;">
                     Copy
                 </button>
-                <code title="{}" style="display: block; width: 100%; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 56px 8px 8px; background: light-dark(#f8fafc, var(--base)); border: 1px solid light-dark(#e2e8f0, var(--line)); border-radius: 6px; font-size: 11px; box-sizing: border-box;">
-                    {}
-                </code>
+                <code title="{}" style="display: block; width: 100%; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 56px 8px 8px; background: light-dark(#f8fafc, var(--base)); border: 1px solid light-dark(#e2e8f0, var(--line)); border-radius: 6px; font-size: 11px; box-sizing: border-box;">{}</code>
             </div>
             """,
-            reverse("admin:core_archiveresult_command", args=[result.pk]),
             display_cmd,
             display_cmd,
         )
