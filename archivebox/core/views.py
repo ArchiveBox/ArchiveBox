@@ -2702,11 +2702,16 @@ class AddView(UserPassesTestMixin, FormView):
                     parts.append(chunk)
             text = "".join(parts)
 
-        # Run the same parser hooks as a crawl. Their files exist only for
-        # this request and the preview never persists the discovered Snapshots.
+        if not text.strip():
+            return JsonResponse({"format": None, "urls": []})
+
+        # Ask the hooks for one more URL than the Add form displays. Let
+        # them stop on record boundaries, including multiline CSV fields.
         with TemporaryDirectory() as directory:
-            input_format, snapshots = parse_crawl_input(text, Path(directory), settings.CONFIG, preview=True)
-        return JsonResponse({"format": input_format, "urls": [snapshot.url for snapshot in snapshots[:101]]})
+            snapshots = parse_crawl_input(text, Path(directory), settings.CONFIG, limit=101)
+        input_format = next((item.format for item in snapshots if getattr(item, "format", None)), None)
+        urls = list(dict.fromkeys(item.url for item in snapshots))[:101]
+        return JsonResponse({"format": input_format, "urls": urls})
 
     def preview_workbook(self, request, workbook):
         from tempfile import NamedTemporaryFile

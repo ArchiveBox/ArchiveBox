@@ -71,44 +71,24 @@ from django_model_workers.claims import after_lifecycle_locks, claim_lost
 from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
 
 
-def parse_crawl_input(source: str, output_dir: Path, config, *, parser_name="auto", derived_config=None, preview=False):
-    import re
-
+def parse_crawl_input(source: str, output_dir: Path, config, *, parser_name="auto", derived_config=None, limit=0):
     from abx_dl.orchestrator import parse_input
 
-    # Only select the format here. The parser hook owns every field, including
-    # the URL. Scanning article bodies as prose would queue unrelated links.
-    explicit = parser_name not in {"auto", "url_list"}
-    if parser_name == "auto":
-        header = source[:8192].lstrip("\ufeff \t\r\n")
-        if re.match(r'\[?\s*\{\s*"', header):
-            parser_name = "json"
-        elif match := re.match(r"(?:<\?xml[^>]*>\s*)?<(feed|rss)(?=[\s>])", header, re.I):
-            parser_name = "atom" if match[1].lower() == "feed" else "rss"
-        elif re.search(r'(^|[,;])"?url"?(?:[,;]|$)', header.split("\n", 1)[0].strip(), re.I):
-            parser_name = "csv"
-            if preview:
-                from io import StringIO
-                from itertools import islice
-
-                # The Add form displays 100 URLs and checks for one more.
-                # Bound the input sample before the hook emits thousands of
-                # events. The crawl always gets the complete uploaded text.
-                source = "".join(islice(StringIO(source), 102))
-        elif preview:
-            # Plain text already has an inline preview in the Add form.
-            return None, []
-
+    # In auto mode each enabled input hook decides what it can read.
+    # An explicit PARSER selects input independently of capture PLUGINS.
     catalog = get_plugin_catalog()
     runtime_config = normalize_runtime_config(config)
     if parser_name not in {"auto", "url_list"}:
         parser = {"json": "jsonl", "atom": "rss", "wallabag_atom": "rss", "csv": "txt", "tsv": "txt"}.get(parser_name, parser_name)
         catalog = catalog.select([parser if parser.startswith("parse_") else f"parse_{parser}_urls"])
-        if explicit:
-            # PARSER selects input interpretation independently of the capture PLUGINS selector.
-            enable_requested_plugins(runtime_config, catalog)
+        enable_requested_plugins(runtime_config, catalog)
 
-    snapshots = asyncio.run(
+    def input_env(env):
+        # The crawl limit applies after filtering and deduplication. Only
+        # previews cap raw input records before emitting discovery events.
+        return {**filter_crawl_env(env), "CRAWL_MAX_URLS": str(limit)}
+
+    return asyncio.run(
         parse_input(
             source,
             catalog,
@@ -117,10 +97,9 @@ def parse_crawl_input(source: str, output_dir: Path, config, *, parser_name="aut
             derived_config=normalize_runtime_config(derived_config),
             runtime="archivebox",
             emit_jsonl=False,
-            env_filter=filter_crawl_env,
+            env_filter=input_env,
         ),
     )
-    return parser_name, snapshots
 
 
 def _runner_short_id(identifier) -> str:
@@ -749,7 +728,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             persona=self.profile.persona,
             crawl_output_dir=self.group.output_dir,
         )
-        _, discovered = parse_crawl_input(
+        discovered = parse_crawl_input(
             self.group.urls,
             self.group.output_dir / "input",
             runtime_config,

@@ -483,7 +483,9 @@ def test_add_view_previews_feed_items(client, admin_user):
     client.force_login(admin_user)
     # The feed URL and the comments link are both in the source. Only the
     # article link is a Snapshot emitted by the feed parser.
-    source = """<rss version="2.0">
+    source = """<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hacker News -->
+<rss version="2.0">
 <channel>
 <title>Hacker News</title>
 <link>https://news.ycombinator.com/</link>
