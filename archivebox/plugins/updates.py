@@ -34,13 +34,13 @@ def scan_jobs(config):
     import os
     from archivebox.plugins.discovery import get_enabled_plugins
 
-    from archivebox.workers.archive_jobs import archive_jobs
+    from archivebox.workers.filesystem_background_jobs import filesystem_background_jobs
 
     managed = os.environ.get("ARCHIVEBOX_MANAGED_SERVICES", "").split()
     enabled = get_enabled_plugins(config=config)
     return {
         job["task"]: job
-        for job in archive_jobs().values()
+        for job in filesystem_background_jobs().values()
         if "task" in job and job["task"][0] in enabled and (not (service := job["plugin"].get("service")) or service in managed)
     }
 

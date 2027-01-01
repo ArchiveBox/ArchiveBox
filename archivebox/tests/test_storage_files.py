@@ -2322,8 +2322,8 @@ def test_storage_pages_past_pending_plugin_retries(crawl):
 def test_scanner_queues_only_and_worker_rechecks_seal(snapshot, settings, tmp_path):
     from archivebox.machine.models import Process
     from archivebox.storage.workers import reconcile, scan_captures
-    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
-    from archivebox.workers.archive_jobs import job_queue
+    from archivebox.workers.filesystem_background_jobs import UPLOAD_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import job_queue
 
     bucket = tmp_path / "bucket"
     settings.STORAGES = {
@@ -2411,7 +2411,7 @@ def test_periodic_upload_only_loads_local_captures(crawl):
     # A seal notification is visible on every machine. A peer with no
     # local tree has nothing to verify, even when it sees the same DB row.
     from archivebox.storage.workers import scan_captures
-    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import UPLOAD_WORKER_TYPE
     from django.utils import timezone
 
     recent = sealed_captures(timezone.now(), {(Snapshot, peer.pk)}, models=(Snapshot,))
@@ -2491,7 +2491,7 @@ def test_published_manifest_conflict_rechecks_only_the_index(snapshot, settings,
         reconcile(storage, {})
     assert "FileExistsError" in caplog.text
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import UPLOAD_WORKER_TYPE
 
     assert Process.objects.filter(worker_type=UPLOAD_WORKER_TYPE, status="exited", exit_code=1).exists()
     assert "index.jsonl" not in read_checkpoint(checkpoint)
@@ -2570,7 +2570,7 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
     assert order.index(static.pk) < order.index(interrupted.pk)
     assert order.index(interrupted.pk) < order.index(later.pk) < order.index(untouched.pk)
     from archivebox.storage.workers import queued_captures, scan_captures
-    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import UPLOAD_WORKER_TYPE
 
     # Discovery and execution read different model instances. The worker
     # must preserve the interrupted uploads' priority across that boundary.

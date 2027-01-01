@@ -1,4 +1,4 @@
-<div class="abx-row abx-stage abx-job"{% if row %} data-done="{{ s.done }}" data-total="{{ s.total }}"{% endif %}>
+<div class="abx-row abx-stage filesystem-background-job"{% if row %} data-done="{{ s.done }}" data-total="{{ s.total }}"{% endif %}>
     <b>{{ row.label }}</b>
     <div class="abx-info">
         <span data-status>{% if row %}v{{ row.source }} → v{{ row.value }}{% endif %}</span>

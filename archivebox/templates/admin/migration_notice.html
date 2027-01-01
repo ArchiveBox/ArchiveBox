@@ -1,10 +1,10 @@
 {% load static l10n %}
 {% localize off %}
-{% if archive_jobs %}
-<template id="archivebox-job">
-    {% include "admin/archive_job.html" only %}
+{% if filesystem_background_jobs %}
+<template id="filesystem-background-job">
+    {% include "admin/filesystem_background_job.html" only %}
 </template>
-{% if not m.stages.0.live %}<div id="archivebox-jobs" hidden role="status"></div>{% endif %}
+{% if not m.stages.0.live %}<div id="filesystem-background-jobs" hidden role="status"></div>{% endif %}
 {% endif %}
 {% if m %}
 <div id="archivebox-migrations"{% if m.stages.0.live %} hidden{% endif %}>
@@ -18,11 +18,11 @@
             <div class="abx-others"><div id="abx-peers"></div>{% if m.date %}<time>{{ m.date }}</time>{% endif %}</div>
         </div>
     </summary>
-    {% if m.stages.0.live %}<div id="archivebox-jobs" role="status">{% endif %}
+    {% if m.stages.0.live %}<div id="filesystem-background-jobs" role="status">{% endif %}
     {% for row in m.stages %}
         {% with s=row.sample %}
         {% if row.live %}
-            {% include "admin/archive_job.html" with row=row s=s only %}
+            {% include "admin/filesystem_background_job.html" with row=row s=s only %}
         {% else %}
         <div class="abx-row{% if row.meter %} abx-stage{% endif %} abx-db"
              {% if row.meter %}data-done="{{ s.done }}" data-total="{{ s.total }}"
@@ -55,21 +55,21 @@
 {% if not m.eta %}<script src="{% static 'migration-progress.js' %}" defer></script>{% endif %}
 {% endif %}
 <style>
-    :is(#archivebox-migrations,#archivebox-jobs) {padding:4px 14px 6px;background:var(--darkened-bg);color:var(--body-quiet-color);font:400 12px/1.5 system-ui;text-align:left;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-    :is(#archivebox-migrations,#archivebox-jobs) .abx-row {display:grid;grid-template-columns:132px 185px minmax(0,1fr);gap:2px 12px;align-items:center;min-height:25px}
+    :is(#archivebox-migrations,#filesystem-background-jobs) {padding:4px 14px 6px;background:var(--darkened-bg);color:var(--body-quiet-color);font:400 12px/1.5 system-ui;text-align:left;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+    :is(#archivebox-migrations,#filesystem-background-jobs) .abx-row {display:grid;grid-template-columns:132px 185px minmax(0,1fr);gap:2px 12px;align-items:center;min-height:25px}
     #archivebox-migrations summary[hidden] {display:none}
     #archivebox-migrations summary {cursor:pointer}
     #archivebox-migrations summary::-webkit-details-marker {display:none}
-    :is(#archivebox-migrations,#archivebox-jobs) b {color:var(--body-fg);font-weight:600}
-    :is(#archivebox-migrations,#archivebox-jobs) b::before {content:"";display:inline-block;box-sizing:border-box;width:12px;margin-right:7px;text-align:center}
+    :is(#archivebox-migrations,#filesystem-background-jobs) b {color:var(--body-fg);font-weight:600}
+    :is(#archivebox-migrations,#filesystem-background-jobs) b::before {content:"";display:inline-block;box-sizing:border-box;width:12px;margin-right:7px;text-align:center}
     #archivebox-migrations summary b::before {content:"▸"}
     #archivebox-migrations details[open] summary b::before {content:"▾"}
     #archivebox-migrations .abx-db b::before {height:12px;border:1.5px solid light-dark(#64748b, var(--muted));border-radius:50% / 25%;background:linear-gradient(transparent 40%,#64748b 40% 55%,transparent 55%);vertical-align:-1px}
-    :is(#archivebox-migrations,#archivebox-jobs) .abx-job b::before {height:10px;clip-path:polygon(0 0,40% 0,55% 20%,100% 20%,100% 100%,0 100%);background:#cb8a25;border-radius:2px}
-    :is(#archivebox-migrations,#archivebox-jobs) div.abx-row b.running::before {clip-path:none;background:none;height:12px;border:2px solid #9babb766;border-top-color:#219888;border-radius:50%;vertical-align:-1px}
-    @media (prefers-reduced-motion:no-preference) { :is(#archivebox-migrations,#archivebox-jobs) .running::before {animation:abx-rotate 1s linear infinite} }
+    :is(#archivebox-migrations,#filesystem-background-jobs) .filesystem-background-job b::before {height:10px;clip-path:polygon(0 0,40% 0,55% 20%,100% 20%,100% 100%,0 100%);background:#cb8a25;border-radius:2px}
+    :is(#archivebox-migrations,#filesystem-background-jobs) div.abx-row b.running::before {clip-path:none;background:none;height:12px;border:2px solid #9babb766;border-top-color:#219888;border-radius:50%;vertical-align:-1px}
+    @media (prefers-reduced-motion:no-preference) { :is(#archivebox-migrations,#filesystem-background-jobs) .running::before {animation:abx-rotate 1s linear infinite} }
     @keyframes abx-rotate { to {transform:rotate(360deg)} }
-    :is(#archivebox-migrations,#archivebox-jobs) :is(.abx-versions,.abx-server,.abx-others,.abx-info) {display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
+    :is(#archivebox-migrations,#filesystem-background-jobs) :is(.abx-versions,.abx-server,.abx-others,.abx-info) {display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
     /* Only reserve the third column when there's a meter or detail to show. */
     #archivebox-migrations :is(.abx-versions,.abx-action,.abx-state:last-child) {grid-column:2/-1}
     #archivebox-migrations .abx-action {display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
@@ -77,42 +77,42 @@
     #archivebox-migrations .serving {background:light-dark(#e0eaff, var(--selected));color:light-dark(#204f9d, var(--blue));font-weight:600}
     #archivebox-migrations .target {background:light-dark(#d6f3eb, #203e34);color:light-dark(#126554, #7edbd5);font-weight:600}
     #archivebox-migrations .abx-state .target {margin-left:4px}
-    :is(#archivebox-migrations,#archivebox-jobs) .abx-info {font-size:11.5px}
-    :is(#archivebox-migrations,#archivebox-jobs) :is(strong,time) {white-space:nowrap}
-    :is(#archivebox-migrations,#archivebox-jobs) .abx-meter {display:grid;grid-template-columns:minmax(72px,11vw) 3.4em;gap:6px;align-items:center}
-    :is(#archivebox-migrations,#archivebox-jobs) progress {width:100%;min-width:0;height:11px;accent-color:light-dark(#168979, #7edbd5)}
+    :is(#archivebox-migrations,#filesystem-background-jobs) .abx-info {font-size:11.5px}
+    :is(#archivebox-migrations,#filesystem-background-jobs) :is(strong,time) {white-space:nowrap}
+    :is(#archivebox-migrations,#filesystem-background-jobs) .abx-meter {display:grid;grid-template-columns:minmax(72px,11vw) 3.4em;gap:6px;align-items:center}
+    :is(#archivebox-migrations,#filesystem-background-jobs) progress {width:100%;min-width:0;height:11px;accent-color:light-dark(#168979, #7edbd5)}
     #archivebox-migrations code {white-space:normal;padding:2px 6px;user-select:all;background:var(--body-bg);border-radius:4px}
     #abx-peers {display:contents}
     @media (min-width:681px) {
         #archivebox-migrations .abx-db .abx-info {flex-wrap:nowrap}
         #archivebox-migrations .abx-name {min-width:4em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-        :is(#archivebox-migrations,#archivebox-jobs) .abx-count {flex-shrink:0}
+        :is(#archivebox-migrations,#filesystem-background-jobs) .abx-count {flex-shrink:0}
     }
-    @media (max-width:1180px) { :is(#archivebox-migrations,#archivebox-jobs) {padding-inline:8px} }
+    @media (max-width:1180px) { :is(#archivebox-migrations,#filesystem-background-jobs) {padding-inline:8px} }
     @media (min-width:681px) and (max-width:900px) {
-        :is(#archivebox-migrations,#archivebox-jobs) .abx-row {grid-template-columns:120px 158px minmax(0,1fr);column-gap:6px}
+        :is(#archivebox-migrations,#filesystem-background-jobs) .abx-row {grid-template-columns:120px 158px minmax(0,1fr);column-gap:6px}
     }
     @media (max-width:680px) {
-        :is(#archivebox-migrations,#archivebox-jobs) .abx-row {grid-template-columns:min(118px,27vw) minmax(0,1fr);column-gap:6px;padding-block:2px}
+        :is(#archivebox-migrations,#filesystem-background-jobs) .abx-row {grid-template-columns:min(118px,27vw) minmax(0,1fr);column-gap:6px;padding-block:2px}
         #archivebox-migrations .abx-versions {display:contents}
-        :is(#archivebox-migrations,#archivebox-jobs) .abx-info,#archivebox-migrations .abx-others {grid-column:1/-1;margin-left:19px;gap:2px 6px}
+        :is(#archivebox-migrations,#filesystem-background-jobs) .abx-info,#archivebox-migrations .abx-others {grid-column:1/-1;margin-left:19px;gap:2px 6px}
         #archivebox-migrations .abx-others:has(#abx-peers:empty):not(:has(time)) {display:none}
-        :is(#archivebox-migrations,#archivebox-jobs) .abx-meter {grid-template-columns:70px 3.5em}
+        :is(#archivebox-migrations,#filesystem-background-jobs) .abx-meter {grid-template-columns:70px 3.5em}
         #archivebox-migrations .abx-chip {font-size:11px;gap:4px}
         #archivebox-migrations .abx-name {order:1}
     }
-    #archivebox-migrations #archivebox-jobs {padding:0}
-    #container:has(> #progress-monitor:not(.empty, .hidden)) #archivebox-jobs {cursor:pointer}
-    #archivebox-jobs .abx-row {grid-template-columns:205px minmax(0,1fr);min-height:26px}
-    #archivebox-jobs .abx-row + .abx-row {border-top:1px solid var(--hairline-color)}
-    #archivebox-jobs [data-status]:empty {display:none}
-    #archivebox-jobs .abx-info {flex-wrap:nowrap;gap:12px}
-    #archivebox-jobs .abx-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    #archivebox-jobs .abx-meter {grid-template-columns:clamp(100px,16vw,240px) 3.5em;gap:10px}
+    #archivebox-migrations #filesystem-background-jobs {padding:0}
+    #container:has(> #progress-monitor:not(.empty, .hidden)) #filesystem-background-jobs {cursor:pointer}
+    #filesystem-background-jobs .abx-row {grid-template-columns:205px minmax(0,1fr);min-height:26px}
+    #filesystem-background-jobs .abx-row + .abx-row {border-top:1px solid var(--hairline-color)}
+    #filesystem-background-jobs [data-status]:empty {display:none}
+    #filesystem-background-jobs .abx-info {flex-wrap:nowrap;gap:12px}
+    #filesystem-background-jobs .abx-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #filesystem-background-jobs .abx-meter {grid-template-columns:clamp(100px,16vw,240px) 3.5em;gap:10px}
     @media (max-width:680px) {
-        #archivebox-jobs .abx-row {grid-template-columns:minmax(0,1fr) max-content;padding-block:5px}
-        #archivebox-jobs .abx-info {gap:6px;flex-wrap:wrap}
-        #archivebox-jobs .abx-meter {grid-template-columns:90px 3em;gap:6px}
+        #filesystem-background-jobs .abx-row {grid-template-columns:minmax(0,1fr) max-content;padding-block:5px}
+        #filesystem-background-jobs .abx-info {gap:6px;flex-wrap:wrap}
+        #filesystem-background-jobs .abx-meter {grid-template-columns:90px 3em;gap:6px}
     }
 </style>
 {% endlocalize %}

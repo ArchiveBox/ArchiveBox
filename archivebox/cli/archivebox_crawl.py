@@ -372,11 +372,11 @@ def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id, sn
     """Move a completed Crawl to another collection user."""
     from django.core.exceptions import ObjectDoesNotExist, ValidationError
 
-    from archivebox.workers.archive_jobs import archive_jobs
-    from archivebox.workers.archive_jobs import TRANSFER_COMMAND as COMMAND, TRANSFER_WORKER_TYPE as WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import filesystem_background_jobs
+    from archivebox.workers.filesystem_background_jobs import TRANSFER_COMMAND as COMMAND, TRANSFER_WORKER_TYPE as WORKER_TYPE
     from archivebox.machine.models import Process
 
-    process = Process.objects.archive_jobs([WORKER_TYPE]).get(pk=process_id)
+    process = Process.objects.filesystem_background_jobs([WORKER_TYPE]).get(pk=process_id)
     expected = [*COMMAND, str(crawl_id), str(expected_owner_id), str(new_owner_id)]
     if snapshot_id:
         expected.append(f"--snapshot-id={snapshot_id.hex}")
@@ -388,7 +388,7 @@ def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id, sn
 
     code = 1
     try:
-        archive_jobs()[process.worker_type]["run"](
+        filesystem_background_jobs()[process.worker_type]["run"](
             crawl_id,
             new_owner_id,
             expected_owner_id=expected_owner_id,
@@ -400,7 +400,7 @@ def transfer_owner_cmd(crawl_id, expected_owner_id, new_owner_id, process_id, sn
         Process.objects.filter(pk=process.pk).update(stderr=str(error))
         raise click.ClickException(str(error)) from error
     finally:
-        from archivebox.workers.archive_jobs import job_queue
+        from archivebox.workers.filesystem_background_jobs import job_queue
 
         job_queue.clear(process.pk)
         process.refresh_from_db()

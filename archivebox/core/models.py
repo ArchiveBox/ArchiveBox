@@ -630,7 +630,7 @@ class SnapshotQuerySet(PagedQuerySet):
 
         with track_membership(lambda: self.values_list("pk", flat=True)):
             if "owner" in kwargs or "owner_id" in kwargs:
-                from archivebox.workers.archive_jobs import queue_owner_changes
+                from archivebox.workers.filesystem_background_jobs import queue_owner_changes
 
                 with transaction.atomic(using=self.db):
                     queue_owner_changes(self, "owner", kwargs.get("owner", kwargs.get("owner_id")))
@@ -1352,7 +1352,13 @@ def apply_explicit_status(row: "Crawl | Snapshot", status: str | None, *, when: 
 
 
 class Snapshot(
-    ModelWithDeleteAfter, ModelWithOutputDir, ModelWithFilesystem, ModelWithConfig, ModelWithNotes, ModelWithHealthStats, ModelWithQueue
+    ModelWithDeleteAfter,
+    ModelWithOutputDir,
+    ModelWithFilesystem,
+    ModelWithConfig,
+    ModelWithNotes,
+    ModelWithHealthStats,
+    ModelWithQueue,
 ):
     emoji: str = "📄"
     BROWSER_EXTENSION_UPLOAD_HOOK_NAME = "on_Snapshot__archivebox_browser_extension_upload"
@@ -1690,7 +1696,7 @@ class Snapshot(
         # The daemon's existing filesystem job can drain successive pages.
         # Keyset iteration advances past failed rows, attempting each only once.
         pending = queryset.paged_iterator(chunk_size=batch_size) if drain else list(queryset[:batch_size])
-        from archivebox.workers.archive_jobs import (
+        from archivebox.workers.filesystem_background_jobs import (
             job_queue,
             pending_account_deletion,
         )
@@ -2276,7 +2282,7 @@ class Snapshot(
 
             if not creating:
                 if (update_fields is None or {"owner", "owner_id"}.intersection(update_fields)) and self.owner_id:
-                    from archivebox.workers.archive_jobs import queue_owner_changes
+                    from archivebox.workers.filesystem_background_jobs import queue_owner_changes
 
                     with transaction.atomic(using=kwargs.get("using")):
                         queue_owner_changes(type(self).objects.filter(pk=self.pk), "owner", self.owner_id)

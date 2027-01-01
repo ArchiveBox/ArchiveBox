@@ -174,7 +174,7 @@ def prepare_crawl_owner_transfer(
     from archivebox.config import CONSTANTS
     from archivebox.core.models import Snapshot
     from django_compact_uuid import compact_uuid
-    from archivebox.workers.archive_jobs import job_queue
+    from archivebox.workers.filesystem_background_jobs import job_queue
 
     destination = destination.resolve(strict=True)
     archive_dir = CONSTANTS.ARCHIVE_DIR.resolve()
@@ -302,7 +302,7 @@ def transfer_inactive_crawl_owner(
     from archivebox.crawls.locks import crawl_lifecycle_lock
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import job_queue
+    from archivebox.workers.filesystem_background_jobs import job_queue
 
     if connection.in_atomic_block:
         raise ValidationError("Run the ownership transfer outside a database transaction.")

@@ -70,7 +70,7 @@ def snapshot_paths(items):
 
 
 @cache
-def archive_jobs():
+def filesystem_background_jobs():
     """Register the scanner, worker and progress display together.
 
     Only installed code selects executable commands and validators. A plugin
@@ -174,15 +174,15 @@ def _job_size(job, command, queued):
 
 
 job_queue = JobQueue(
-    registry=archive_jobs,
+    registry=filesystem_background_jobs,
     process=Process,
     queued_status=Process.StatusChoices.QUEUED,
     running_status=Process.StatusChoices.RUNNING,
-    query=Process.objects.archive_jobs,
+    query=Process.objects.filesystem_background_jobs,
     count=_job_size,
     resuming=Q(cmd__4="--resume"),
     cache="progress",
-    prefix="archive-job",
+    prefix="filesystem-background-job",
 )
 
 
@@ -193,7 +193,7 @@ def enqueue_crawl_owner_transfer(crawl, owner_id: int, *, snapshot_id=None) -> P
     cmd = [str(crawl.pk), str(crawl.created_by_id), str(owner_id)]
     if snapshot_id:
         cmd.append(f"--snapshot-id={snapshot_id}")
-    return enqueue_archive_job(TRANSFER_WORKER_TYPE, cmd)
+    return enqueue_filesystem_background_job(TRANSFER_WORKER_TYPE, cmd)
 
 
 def queue_owner_changes(rows, field, value):
@@ -235,7 +235,7 @@ def enqueue_archive_user_delete(user_id: int, requested_by: int | None = None, *
     if (requested_by is None) == (deleted_at is None):
         raise ValidationError("Invalid account deletion request.")
     source = f"--deleted-at={deleted_at.isoformat()}" if deleted_at else str(requested_by)
-    return enqueue_archive_job(DELETE_WORKER_TYPE, [str(user_id), source])
+    return enqueue_filesystem_background_job(DELETE_WORKER_TYPE, [str(user_id), source])
 
 
 def pending_account_deletion(user_id, using):
@@ -243,7 +243,7 @@ def pending_account_deletion(user_id, using):
     # paused this account. Bind its cleanup jobs to the same request so
     # finalization never waits for unrelated users or offline cache copies.
     return (
-        Process.objects.archive_jobs([DELETE_WORKER_TYPE], statuses=("queued", "running"), all_machines=True)
+        Process.objects.filesystem_background_jobs([DELETE_WORKER_TYPE], statuses=("queued", "running"), all_machines=True)
         .using(using)
         .filter(Q(cmd__2=str(user_id)) | Q(cmd__5=str(user_id)))
         .order_by("created_at", "pk")
@@ -264,26 +264,26 @@ def rescan_command() -> list[str]:
     return command
 
 
-def enqueue_archive_job(worker_type: str, items: list[str]) -> Process:
+def enqueue_filesystem_background_job(worker_type: str, items: list[str]) -> Process:
     """Scanners supply work, never an executable or a storage destination."""
-    job = Process.archive_job(worker_type, items)
+    job = Process.filesystem_background_job(worker_type, items)
     job.save(force_insert=True)
     return job
 
 
-def run_next_archive_job() -> None:
+def run_next_filesystem_background_job() -> None:
     run_next_job(
         job_queue.pending(),
-        running=lambda: Process.objects.archive_jobs(job_queue.worker_types(), statuses=("running",)),
-        registry=archive_jobs(),
+        running=lambda: Process.objects.filesystem_background_jobs(job_queue.worker_types(), statuses=("running",)),
+        registry=filesystem_background_jobs(),
         scan_command=rescan_command,
-        prepare=_prepare_archive_job,
+        prepare=_prepare_filesystem_background_job,
         cwd=CONSTANTS.DATA_DIR,
         invalid_request="Invalid archive maintenance request.",
     )
 
 
-def _prepare_archive_job(job, registration, args):
+def _prepare_filesystem_background_job(job, registration, args):
     job.cmd = [sys.executable, "-m", "archivebox", *args, "--process-id", str(job.pk)]
     job.pwd = str(CONSTANTS.LOGS_DIR / job.worker_type / str(job.pk))
     # A deletion can return to the queue while its child jobs finish.

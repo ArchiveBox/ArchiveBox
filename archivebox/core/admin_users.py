@@ -26,7 +26,7 @@ from archivebox.core.models import Snapshot
 from archivebox.core.permissions import can_view_snapshots, is_superuser, scoped_records
 from archivebox.exports.urls import build_snapshot_export_urls
 from django_abx_search.pagination.db import preview_query_budget, preview_timed_out
-from archivebox.workers.archive_jobs import enqueue_archive_user_delete
+from archivebox.workers.filesystem_background_jobs import enqueue_archive_user_delete
 from django_permission_grid.widgets import PermissionWidget
 
 

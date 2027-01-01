@@ -306,7 +306,9 @@ def test_version_includes_disabled_plugin_dependencies(tmp_path):
     # An empty provider library must not launch probes for disabled consumers.
     # They still need rows so the operator can see why each was disabled.
     version_result = run_archivebox_cmd(
-        ["version"], cwd=data_dir, env={**env, "ABXPKG_LIB_DIR": str(tmp_path / "lib"), "PYTHONPROFILEIMPORTTIME": "1"}
+        ["version"],
+        cwd=data_dir,
+        env={**env, "ABXPKG_LIB_DIR": str(tmp_path / "lib"), "PYTHONPROFILEIMPORTTIME": "1"},
     )
     assert "abxpkg.binary_service" not in version_result.stderr
     output = version_result.stdout + version_result.stderr

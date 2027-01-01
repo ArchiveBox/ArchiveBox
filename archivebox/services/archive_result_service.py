@@ -383,7 +383,7 @@ class ArchiveResultService(Projection):
             if snapshot is None:
                 return
             saved = event.emit(
-                ArchiveResultSavedEvent(snapshot_id=str(event.snapshot_id), retry_at=snapshot if isinstance(snapshot, datetime) else None)
+                ArchiveResultSavedEvent(snapshot_id=str(event.snapshot_id), retry_at=snapshot if isinstance(snapshot, datetime) else None),
             )
             await run_event_now(saved)
             if isinstance(snapshot, datetime):

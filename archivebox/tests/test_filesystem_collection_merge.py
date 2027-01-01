@@ -390,7 +390,7 @@ def test_continuous_rescan_imports_and_repairs_without_requeue(initialized_archi
     from django.db import connection, transaction
     from archivebox.core.rescan import continuous_rescan, scan_page
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import RESCAN_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import RESCAN_WORKER_TYPE
 
     def drain_queue():
         job = Process.objects.get(worker_type=RESCAN_WORKER_TYPE, status=Process.StatusChoices.QUEUED)
@@ -553,7 +553,7 @@ def test_continuous_rescan_discards_evicted_directories(initialized_archive):
 def test_continuous_rescan_mixed_archive_directories(initialized_archive):
     from archivebox.core.rescan import scan_page, rescan_paths, reconcile_rescan
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, RESCAN_WORKER_TYPE, job_queue
+    from archivebox.workers.filesystem_background_jobs import MIGRATE_WORKER_TYPE, RESCAN_WORKER_TYPE, job_queue
 
     archive = initialized_archive / "archive"
     legacy = archive / "1710000000"

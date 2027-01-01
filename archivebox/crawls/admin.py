@@ -877,7 +877,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def transfer_owner_view(self, request, object_id):
         from django.contrib.auth import get_user_model
 
-        from archivebox.workers.archive_jobs import enqueue_crawl_owner_transfer
+        from archivebox.workers.filesystem_background_jobs import enqueue_crawl_owner_transfer
 
         if not request.user.is_superuser:
             raise PermissionDenied

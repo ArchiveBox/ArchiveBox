@@ -83,7 +83,7 @@ def test_crawl_sidebar_pages_and_permissions(admin_user, django_user_model, clie
     assert client.get(sidebar, params, HTTP_HOST=ADMIN_TEST_HOST).json()["choices"] == []
     from archivebox.cli.archivebox_crawl import transfer_owner_cmd
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import TRANSFER_WORKER_TYPE
 
     # A queued transfer cannot grant access until the worker has moved
     # the archive. Exercise both sides of that boundary before paginating.

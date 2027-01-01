@@ -144,7 +144,7 @@ def _marked_deleted(directory, snapshot, remote=None, *, collect=False, leftover
     expired = expires <= time.time()
     if directory.parent == CONSTANTS.USERS_DIR and collect and not expired:
         from archivebox.misc.db import sqlite_immediate_transaction_mode
-        from archivebox.workers.archive_jobs import enqueue_archive_user_delete, pending_account_deletion
+        from archivebox.workers.filesystem_background_jobs import enqueue_archive_user_delete, pending_account_deletion
 
         # Only the username is shared. Two scanners on the same database
         # can race, so serialize only the queue check and insert, after I/O.
@@ -578,7 +578,7 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
     from archivebox.storage.connection import object_page
     from archivebox.storage.maintenance import pending_deletions
     from archivebox.storage.models import File
-    from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, RESCAN_WORKER_TYPE, enqueue_archive_job
+    from archivebox.workers.filesystem_background_jobs import MIGRATE_WORKER_TYPE, RESCAN_WORKER_TYPE, enqueue_filesystem_background_job
 
     # Persist a cursor, never a second inventory. Never trust a checkpoint
     # path as input to a filesystem operation.
@@ -982,7 +982,7 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
     batches = {MIGRATE_WORKER_TYPE: legacy, RESCAN_WORKER_TYPE: paths}
     if any(batches.values()):
         with transaction.atomic():
-            state["jobs"] = {kind: str(enqueue_archive_job(kind, items).pk) for kind, items in batches.items() if items}
+            state["jobs"] = {kind: str(enqueue_filesystem_background_job(kind, items).pk) for kind, items in batches.items() if items}
     return used
 
 
@@ -1057,7 +1057,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
     from archivebox.storage.models import File
     from archivebox.storage.backends import archive_storage
     from archivebox.storage.maintenance import pending_deletions, rescan_snapshot
-    from archivebox.workers.archive_jobs import job_queue
+    from archivebox.workers.filesystem_background_jobs import job_queue
 
     storage = archive_storage()
     remote = storage.remote
@@ -1185,7 +1185,7 @@ def scan_plugins(config, scanner, history=None):
     from archivebox.machine.models import Process
     from archivebox.plugins.host import plugin_command_env
     from archivebox.plugins.updates import scan_jobs
-    from archivebox.workers.archive_jobs import enqueue_archive_job, job_queue
+    from archivebox.workers.filesystem_background_jobs import enqueue_filesystem_background_job, job_queue
 
     if "jobs" not in scanner:
         scanner["jobs"] = scan_jobs(config)
@@ -1193,7 +1193,7 @@ def scan_plugins(config, scanner, history=None):
     if not jobs:
         return 0
     if pending := scanner.get("pending"):
-        active = Process.objects.archive_jobs(job_queue.worker_types(scanned=True)).filter(pk__in=pending)
+        active = Process.objects.filesystem_background_jobs(job_queue.worker_types(scanned=True)).filter(pk__in=pending)
         if active.exclude(status=Process.StatusChoices.EXITED).exists():
             return 0
         scanner.pop("pending")
@@ -1239,7 +1239,7 @@ def scan_plugins(config, scanner, history=None):
                 missing = set(job["scan"](scanner["env"], ids))
                 if paths := [pk for pk in ids if pk in missing]:
                     with transaction.atomic():
-                        queued = enqueue_archive_job(job["worker_type"], paths)
+                        queued = enqueue_filesystem_background_job(job["worker_type"], paths)
                     scanner.setdefault("pending", []).append(queued.pk)
             seen.update(ready.intersection(recent))
             if page and history is not None:
@@ -1255,7 +1255,7 @@ def reconcile_plugin(task, ids, process_id=None):
     from archivebox.plugins.host import plugin_command_env
     from archivebox.plugins.updates import process_snapshot, scan_jobs
     from archivebox.storage.backends import UploadPending
-    from archivebox.workers.archive_jobs import job_queue
+    from archivebox.workers.filesystem_background_jobs import job_queue
 
     config = get_config()
     job = scan_jobs(config).get(task)
@@ -1284,17 +1284,17 @@ def reconcile_plugin(task, ids, process_id=None):
 
 
 def _scans():
-    from archivebox.workers.archive_jobs import archive_jobs, job_queue
+    from archivebox.workers.filesystem_background_jobs import filesystem_background_jobs, job_queue
 
-    jobs = archive_jobs()
+    jobs = filesystem_background_jobs()
     return (jobs[kind]["scan"] for kind in job_queue.worker_types(scanned=True) if "task" not in jobs[kind])
 
 
 def _previous_jobs(ids):
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import job_queue
+    from archivebox.workers.filesystem_background_jobs import job_queue
 
-    return Process.objects.archive_jobs(job_queue.worker_types(scanned=True)).filter(pk__in=ids).values("status", "exit_code")
+    return Process.objects.filesystem_background_jobs(job_queue.worker_types(scanned=True)).filter(pk__in=ids).values("status", "exit_code")
 
 
 continuous_rescan = Scanner[ArchiveBoxBaseConfig](

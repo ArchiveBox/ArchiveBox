@@ -548,7 +548,8 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
         from archivebox.crawls.models import Crawl
 
         await Crawl.objects.filter(id=self.task_set.id, status=Crawl.StatusChoices.STARTED).aupdate(
-            retry_at=until, modified_at=timezone.now()
+            retry_at=until,
+            modified_at=timezone.now(),
         )
 
     async def renew_task(self, key: str, until: datetime) -> bool | None:
@@ -775,7 +776,7 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
         return live_ui
 
     @asynccontextmanager
-    async def task_set_event(self) -> AsyncGenerator[CrawlEvent | None, None]:
+    async def task_set_event(self) -> AsyncGenerator[CrawlEvent | None]:
         from abx_dl.models import Snapshot as AbxSnapshot
         from abx_dl.orchestrator import prepare_crawl
 
@@ -848,7 +849,7 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
         await self.run_batch(event, self._batch, self.base_config, explicit=self.initial_snapshot_ids is not None, first=self._first)
 
     @asynccontextmanager
-    async def task_event(self, task_id: str) -> AsyncGenerator[SnapshotEvent | None, None]:
+    async def task_event(self, task_id: str) -> AsyncGenerator[SnapshotEvent | None]:
         async with db_context(serialize_sqlite=True):
             payload = await self.snapshot_service.load_snapshot_payload(task_id, prepare=False)
             if not await sync_to_async(payload.eligible, thread_sensitive=True)():
@@ -1102,13 +1103,13 @@ def _scheduled_rules():
 
 
 def _deletions(deletion, operation, interval):
-    from archivebox.workers.archive_jobs import archive_jobs, run_next_archive_job
+    from archivebox.workers.filesystem_background_jobs import filesystem_background_jobs, run_next_filesystem_background_job
     from archivebox.core.models import Snapshot
     from archivebox.storage.cleanup import pending_persona_deletions
 
     def delete(since):
         with operation("Snapshot.delete_requested"):
-            archive_jobs()[Snapshot.DELETING_STATE]["run"](batch_size=100, drain=True, requested_after=since)
+            filesystem_background_jobs()[Snapshot.DELETING_STATE]["run"](batch_size=100, drain=True, requested_after=since)
 
     def drain():
         from archivebox.storage.backends import archive_storage
@@ -1119,10 +1120,10 @@ def _deletions(deletion, operation, interval):
     return BackgroundService(
         deletion,
         interval=interval,
-        before=run_next_archive_job,
+        before=run_next_filesystem_background_job,
         run=delete,
         after=drain,
-        pending=lambda since: archive_jobs()[Snapshot.DELETING_STATE]["scan"](since).exists(),
+        pending=lambda since: filesystem_background_jobs()[Snapshot.DELETING_STATE]["scan"](since).exists(),
         sweep=lambda: pending_persona_deletions(include_storage=True).exists(),
     )
 

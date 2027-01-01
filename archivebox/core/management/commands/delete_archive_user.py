@@ -33,12 +33,12 @@ from archivebox.misc.archive_ownership import archive_path_owner
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 from archivebox.personas.models import Persona
 from archivebox.storage.cleanup import DELETED_AT, deletion_marker, read_deletion_marker, write_deletion_marker
-from archivebox.workers.archive_jobs import (
+from archivebox.workers.filesystem_background_jobs import (
     DELETE_COMMAND,
     DELETE_WORKER_TYPE,
     TRANSFER_WORKER_TYPE,
     enqueue_crawl_owner_transfer,
-    archive_jobs,
+    filesystem_background_jobs,
     job_queue,
     pending_account_deletion,
 )
@@ -179,7 +179,7 @@ def delete_archive_user(
     # Honor transfers requested before this deletion, including whole
     # crawls. Their source paths must remain available to the transfer job.
     if (
-        Process.objects.archive_jobs([TRANSFER_WORKER_TYPE], statuses=("queued", "running"), all_machines=True)
+        Process.objects.filesystem_background_jobs([TRANSFER_WORKER_TYPE], statuses=("queued", "running"), all_machines=True)
         .filter(Q(cmd__3=str(user_id)) | Q(cmd__6=str(user_id)))
         .exists()
     ):
@@ -192,7 +192,7 @@ def delete_archive_user(
         # A destination conflict must preserve both copies. Do not repeat
         # the same failed move on every pass through the deletion queue.
         failed = (
-            Process.objects.archive_jobs([TRANSFER_WORKER_TYPE], statuses=("exited",), all_machines=True)
+            Process.objects.filesystem_background_jobs([TRANSFER_WORKER_TYPE], statuses=("exited",), all_machines=True)
             .filter(created_at__gte=process.created_at)
             .exclude(exit_code=0)
             .filter(Q(cmd__3=str(user_id)) | Q(cmd__6=str(user_id)))
@@ -234,7 +234,7 @@ def delete_archive_user(
     # counts once, after all storage jobs finish. Never count files or
     # re-count the archive on each admin poll.
     with suppress(OSError, DatabaseError):
-        if not resume or not caches["progress"].get(f"archive-job:{process.pk}"):
+        if not resume or not caches["progress"].get(f"filesystem-background-job:{process.pk}"):
             total = snapshots.count() + crawls.count() + personas.count() + 1
             job_queue.report(process.pk, dict(done=0, total=total), detail=user.get_username())
     if snapshots.exists():
@@ -306,7 +306,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         from archivebox.core.admin_site import archivebox_admin
 
-        process = Process.objects.archive_jobs([DELETE_WORKER_TYPE]).get(pk=options["process_id"])
+        process = Process.objects.filesystem_background_jobs([DELETE_WORKER_TYPE]).get(pk=options["process_id"])
         deleted_at = options["deleted_at"]
         if (options["actor_id"] is None) == (deleted_at is None) or (deleted_at and not timezone.is_aware(deleted_at)):
             raise CommandError("Invalid account deletion request.")
@@ -321,7 +321,7 @@ class Command(BaseCommand):
         retry_at = None
         next_command = [*args, "--resume"]
         try:
-            retry_at = archive_jobs()[process.worker_type]["run"](
+            retry_at = filesystem_background_jobs()[process.worker_type]["run"](
                 options["user_id"],
                 options["actor_id"],
                 archivebox_admin,

@@ -201,7 +201,7 @@ def report_storage_work(capture, progress):
     # about pending work. Only the worker knows that a migration, a transfer
     # or catalog registration needs I/O. All three can occur in one capture.
     if progress and isinstance(capture, Snapshot):
-        from archivebox.workers.archive_jobs import job_queue
+        from archivebox.workers.filesystem_background_jobs import job_queue
 
         job, counts = progress
         if not job.stdout:
@@ -988,14 +988,14 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None,
 def scan_captures(captures, *, worker_type):
     """Discovery only. Persist one local job per page, never one per file."""
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import enqueue_archive_job
+    from archivebox.workers.filesystem_background_jobs import enqueue_filesystem_background_job
 
     for page in batched(captures, 256):
         # Standalone storage workers need the same registered parent as
         # the runner. Empty incremental scans must not write Process rows.
         Process.current()
         # The worker rechecks ownership and derives paths from these IDs.
-        job = enqueue_archive_job(worker_type, [f"{capture._meta.label_lower}:{capture.pk}" for capture in page])
+        job = enqueue_filesystem_background_job(worker_type, [f"{capture._meta.label_lower}:{capture.pk}" for capture in page])
         # The query annotation is a scheduling hint only. A recovered job
         # was itself interrupted, so prioritize its whole page on restart.
         yield job, {row.pk for row in page if hasattr(row, "resume_from")}
@@ -1008,12 +1008,16 @@ def queued_captures(jobs, *, worker_type):
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Process
     from archivebox.storage.cleanup import storage_claim
-    from archivebox.workers.archive_jobs import archive_jobs
+    from archivebox.workers.filesystem_background_jobs import filesystem_background_jobs
 
     # Resume a worker interrupted after enqueue, including a page claimed
     # before a restart. Never take a page from another machine or bucket.
     Process.current()
-    pending = Process.objects.archive_jobs([worker_type], statuses=("queued",)).filter(retry_at__lte=Now()).order_by("retry_at", "pk")
+    pending = (
+        Process.objects.filesystem_background_jobs([worker_type], statuses=("queued",))
+        .filter(retry_at__lte=Now())
+        .order_by("retry_at", "pk")
+    )
     # Evaluate before enqueue so a new page cannot appear in both streams.
     # The worker pulls one page at a time, keeping the queue bounded even
     # when discovery is much faster than a multi-gigabyte transfer.
@@ -1024,7 +1028,7 @@ def queued_captures(jobs, *, worker_type):
                 continue
             ids = [item.split(":", 1) for item in job.cmd[1:]]
             rows = {}
-            candidates = archive_jobs()[worker_type].get("recheck")
+            candidates = filesystem_background_jobs()[worker_type].get("recheck")
             for model in (Snapshot,) if candidates else (Snapshot, Crawl):
                 keys = [UUID(pk) for label, pk in ids if label == model._meta.label_lower]
                 if keys:
@@ -1084,9 +1088,9 @@ def reconcile(storage, verified, *, since=None, retry=None, max_bytes=0, min_age
     # pass. Keep one counter, including while recovering an expired claim.
     if progress is None:
         progress = {"done": 0, "total": 0}
-    from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE, archive_jobs
+    from archivebox.workers.filesystem_background_jobs import UPLOAD_WORKER_TYPE, filesystem_background_jobs
 
-    worker = archive_jobs()[UPLOAD_WORKER_TYPE]
+    worker = filesystem_background_jobs()[UPLOAD_WORKER_TYPE]
     jobs = chain.from_iterable(
         scan_captures(worker["scan"](since, retry, models=(model,)), worker_type=UPLOAD_WORKER_TYPE) for model in (Snapshot, Crawl)
     )

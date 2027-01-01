@@ -356,12 +356,12 @@ class Binary(machine_models.Binary, ModelWithQueue):
 
 
 class ProcessQuerySet(machine_models.ProcessQuerySet):
-    def archive_jobs(self, kinds, *, statuses=(), claimed_at=None, include_shared=False, all_machines=False):
+    def filesystem_background_jobs(self, kinds, *, statuses=(), claimed_at=None, include_shared=False, all_machines=False):
         """Return only this machine's registered work unless inspecting peers."""
-        from archivebox.workers.archive_jobs import archive_jobs
+        from archivebox.workers.filesystem_background_jobs import filesystem_background_jobs
         from archivebox.storage.cleanup import destination
 
-        jobs = archive_jobs()
+        jobs = filesystem_background_jobs()
         kinds = tuple(kinds)
         if not kinds or not all(kind in jobs for kind in kinds):
             return self.none()
@@ -422,7 +422,15 @@ class ProcessManager(machine_models.ProcessManager.from_queryset(ProcessQuerySet
 
     if TYPE_CHECKING:
         # Django forwards these methods from ProcessQuerySet.
-        def archive_jobs(self, kinds, *, statuses=(), claimed_at=None, include_shared=False, all_machines=False) -> ProcessQuerySet: ...
+        def filesystem_background_jobs(
+            self,
+            kinds,
+            *,
+            statuses=(),
+            claimed_at=None,
+            include_shared=False,
+            all_machines=False,
+        ) -> ProcessQuerySet: ...
         def uploads(self, key, *, all_machines=False) -> ProcessQuerySet: ...
 
     def create_for_archiveresult(self, archiveresult, **kwargs):
@@ -677,14 +685,14 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
         return None
 
     @classmethod
-    def archive_job(cls, worker_type, items, *, machine_id=None, parent_id=None):
+    def filesystem_background_job(cls, worker_type, items, *, machine_id=None, parent_id=None):
         """Construct the same request for a single enqueue or a bulk insert."""
         from django.core.exceptions import ValidationError
         from django.db.models.functions import Now
         from archivebox.storage.cleanup import destination
-        from archivebox.workers.archive_jobs import archive_jobs, rescan_command
+        from archivebox.workers.filesystem_background_jobs import filesystem_background_jobs, rescan_command
 
-        job = archive_jobs()[worker_type]
+        job = filesystem_background_jobs()[worker_type]
         if not items:
             raise ValueError("An archive job needs work")
         if job.get("signed"):
@@ -855,7 +863,7 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
         """
         cleaned = 0
 
-        from archivebox.workers.archive_jobs import archive_jobs
+        from archivebox.workers.filesystem_background_jobs import filesystem_background_jobs
 
         # Select active IDs through the existing status index first. Combining
         # type/status directly let SQLite prefer the historical type index and
@@ -889,7 +897,7 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
             # Transfers and account deletions own their exit status. Marking a
             # live job as orphaned can admit a second writer to the same files
             # while the first is still moving or removing them.
-            if proc.process_type == cls.TypeChoices.WORKER and proc.worker_type in archive_jobs():
+            if proc.process_type == cls.TypeChoices.WORKER and proc.worker_type in filesystem_background_jobs():
                 continue
 
             # A supervised server can outlive a killed runner. Its surviving
