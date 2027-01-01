@@ -156,7 +156,9 @@ def test_bandwidth_disk_history_without_processes(admin_client, crawl, cached_ab
     assert admin_client.get(endpoint, {"range": "bad"}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
 
 
-def test_hook_start_history_bounds_skipped_results(admin_client, crawl):
+@pytest.mark.parametrize("offset", ["0", "-480"])
+def test_hook_start_history_bounds_skipped_results(admin_client, crawl, offset):
+    admin_client.cookies["GMT_OFFSET"] = offset
     from datetime import timedelta
     from django.utils import timezone
     from archivebox.core.models import ArchiveResult

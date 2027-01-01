@@ -1,5 +1,7 @@
 """ArchiveBox data and request operations supplied to plugin web integrations."""
 
+from datetime import UTC, timedelta
+from django.db.models import CharField, Count, Max, Min, Q, Sum
 from django.http import HttpResponse
 import json
 import os
@@ -833,10 +835,8 @@ class ArchiveBoxHost:
     @staticmethod
     def recent_hook_starts(seconds, *, persona_setting=None):
         """Read recent hook counts and any outstanding server deadlines."""
-        from datetime import timedelta
         from django.conf import settings
         from django.db import DatabaseError, connections
-        from django.db.models import Count, Min, Max, Q
         from django.utils import timezone
         from archivebox.config.common import normalize_runtime_config
         from archivebox.core.domain_grouping import domain_authority_from_key, domain_label_from_key
@@ -858,7 +858,9 @@ class ArchiveBoxHost:
         # The background reader runs outside Django's request lifecycle. Close
         # its own connection after materializing the batch, never the UI's.
         query = query.annotate(
-            total=Count("id", filter=recent), first=Min("start_ts", filter=recent), until=Max("retry_at", filter=deadline)
+            total=Count("id", filter=recent),
+            first=Min("start_ts", filter=recent),
+            until=Max("retry_at", filter=deadline),
         )
         try:
             # A background sample can outlive the scheduling pass that requested
@@ -886,7 +888,6 @@ class ArchiveBoxHost:
 
     def process_records(self, request):
         """Count running local hooks by interface without reading their logs."""
-        from django.db.models import Count
         from archivebox.machine.models import Machine, Process
 
         require_superuser(request)
@@ -918,7 +919,6 @@ class ArchiveBoxHost:
     def archive_result_sizes(self, request, since, source, plugin=""):
         """Group before reading labels so a snapshot's URL never repeats for each hook."""
         from itertools import batched
-        from django.db.models import CharField, Count, Min, Q, Sum
         from django.db.models.functions import Cast, Substr, TruncMinute
         from archivebox.core.domain_grouping import domain_label_from_key, group_host
         from archivebox.core.models import ArchiveResult, Snapshot
@@ -957,7 +957,9 @@ class ArchiveBoxHost:
         # joining millions of results to their processes. Batching bounds
         # SQLite parameters. Evaluate the grouped query normally because a
         # server cursor biases PostgreSQL toward expensive index walks.
-        groups = results.values_list("snapshot_id", TruncMinute("start_ts")).annotate(
+        # The cache is shared across time zones. SQLite reads a
+        # fixed offset such as -0800 as 800 hours instead of eight.
+        groups = results.values_list("snapshot_id", TruncMinute("start_ts", tzinfo=UTC)).annotate(
             Sum("output_size"),
             hits=Count("process_id", filter=Q(start_ts__isnull=False)),
             pid=Min(Cast("process_id", CharField())),
