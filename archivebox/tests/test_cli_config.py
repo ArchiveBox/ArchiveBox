@@ -15,7 +15,7 @@ import pytest
 
 @pytest.mark.parametrize(
     ("docker", "sandbox", "expected"),
-    [("true", None, "false"), ("false", None, "true"), ("true", "true", "true"), ("false", "false", "false")],
+    [("true", None, "false"), ("on", None, "false"), ("false", None, "true"), ("true", "true", "true"), ("false", "false", "false")],
 )
 def test_chrome_sandbox_config(initialized_archive, docker, sandbox, expected):
     env = {**os.environ, "IN_DOCKER": docker, "USE_COLOR": "False"}
@@ -25,6 +25,29 @@ def test_chrome_sandbox_config(initialized_archive, docker, sandbox, expected):
     result = run_archivebox_cmd(["config", "--get", "CHROME_SANDBOX"], cwd=initialized_archive, env=env, replace_env=True)
     assert result.returncode == 0, result.stderr
     assert f"CHROME_SANDBOX = {expected}" in result.stdout
+
+
+def test_chrome_sandbox_settings_default(initialized_archive):
+    _, stderr, code = run_python_cwd(
+        """
+import os
+os.environ.update(IN_DOCKER="true", CHROME_SANDBOX="true")
+import django
+django.setup()
+from archivebox.config.common import config_field_metadata
+from archivebox.machine.forms import MachineAdminForm
+from archivebox.machine.models import Machine
+
+form = MachineAdminForm(instance=Machine.current())
+card = next(card for group in form.plugin_groups for card in group["plugins"] if card["name"] == "chrome")
+field = next(field for field in card["config_fields"] if field["key"] == "CHROME_SANDBOX")
+metadata = config_field_metadata(include_execution=True)["CHROME_SANDBOX"]
+assert field["checked"] is True
+assert (field["default"], metadata["default"], metadata["schema"]["default"]) == ("false", False, False), (field, metadata)
+""",
+        cwd=initialized_archive,
+    )
+    assert code == 0, stderr
 
 
 def test_file_config_written_before_django_is_reconciled_at_startup(initialized_archive):

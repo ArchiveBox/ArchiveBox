@@ -19,7 +19,7 @@ from django_url_rules.filters import compile_url_patterns
 from pydantic import ConfigDict, Field, PrivateAttr, TypeAdapter, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from archivebox.plugins.discovery import get_plugin_config_resolver, get_search_backends, plugins
+from archivebox.plugins.discovery import discover_plugin_configs, get_search_backends, plugins
 from django_abx_plugins.selection import parse_plugin_selection
 
 from .allauth import AllauthConfig
@@ -357,7 +357,7 @@ class ArchivingConfig(BaseConfigSet):
     CHECK_SSL_VALIDITY: bool = Field(default=True, json_schema_extra={"x-advanced": True})
     USER_AGENT: str = Field(
         default="",
-        description="HTTP user agent override. Empty uses the identity detected from Chrome during browser setup.",
+        description="HTTP and browser user agent override. Leave empty to use the saved browser identity.",
     )
     COOKIES_FILE: Path | None = Field(default=None, json_schema_extra={"scope": _SCOPE_CRAWL_EXECUTION})
     AUTH_STORAGE_FILE: Path | None = Field(default=None, json_schema_extra={"scope": _SCOPE_CRAWL_EXECUTION})
@@ -793,10 +793,6 @@ def _build_archivebox_config_model() -> type[ArchiveBoxBaseConfig]:
         if name in properties:
             prop = properties[name]
             properties[name] = {**prop, "x-aliases": [alias, *prop.get("x-aliases", ())]}
-    # IN_DOCKER supplies a default when the image has no explicit setting.
-    # An environment variable always takes precedence over collection config.
-    if IN_DOCKER and "CHROME_SANDBOX" in properties:
-        properties["CHROME_SANDBOX"] = {**properties["CHROME_SANDBOX"], "default": False}
     return build_config_model("ArchiveBoxConfig", properties, ArchiveBoxBaseConfig)
 
 
@@ -822,6 +818,6 @@ def _system_plugin_names(plugin_schemas: PluginSchemaDocuments) -> frozenset[str
     )
 
 
-PLUGIN_CONFIG_SCHEMAS = get_plugin_config_resolver().schemas
+PLUGIN_CONFIG_SCHEMAS = discover_plugin_configs()
 SYSTEM_PLUGIN_NAMES = _system_plugin_names(PLUGIN_CONFIG_SCHEMAS)
 ArchiveBoxConfig = _build_archivebox_config_model()
