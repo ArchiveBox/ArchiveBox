@@ -104,7 +104,6 @@ def test_bandwidth_disk_history_without_processes(admin_client, crawl, cached_ab
     from django.utils import timezone
     from archivebox.core.models import ArchiveResult
     from archivebox.machine.models import Process
-    from archivebox.plugins.host import host
     from archivebox.workers.runner import run_crawl
 
     crawl.urls = "https://archivebox.io/\nhttps://archivebox.io/robots.txt"
@@ -124,33 +123,32 @@ def test_bandwidth_disk_history_without_processes(admin_client, crawl, cached_ab
     assert deleted.status_code == 302
     assert not Process.objects.filter(pk__in=pids).exists()
     assert captures.filter(process__isnull=True).count() == 2
-    # Align only the timestamps to cover the one-hour cutoff and a tie
-    # across a page boundary without waiting for two hours.
-    start = timezone.now() - timedelta(hours=2)
-    captures.update(start_ts=start)
-    results = []
-    for result in captures.order_by("-pk"):
+    # Equal timestamps must add both sizes, including after process cleanup.
+    captures.update(start_ts=timezone.now() - timedelta(hours=2))
+    size = 0
+    for result in captures:
         assert result.output_size > 0
         assert any(path.is_file() and path.stat().st_size for path in result.output_dir.rglob("*"))
-        results.append((str(result.pk), start.timestamp(), str(crawl.pk), result.plugin, result.output_size))
+        size += result.output_size
     endpoint = "/admin/bandwidth/data/"
-    params = {"source": "disk", "history": "", "range": "24h"}
-    response = admin_client.get(endpoint, params, HTTP_HOST=ADMIN_TEST_HOST)
-    assert response.status_code == 200
-    data = response.json()
-    assert data["sizes"] == [list(row) for row in results]
-    assert [row[:4] for row in data["activity"]] == [list(row[:4]) for row in results]
-    assert set(data["snapshots"].values()) == {"https://archivebox.io/", "https://archivebox.io/robots.txt"}
-    # Retained files count toward disk, but cannot consume request budgets.
-    starts = admin_client.get(endpoint, {**params, "source": "starts"}, HTTP_HOST=ADMIN_TEST_HOST)
-    assert starts.json() == {"starts": [], "cursor": None}
-    assert admin_client.get(endpoint, {**params, "history": "bad"}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
-    assert admin_client.get(endpoint, {**params, "range": "1h"}, HTTP_HOST=ADMIN_TEST_HOST).json()["sizes"] == []
-    since = timezone.now() - timedelta(days=1)
-    first = host.archive_result_sizes(response.wsgi_request, since=since, limit=1)
-    assert first["sizes"] == results[:1] and first["cursor"] == results[0][0]
-    last = host.archive_result_sizes(response.wsgi_request, since=since, before=first["cursor"], limit=1)
-    assert last["sizes"] == results[1:] and last["cursor"] is None
+
+    def history(source, period="24h"):
+        response = admin_client.get(endpoint, {"source": source, "range": period}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200, response.content
+        return response.json()
+
+    data = history("disk")
+    job = data["crawls"][str(crawl.pk)]
+    assert job["disk"] == history("plugins")["plugins"]["wget"]["disk"] == size
+    assert job["snapshots"] == 2
+    assert sum(row["disk"] for row in data["events"].values()) == size
+    assert sum(row["snapshots"] for row in data["events"].values()) == 2
+    for kind, key in (("crawls", str(crawl.pk)), ("plugins", "wget")):
+        links = admin_client.get(endpoint, {"source": "links", "kind": kind, "id": key}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert set(links.json().values()) == {"https://archivebox.io/", "https://archivebox.io/robots.txt"}
+    assert not data["sites"] and history("starts") == {}
+    assert history("disk", "1h")["crawls"] == {}
+    assert admin_client.get(endpoint, {"range": "bad"}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
 
 
 def test_hook_start_history_bounds_skipped_results(admin_client, crawl):
@@ -158,19 +156,19 @@ def test_hook_start_history_bounds_skipped_results(admin_client, crawl):
     from django.utils import timezone
     from archivebox.core.models import ArchiveResult
     from archivebox.machine.models import Process
-    from archivebox.plugins.host import host
 
-    # An arbitrarily long run of filter decisions must not turn a small
-    # sample into an unbounded search for the last launched process.
+    # Filter decisions never start a process.
     start = timezone.now() - timedelta(minutes=1)
     snapshot = Snapshot.objects.create(crawl=crawl, url="https://news.ycombinator.com/")
     ArchiveResult.objects.create(snapshot=snapshot, plugin="title", process=Process.current(), start_ts=start)
-    skip = ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="skipped", start_ts=timezone.now())
-    request = admin_client.get("/admin/bandwidth/", HTTP_HOST=ADMIN_TEST_HOST).wsgi_request
-    assert host.hook_start_history(request, limit=1) == {"starts": [], "cursor": str(skip.pk)}
-    page = host.hook_start_history(request, before=str(skip.pk), limit=1)
-    assert [(time, domain) for time, _, domain in page["starts"]] == [(start.timestamp(), "ycombinator.com")]
-    assert page["cursor"] is None
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="skipped", start_ts=timezone.now())
+    endpoint = "/admin/bandwidth/data/"
+    data = admin_client.get(endpoint, {"source": "disk", "range": "1h"}, HTTP_HOST=ADMIN_TEST_HOST).json()
+    assert data["sites"]["ycombinator.com"]["hits"] == 1
+    assert data["sites"]["ycombinator.com"]["snapshots"] == 1
+    assert list(data["events"]) == [str(int(start.timestamp() // 60) * 60)]
+    peaks = admin_client.get(endpoint, {"source": "starts", "range": "1h"}, HTTP_HOST=ADMIN_TEST_HOST).json()
+    assert peaks["ycombinator.com"][1::2] == [1, 1]
 
 
 def test_graph_stream_counts_every_capture_once(admin_client, crawl):
