@@ -305,7 +305,12 @@ class HTTPAdmission:
             try:
                 if scope["method"] in {"GET", "HEAD"}:
                     result = await serve_snapshot_request(
-                        self.application, scope, buffered.receive(receive), send, buffered, self._file_lookup_workers
+                        self.application,
+                        scope,
+                        buffered.receive(receive),
+                        send,
+                        buffered,
+                        self._file_lookup_workers,
                     )
                 else:
                     result = await self.application(scope, buffered.receive(receive), buffered.wrap(send))

@@ -2006,7 +2006,13 @@ def test_cold_read_uses_a_published_file_while_other_outputs_upload(snapshot, se
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
 def test_cold_snapshot_checks_non_range_backend_before_sending_headers(
-    snapshot, settings, tmp_path, client, async_client, monkeypatch, asgi
+    snapshot,
+    settings,
+    tmp_path,
+    client,
+    async_client,
+    monkeypatch,
+    asgi,
 ):
     from asgiref.sync import async_to_sync
     from django.core.files.storage import FileSystemStorage

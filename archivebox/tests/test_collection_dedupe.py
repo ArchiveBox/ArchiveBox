@@ -254,7 +254,7 @@ def test_shared_download_opens_and_exports_without_original(admin_user, client, 
             for filename in ("hashes.json", "hashes.sha256"):
                 (snapshot.output_dir / "hashes" / filename).unlink(missing_ok=True)
         with closing(
-            client.get(snapshot_location.path, {"raw": "1"}, HTTP_HOST=snapshot_location.netloc, HTTP_RANGE="bytes=1-3")
+            client.get(snapshot_location.path, {"raw": "1"}, HTTP_HOST=snapshot_location.netloc, HTTP_RANGE="bytes=1-3"),
         ) as response:
             assert response.status_code == 206, (local_link, local_body)
             assert b"".join(response.streaming_content) == image[1:4]
