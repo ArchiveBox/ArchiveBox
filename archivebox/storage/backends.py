@@ -182,7 +182,9 @@ class ArchiveStorage(LocalStorage):
     def chunks(self, name):
         """Read a sequential stream without restoring it into the local archive."""
         try:
-            source = super().open(name, "rb")
+            # LocalStorage.open falls through to a spooled remote file. Keep
+            # misses here so sequential reads share the bounded GET stream.
+            source = FileSystemStorage.open(self, name, "rb")
         except FileNotFoundError:
             with _downloads, self._remote_chunks(name) as chunks:
                 yield from chunks

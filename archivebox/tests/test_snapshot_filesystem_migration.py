@@ -196,6 +196,8 @@ def test_rescan_moves_hyphenated_previous_layout_dirs_into_db_paths(snapshot):
 def test_hyphenated_previous_layout_serves_until_lazy_migration_moves_it(snapshot, client, admin_user):
     """Nobody has to run `update --rescan`: the fallback serves the old folder and
     the existing scheduled maintenance migrates it to the canonical path."""
+    from django.db.migrations.exceptions import IrreversibleError
+
     from archivebox.cli.archivebox_update import run_scheduled_maintenance
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.workers.runner import run_pending_crawls
@@ -241,6 +243,18 @@ def test_hyphenated_previous_layout_serves_until_lazy_migration_moves_it(snapsho
     assert crawl_link.resolve() == current_dir.resolve()
     assert_served_file()
 
+    # The scheduled conversion can merge directories. Refuse a downgrade
+    # before changing either the manifest or the recorded storage location.
+    manifest = current_dir / CONSTANTS.JSONL_INDEX_FILENAME
+    contents = manifest.read_bytes()
+    with pytest.raises(IrreversibleError):
+        Snapshot.filesystem.migrate(snapshot, target=PREVIOUS_FS_VERSION)
+    snapshot.refresh_from_db()
+    assert snapshot.fs_version == snapshot.filesystem.current
+    assert manifest.read_bytes() == contents
+    assert not legacy_dir.exists()
+    assert_served_file()
+
 
 def test_previous_layout_migration_is_one_existence_check_per_snapshot_without_walks(snapshot):
     """Every existing row takes this step, usually on remote storage: when the
@@ -261,41 +275,3 @@ def test_previous_layout_migration_is_one_existence_check_per_snapshot_without_w
     assert snapshot.fs_version == snapshot.filesystem.current
     assert [touch.split("(", 1)[0] for touch in touches] == ["stat", "stat"], "\n".join(touches)
     assert _hyphenated(current_dir).name in touches[0] and _hyphenated(Path(snapshot.crawl.output_dir)).name in touches[1]
-
-
-def test_filesystem_migration_can_reverse_a_directory_rename(snapshot):
-    from django.db.migrations.exceptions import IrreversibleError
-    from django_filesystem_migrations import Filesystem, Migration
-
-    current = snapshot.filesystem.current
-    canonical = snapshot.get_storage_path_for_version(current)
-    legacy = _hyphenated(canonical)
-    canonical.mkdir(parents=True, exist_ok=True)
-    snapshot.write_index_jsonl()
-    manifest = CONSTANTS.JSONL_INDEX_FILENAME
-    contents = (canonical / manifest).read_bytes()
-
-    def path(row, version):
-        directory = row.get_storage_path_for_version(current)
-        return directory if version == current else _hyphenated(directory)
-
-    def rename(row, source, destination):
-        assert not connection.in_atomic_block
-        assert source == path(row, row.fs_version)
-        source.rename(destination)
-
-    # A pure rename is reversible. ArchiveBox's actual conversion can merge
-    # two directories, so its reverse must fail before touching either path.
-    with pytest.raises(IrreversibleError):
-        Snapshot.filesystem.migrate(snapshot, target=PREVIOUS_FS_VERSION)
-    layout = Filesystem(path=path, migrations=[Migration(PREVIOUS_FS_VERSION, current, rename, backwards=rename)])
-    layout.migrate(snapshot, target=PREVIOUS_FS_VERSION)
-    snapshot.refresh_from_db()
-    assert snapshot.fs_version == PREVIOUS_FS_VERSION
-    assert (legacy / manifest).read_bytes() == contents
-    assert not canonical.exists()
-    layout.migrate(snapshot)
-    snapshot.refresh_from_db()
-    assert snapshot.fs_version == current
-    assert (canonical / manifest).read_bytes() == contents
-    assert not legacy.exists()
