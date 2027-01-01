@@ -265,6 +265,62 @@ finally:
     assert result.returncode == 0, result.stderr
 
 
+def test_postgres_http_worker_releases_connection_before_remote_download(pg_server, tmp_path):
+    import sys
+
+    env = pg_cli_env(pg_server, unique_dbname(), disable_extractors=True)
+    init = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=300)
+    assert init.returncode == 0, init.stderr
+    probe = """
+import sys
+from pathlib import Path
+from threading import Semaphore
+from archivebox.workers.http_server import WorkerApplication
+
+WorkerApplication.load()
+from archivebox import tests
+from archivebox.core.models import Snapshot
+from archivebox.core.routes_util import get_snapshot_host
+from archivebox.crawls.models import Crawl
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.models import File
+from django.conf import settings
+from django.db import connection
+from django.test import Client, override_settings
+from django_filesystem_migrations.storage import _downloads
+
+bucket = Path.cwd() / "bucket"
+backend = dict(BACKEND="django.core.files.storage.FileSystemStorage", OPTIONS=dict(location=bucket))
+with override_settings(ARCHIVE_STORAGE_CACHE_MAX_BYTES=1024**2, STORAGES=dict(settings.STORAGES, archive_remote=backend)):
+    crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, config={"PERMISSIONS":"public"}, status="sealed", retry_at=None)
+    key = (snapshot.output_dir / "screenshot/screenshot.png").relative_to(archive_storage().location).as_posix()
+    image = (Path(tests.__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
+    File.objects.bulk_create([File(snapshot=snapshot, path=key, size=len(image))])
+    (bucket / key).parent.mkdir(parents=True)
+    (bucket / key).write_bytes(image)
+
+    # Inspect the actual semaphore boundary. Checking only after consuming
+    # the response would miss the connection held while waiting for I/O.
+    held = []
+    def observe(frame, event, arg):
+        if event == "call" and frame.f_code is Semaphore.acquire.__code__ and frame.f_locals["self"] is _downloads:
+            held.append(connection.connection is not None)
+    sys.setprofile(observe)
+    try:
+        response = Client().get("/screenshot/screenshot.png?raw=1", headers={"Host": get_snapshot_host(str(snapshot.pk))})
+    finally:
+        sys.setprofile(None)
+    assert response.status_code == 200, response.status_code
+    assert b"".join(response.streaming_content) == image
+    assert connection.connection is None
+    assert held == [False], held
+WorkerApplication.shutdown()
+"""
+    result = subprocess.run([sys.executable, "-c", probe], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+
+
 def test_init_creates_postgres_schema(pg_server, tmp_path):
     """Fresh init against postgres should create the database + full schema, and no sqlite file."""
     dbname = unique_dbname()
