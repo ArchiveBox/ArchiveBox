@@ -549,11 +549,21 @@ try:
     assert response.status_code == 200, response.content
     waiting = client.get(queued[1]["status_url"], **headers).json()
     assert waiting["status"] == "queued" and waiting["queued_ahead"] == 1, waiting
+    # A directory accepted by the web request can change while another export runs.
+    subdir = exports / "pending"
+    subdir.mkdir()
+    response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"query": query, "directory": str(subdir)}), content_type="application/json", **headers)
+    assert response.status_code == 202 and response.json()["status"] == "queued"
+    pending = response.json()["id"]
+    subdir.rmdir()
+    subdir.symlink_to(outside, target_is_directory=True)
 finally:
     os.kill(process.pid, signal.SIGCONT)
 assert process.wait(timeout=30) == 0, process.stderr_file.read_text()
 next_process = Process.objects.get(pk=queued[1]["id"])
 assert next_process.wait(timeout=30) == 0, next_process.stderr_file.read_text()
+assert Process.objects.get(pk=pending).wait(timeout=30) == 1
+assert not (outside / ("site-" + pending)).exists()
 with zipfile.ZipFile(Path(queued[1]["result"]["destination"]) / "site.wacz") as bundle:
     assert len(json.loads(bundle.read("datapackage.json"))["resources"]) == 3
     assert bundle.testzip() is None

@@ -113,6 +113,14 @@ class Command(BaseCommand):
                     if not process or process.parent_id != prior.pk:
                         raise ValueError("Process does not belong to this export.")
                     previous = Path(prior.cmd[prior.cmd.index("--destination") + 1])
+                # A queued job may have waited hours. Reject any replacement of
+                # the resolved parent before the writer exclusively creates the
+                # job directory. Direct CLI exports choose their own destination.
+                if process and (
+                    destination.parent.resolve() != destination.parent
+                    or not destination.is_relative_to((CONSTANTS.DATA_DIR / "exports").resolve())
+                ):
+                    raise CommandError("Export directory changed while queued.")
                 export_queryset(
                     queryset,
                     options["format"],
