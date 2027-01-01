@@ -694,7 +694,7 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
 
         job = filesystem_background_jobs()[worker_type]
         if not items:
-            raise ValueError("An archive job needs work")
+            raise ValueError("A filesystem background job needs at least one item")
         if job.get("signed"):
             # A delete signal may target an offline peer while the current
             # machine is inside the collector transaction. Its signed payload
