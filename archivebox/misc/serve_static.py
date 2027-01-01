@@ -497,6 +497,7 @@ def _render_directory_index(
     *,
     pinned_directory: Path | None = None,
     static_previews: dict | None = None,
+    static_viewers: dict | None = None,
     static_export_root: Path | None = None,
     zip_url: str = "",
     listing: dict | None = None,
@@ -613,7 +614,9 @@ def _render_directory_index(
                 or entry.suffix.lower() in CODE_PREVIEW_EXTS
             ):
                 preview_kind = "text"
-        preview_path = (static_previews or {}).get(entry.relative_to(document_root).as_posix())
+        relative = entry.relative_to(document_root).as_posix()
+        preview_path = (static_previews or {}).get(relative)
+        viewer, card = (static_viewers or {}).get(relative, ("", ""))
         # The file URL selects the previewer. ZIPs navigate like folders and native
         # PDF viewers need the snapshot shell to remove its ancestor sandbox.
         preview = not is_dir and static_previews is None
@@ -636,6 +639,8 @@ def _render_directory_index(
                 "inline_preview": (preview and entry.suffix.lower() not in {".zip", ".pdf"})
                 or bool(preview_path and preview_path.endswith("-source.html")),
                 "preview_url": preview_url,
+                "card": card,
+                "viewer_url": quote(os.path.relpath(document_root / viewer, fullpath), safe="/") if viewer else "",
                 "raw_url": raw_url,
                 "mimetype": "Directory" if is_dir else mime,
                 "size_bytes": (directory_size or 0) if is_dir else stat_result.st_size,

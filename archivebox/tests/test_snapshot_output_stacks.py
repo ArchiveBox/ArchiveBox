@@ -549,6 +549,49 @@ def test_detail_folder_links_reuse_selected_output_path(snapshot, filename, root
     assert output["folder_path"] == expected_folder
 
 
+def test_static_export_uses_captured_pages_and_file_viewers(tmp_path, browser_runtime):
+    from lxml.html import fromstring
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.tests.conftest import run_archivebox_cmd
+
+    # Export the same complete CLI capture used by the stack tests. Each
+    # producer chooses its own filename and records its own output manifest.
+    original = captured_page()
+    collection = next(folder for folder in original.parents if (folder / "index.sqlite3").is_file())
+    destination = tmp_path / "offline"
+    result = run_archivebox_cmd(
+        ["manage", "site_export", "--format", "html", "--query", "", "--destination", str(destination)],
+        cwd=collection,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    record = json.loads((destination / "index.jsonl").read_text())
+    details = destination / record["archive_path"] / "index.html"
+    cards = fromstring(details.read_text())
+    url = record["url"]
+    links = (destination / "archivebox-links.js").read_text()
+    assert f"{url.removeprefix('http:')}index.html" in links
+    assert b"archivebox-links.js" in (destination / f"pages/{record['id']}/dom/output.html").read_bytes()
+    assert (details.parent / original.relative_to(original.parents[2])).read_bytes() == original.read_bytes()
+    (player,) = cards.xpath('//*[@data-plugin-name="archivewebpage"]/@data-preview-url')
+    replay = (details.parent / player).read_text()
+    assert f'data-url="{url}"' in replay
+    assert "const index = {};" not in replay
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(offline=True)
+        page.goto(details.as_uri() + "#readability/content.html")
+        files = page.frame_locator("#main-frame")
+        expect(files.get_by_role("button", name="Article", exact=True)).to_have_attribute("aria-pressed", "true")
+        files.get_by_role("button", name="Source", exact=True).click()
+        expect(files.frame_locator('iframe[name="file-preview"]').locator("pre").first).to_contain_text("tide table")
+        page.goto(details.as_uri() + "#htmltotext/htmltotext.txt")
+        expect(files.get_by_role("button", name="Full card", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(files.frame_locator('iframe[name="file-preview"]').get_by_role("article")).to_contain_text("tide table")
+        browser.close()
+
+
 def test_stacks_render_live_and_static_without_losing_output_actions(snapshot, admin_user):
     from lxml.html import fromstring
 

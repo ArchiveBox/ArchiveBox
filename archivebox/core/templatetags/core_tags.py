@@ -258,7 +258,9 @@ CARD_OVERFLOW_STYLE = (
 TITLEBAR_STYLE = "<style>body > header { display: none !important; }</style>"
 CARD_TITLEBAR_STYLE = CARD_OVERFLOW_STYLE + TITLEBAR_STYLE
 CARD_TITLEBAR_SCRIPT = (
-    "<script>if(new URLSearchParams(location.search).get('titlebar')==='0')"
+    "<script>if(window.name==='file-preview')"
+    f"document.head.insertAdjacentHTML('beforeend',{json.dumps(TITLEBAR_STYLE)});"
+    "else if(new URLSearchParams(location.search).get('titlebar')==='0')"
     f"document.head.insertAdjacentHTML('beforeend',{json.dumps(CARD_TITLEBAR_STYLE)})</script>"
 )
 
@@ -1406,8 +1408,6 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None, name=No
             target = context["STATIC_PREVIEW_PATHS"].get((name, path), path)
             return _snapshot_url_for_context(context, snapshot, target + "?" + query)
         return _version_card_url(context, result, _snapshot_url_for_context(context, snapshot, path + "?" + query))
-    if context.get("STATIC_EXPORT") and (preview := context.get("STATIC_PREVIEW_PATHS", {}).get(path)):
-        return _snapshot_url_for_context(context, snapshot, preview)
     plugin = getattr(result, "plugin", "") if result else ""
     # Focus the file browser on the selected output when a thumbnail opens it.
     from archivebox.plugins.cards import has_file_card
@@ -1420,9 +1420,14 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None, name=No
         and folder in get_snapshot_role_names("files")
         and (not plugin or plugin == folder)
         and filename
-        and not context.get("STATIC_EXPORT")
+        and (not context.get("STATIC_EXPORT") or path in context.get("STATIC_DIRECTORY_PREVIEWS", {}))
     ):
         view = next(iter(get_file_previewers(path)), "")
+        if context.get("STATIC_EXPORT"):
+            params = {"browse_mode": "preview", "browse_focus": filename}
+            if view:
+                params["previewer"] = view
+            return snapshot_files_url(context, snapshot, folder) + "#" + urlencode(params)
         # The installed file browser can host the reader on either origin.
         # Its nested saved document keeps the snapshot sandbox in both modes.
         url = build_snapshot_files_url(
@@ -1438,6 +1443,8 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None, name=No
             card=folder if not view and has_file_card(folder, filename) else "",
         )
         return _version_card_url(context, result or snapshot, url)
+    if context.get("STATIC_EXPORT") and (preview := context.get("STATIC_PREVIEW_PATHS", {}).get(path)):
+        return _snapshot_url_for_context(context, snapshot, preview)
     url = _build_snapshot_preview_url(
         str(snapshot_id),
         path,
