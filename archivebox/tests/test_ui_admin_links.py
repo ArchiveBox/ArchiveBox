@@ -210,7 +210,7 @@ def test_archiveresult_admin_links_plugin_and_process(real_hook_result):
     for query in captured_queries:
         assert all(f'"machine_process"."{field}"' not in query["sql"] for field in ("env", "stdout", "stderr"))
     assert fromstring(inline_html).xpath("//button[@data-copy-command]/following-sibling::code/text()") == [
-        f"abx-dl --plugins={result.plugin} {snapshot.url}"
+        f"abx-dl --plugins={result.plugin} {snapshot.url}",
     ]
     assert f"/admin/machine/process/{process.id}/change" in inline_html
     assert f">{process.pid}</a>" in inline_html
@@ -277,7 +277,7 @@ def test_deleting_binary_and_process_records_preserves_results(real_hook_result,
     response = admin_client.get(reverse("admin:core_archiveresult_change", args=[result.pk]), HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     assert fromstring(response.content).xpath("//button[@data-copy-command]/following-sibling::code/text()") == [
-        f"abx-dl --plugins={result.plugin} {snapshot.url}"
+        f"abx-dl --plugins={result.plugin} {snapshot.url}",
     ]
     assert "hashes" in render_archiveresults_list(ArchiveResult.objects.filter(id=result.id))
 
