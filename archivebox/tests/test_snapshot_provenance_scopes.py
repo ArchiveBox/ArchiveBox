@@ -140,7 +140,7 @@ def test_provenance_scopes_require_native_permissions(client, django_user_model,
     from django.contrib.auth.models import Permission
     from django.core.exceptions import PermissionDenied
 
-    from archivebox.core.exports import get_export_queryset
+    from archivebox.exports.queryset import get_export_queryset
 
     scopes, _snapshots = provenance_data
     staff = django_user_model.objects.create_user(username="snapshot-viewer", is_staff=True)

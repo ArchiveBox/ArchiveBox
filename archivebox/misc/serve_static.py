@@ -961,7 +961,7 @@ def rewrite_navigation_links(
     links: dict[str, str],
     *,
     asset_base: str | None = None,
-    external_links_script: str | None = None,
+    export_path: str | None = None,
 ) -> tuple[str, int]:
     """Rewrite a served/exported representation; callers keep captured bytes intact.
 
@@ -973,7 +973,11 @@ def rewrite_navigation_links(
     if not parsed.get_starttag_text():
         return html_text, 0
     original_base = urljoin(page_url, parsed.base_href or "")
-    replacements = [(start, end, "") for start, end in parsed.base_tags] if asset_base is not None else []
+    # In an export the document itself must remain the base for fragment-only
+    # links. A directory base sends footnotes to the directory index instead.
+    directory = posixpath.dirname(export_path) if export_path else ""
+    external_links_script = posixpath.relpath("archivebox-links.js", directory) if export_path else None
+    replacements = [(start, end, "") for start, end in parsed.base_tags] if asset_base is not None or export_path else []
     for start, end, href in parsed.spans:
         if not href or href.startswith("#"):
             continue
@@ -982,6 +986,8 @@ def rewrite_navigation_links(
             continue
         key = absolute._replace(scheme="", fragment="").geturl()
         target = links.get(key, absolute._replace(fragment="").geturl())
+        if export_path and key in links:
+            target = posixpath.relpath(target, directory)
         if absolute.fragment:
             target += f"#{absolute.fragment}"
         replacements.append((start, end, html.escape(target, quote=True)))

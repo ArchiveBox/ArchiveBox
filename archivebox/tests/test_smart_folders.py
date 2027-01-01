@@ -356,7 +356,7 @@ def test_nested_binary_domain_and_status_rules(admin_user):
 def test_sort_limit_apply_to_parent_exports_and_bulk_selection(admin_client, admin_user, sort, limit):
     import json
     from archivebox.tests.conftest import ADMIN_TEST_HOST
-    from archivebox.core.exports import get_export_queryset
+    from archivebox.exports.queryset import get_export_queryset
 
     source = Folder.objects.create(name="Option source")
     parent = Folder.objects.create(name="Option parent")

@@ -5,6 +5,7 @@ import csv
 import gzip
 import io
 import json
+import posixpath
 import zipfile
 from pathlib import Path
 from urllib.parse import urlencode
@@ -207,6 +208,27 @@ def test_list_exports_reuse_query_and_writers_with_native_cli_filters(initialize
         assert len(manifest) == 1
         assert expected in manifest[0]["path"]
         assert b"Hacker News" in bundle.read(manifest[0]["path"])
+
+    # The static files must be portable even without JavaScript. Check
+    # literal links against the selected targets, including the query string.
+    urls = [record["url"] for record in records]
+    for format in ("html", "html_zip"):
+        directory = tmp_path / format
+        result = run_archivebox_cmd(["list", "--export-query", query, "--format", format, "--output", str(directory)], timeout=30)
+        assert result.returncode == 0, result.stderr
+        if format == "html_zip":
+            with zipfile.ZipFile(directory / "site.zip") as bundle:
+                bundle.extractall(directory)
+        paths = {row["url"]: row["path"] for row in json.loads((directory / "pages.json").read_text())}
+        assert set(paths) == set(urls)
+        front = paths[urls[0]]
+        page = (directory / front).read_text()
+        for url in urls[1:]:
+            relative = posixpath.relpath(paths[url], posixpath.dirname(front))
+            assert '<base href="./">' not in page
+            assert f'href="{relative}"' in page
+            assert (directory / front).parent.joinpath(relative).is_file()
+        assert 'href="https://news.ycombinator.com/ask"' in page
 
 
 @pytest.mark.parametrize("view", ["admin", "public", "public-early-open"])
@@ -737,7 +759,7 @@ def test_export_selection_stays_lazy_without_building_admin_results(admin_user):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
     from archivebox.config.common import get_config
-    from archivebox.core.exports import get_export_queryset
+    from archivebox.exports.queryset import get_export_queryset
 
     crawl = Crawl.objects.create(urls="https://example.com/selection", created_by=admin_user)
     snapshot = Snapshot.objects.create(url=crawl.urls, title="selection needle", crawl=crawl)
@@ -824,7 +846,7 @@ def test_saved_operator_export_urls_refresh_results_and_preserve_public_scope(cl
     from django.core.management import call_command
     from django.test import Client
 
-    from archivebox.core.routes_util import build_snapshot_export_urls
+    from archivebox.exports.urls import build_snapshot_export_urls
 
     crawl = Crawl.objects.create(urls="https://solarcity.com/", created_by=admin_user)
 

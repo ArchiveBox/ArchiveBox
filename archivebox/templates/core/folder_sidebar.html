@@ -29,7 +29,7 @@
 {% block footer %}
   {% if not folder_readonly %}<div class="folder-drop-status" role="status" aria-live="polite"></div>{% endif %}
   <div class="folder-actions">
-    {% if list_export_urls %}{% include "core/snapshot_export_links.html" with export_urls=list_export_urls export_caption=True %}{% else %}{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls export_caption=True %}{% endif %}
+    {% if list_export_urls %}{% include "exports/snapshot_export_links.html" with export_urls=list_export_urls export_caption=True %}{% else %}{% include "exports/snapshot_export_links.html" with export_urls=snapshot_export_urls export_caption=True %}{% endif %}
   </div>
 
 {% if not folder_readonly and sidebar_mode == 'tags' and perms.core.change_tag and perms.core.delete_tag and perms.core.change_snapshot %}

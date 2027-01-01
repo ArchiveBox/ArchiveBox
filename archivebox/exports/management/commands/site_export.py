@@ -1,33 +1,29 @@
-from typing import cast
-from django.contrib.auth.models import User
-from pathlib import Path
 import json
 import signal
+from pathlib import Path
+from typing import cast
 
-from django.core.management.base import BaseCommand, CommandError
+from archivebox.config import CONSTANTS
+from archivebox.exports.export_formats import ARCHIVE_FORMATS
+from archivebox.exports.export_service import export_lock, launch_next_export
+from archivebox.exports.queryset import export_queryset, get_export_queryset, normalize_export_query
+from archivebox.machine.models import Process
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import User
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from archivebox.crawls.models import Crawl
-from archivebox.config import CONSTANTS
-from archivebox.machine.models import Process
-from archivebox.domains.scope import crawl_site_scope, site_snapshot_filters
-from archivebox.domains.export_service import FORMATS, export_lock, launch_next_export
-from archivebox.domains.exports import export_snapshots_to_directory, export_snapshot_part
-
 
 class Command(BaseCommand):
-    help = "Export a site's captured pages to a server directory."
+    help = "Export the selected snapshots to a server directory."
 
     def add_arguments(self, parser):
-        parser.add_argument("--crawl", default="")
-        parser.add_argument("--scope", default="")
-        parser.add_argument("--query", default=None)
+        parser.add_argument("--query", required=True)
         parser.add_argument("--user", default="")
         parser.add_argument("--public-only", action="store_true")
         parser.add_argument("--before", default="")
-        parser.add_argument("--format", choices=FORMATS, required=True)
+        parser.add_argument("--format", choices=ARCHIVE_FORMATS, required=True)
         parser.add_argument("--destination", required=True)
         parser.add_argument("--process-id", default="")
         parser.add_argument("--max-bytes", type=int, default=0)
@@ -54,23 +50,11 @@ class Command(BaseCommand):
             launch_next_export()
 
     def export(self, process, options):
-        from django.conf import settings
         from archivebox.config.common import normalize_runtime_config
-        from archivebox.core.exports import get_export_queryset, normalize_export_query
         from archivebox.plugins.discovery import plugin_operation
+        from django.conf import settings
 
-        try:
-            if options["query"] is not None:
-                if options["scope"] or options["crawl"]:
-                    raise ValueError("Select a snapshot query or a domain scope, not both.")
-                query = normalize_export_query(options["query"])
-            else:
-                crawl = Crawl.objects.get(pk=options["crawl"]) if options["crawl"] else None
-                if not options["scope"] and crawl is None:
-                    raise ValueError("Select --query FILTERS, --scope DOMAIN, or --crawl UUID.")
-                query = site_snapshot_filters(options["scope"] or crawl_site_scope(crawl))
-        except ValueError as error:
-            raise CommandError(str(error)) from error
+        query = normalize_export_query(options["query"])
         user = None
         if options["user"]:
             user = get_user_model().objects.filter(pk=options["user"], is_active=True).first()
@@ -129,20 +113,16 @@ class Command(BaseCommand):
                     if not process or process.parent_id != prior.pk:
                         raise ValueError("Process does not belong to this export.")
                     previous = Path(prior.cmd[prior.cmd.index("--destination") + 1])
-                writer = (
-                    export_snapshot_part
-                    if options["parts"] and options["format"] in {"html_zip", "wacz"}
-                    else export_snapshots_to_directory
-                )
-                writer(
+                export_queryset(
                     queryset,
-                    destination=destination,
-                    format=options["format"],
+                    options["format"],
+                    output=destination,
+                    parts=options["parts"],
+                    previous=previous,
                     max_bytes=options["max_bytes"],
                     public_only=options["public_only"],
                     title=title,
                     progress=progress,
-                    **({"previous": previous} if writer is export_snapshot_part else {}),
                 )
 
         except Exception as error:

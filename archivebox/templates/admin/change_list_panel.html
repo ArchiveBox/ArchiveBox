@@ -61,7 +61,7 @@
 {% endif %}
 {% if action_form and actions_on_bottom and cl.show_admin_actions %}{% admin_actions %}{% endif %}
 <div class="changelist-footer">
-  {% if public and not search_retained %}{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls export_caption=True export_class="snapshot-list-exports" %}{% endif %}
+  {% if public and not search_retained %}{% include "exports/snapshot_export_links.html" with export_urls=snapshot_export_urls export_caption=True export_class="snapshot-list-exports" %}{% endif %}
   {% partialdef pagination inline %}
   {% if public %}<div class="public-pagination"{% if not cl.result_count_exact and not public_search_stream_pending and search_fragment != "preview" %} data-pagination-pending{% elif cl.result_count_exact %} data-total="{{ cl.display_result_count }}" data-pages="{{ cl.display_num_pages }}"{% endif %}>{% endif %}
   {% if cl.display_result_count != None %}{% include "admin/core/snapshot/pagination.html" %}{% else %}{% pagination cl %}{% endif %}

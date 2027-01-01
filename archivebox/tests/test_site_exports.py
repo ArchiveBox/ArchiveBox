@@ -43,7 +43,7 @@ def test_static_site_command_preserves_sources_and_exports_links(saved_site, tmp
 
     destination = tmp_path / "export"
     with CaptureQueriesContext(connection) as queries:
-        call_command("site_export", scope="news.ycombinator.com", format="html", destination=str(destination))
+        call_command("site_export", query="domain=news.ycombinator.com", format="html", destination=str(destination))
     # Every snapshot needs its crawl owner to derive the stored path; the batch
     # query must provide it rather than repeat one full Crawl lookup per page.
     assert not [query["sql"] for query in queries if 'FROM "crawls_crawl"' in query["sql"]]
@@ -64,7 +64,7 @@ def test_static_site_command_preserves_sources_and_exports_links(saved_site, tmp
     # Repeating a command never overwrites an existing export or original bytes.
     original_export = homepage.read_bytes()
     with pytest.raises(CommandError, match="File exists"):
-        call_command("site_export", scope="news.ycombinator.com", format="html", destination=str(destination))
+        call_command("site_export", query="domain=news.ycombinator.com", format="html", destination=str(destination))
     assert homepage.read_bytes() == original_export
 
 
@@ -114,17 +114,23 @@ def test_snapshot_setting_uses_machine_config(admin_client, saved_site):
 def test_static_zip_export_and_size_limit_use_saved_pages(saved_site, tmp_path):
     import zipfile
 
+    metadata = saved_site[0][1].parent / ".DS_Store"
+    metadata.touch()
     destination = tmp_path / "zip-export"
-    call_command("site_export", scope="news.ycombinator.com", format="html_zip", destination=str(destination), max_bytes=4 * 1024**3)
+    call_command("site_export", query="domain=news.ycombinator.com", format="html_zip", destination=str(destination), max_bytes=4 * 1024**3)
     assert [item.name for item in destination.iterdir()] == ["site.zip"]
     with zipfile.ZipFile(destination / "site.zip") as archive:
+        assert metadata.exists()
+        assert all(name.split("/")[-1] != ".DS_Store" for name in archive.namelist())
         assert "index.html" in archive.namelist()
         manifest = json.loads(archive.read("pages.json"))
         assert len(manifest) == len(saved_site)
         assert b"archivebox-links.js" in archive.read(manifest[0]["path"])
         assert b"newest" in archive.read("archivebox-links.js")
     with pytest.raises(CommandError, match="exceeds"):
-        call_command("site_export", scope="news.ycombinator.com", format="html_zip", destination=str(tmp_path / "limited"), max_bytes=100)
+        call_command(
+            "site_export", query="domain=news.ycombinator.com", format="html_zip", destination=str(tmp_path / "limited"), max_bytes=100
+        )
     assert not (tmp_path / "limited").exists()
     for _, source, original in saved_site:
         assert source.read_bytes() == original
@@ -138,7 +144,7 @@ def test_static_export_preserves_non_utf8_capture_bytes(saved_site, tmp_path):
     )
     source.write_bytes(body)
     destination = tmp_path / "encoded-export"
-    call_command("site_export", scope="news.ycombinator.com", format="html", destination=str(destination))
+    call_command("site_export", query="domain=news.ycombinator.com", format="html", destination=str(destination))
     output = destination / "pages" / str(snapshot.pk) / "dom/output.html"
     assert b'charset="windows-1252"' in output.read_bytes()
     assert b"Encoded: \xe9 \x97" in output.read_bytes()
@@ -178,6 +184,9 @@ def test_archive_limit_discovery_across_snapshot_batches(saved_site, tmp_path, f
         )
     later_batches = [query["sql"] for query in queries if 'FROM "core_snapshot"' in query["sql"] and "OFFSET 100" in query["sql"]]
     assert bool(later_batches) is (format == "wacz")
+    # Joining a crawl's entire input list onto each snapshot can multiply
+    # the memory needed for one batch by the size of the full crawl.
+    assert not any(f'"{Crawl._meta.db_table}"."urls"' in query["sql"] for query in queries if 'FROM "core_snapshot"' in query["sql"])
     assert not destination.exists()
 
 
@@ -332,11 +341,11 @@ def test_final_archive_size_limit_removes_oversized_output(crawl, tmp_path, form
     # First measure genuine rewritten pages/recordings, then exercise packaging
     # overhead that takes the finished archive beyond that payload budget.
     directory = tmp_path / "baseline"
-    call_command("site_export", scope="example.com", format="html" if format == "html_zip" else "wacz", destination=str(directory))
+    call_command("site_export", query="domain=example.com", format="html" if format == "html_zip" else "wacz", destination=str(directory))
     limit = sum(path.stat().st_size for path in (directory / "pages").rglob("*") if path.is_file()) if format == "html_zip" else len(body)
     limited = tmp_path / "limited"
     with pytest.raises(CommandError, match=rf"{limit} bytes"):
-        call_command("site_export", scope="example.com", format=format, destination=str(limited), max_bytes=limit)
+        call_command("site_export", query="domain=example.com", format=format, destination=str(limited), max_bytes=limit)
     assert not limited.exists()
     assert source.read_bytes() == body
 
@@ -584,7 +593,7 @@ following_process = Process.objects.get(pk=following["id"])
 assert following_process.wait(timeout=30) == 0, following_process.stderr_file.read_text()
 # Real small-budget jobs exercise continuation, queue fairness and cancellation
 # without constructing multi-gigabyte test archives.
-from archivebox.domains.export_service import launch_export
+from archivebox.exports.export_service import launch_export
 first_part = launch_export(query=query, user=user, directory=str(Path.cwd() / "exports"), format="wacz", max_bytes=8192, parts=True)
 assert first_part.wait(timeout=30) == 0, first_part.stderr_file.read_text()
 part_url = f"/api/v1/core/snapshots/exports/{first_part.pk}"
@@ -603,6 +612,11 @@ assert second_process.wait(timeout=30) == 0, second_process.stderr_file.read_tex
 second_status = client.get(second_part["status_url"], **headers).json()
 assert second_status["result"]["remaining"] == 1 and second_status["result"]["part"] == 2, second_status
 assert first_file.read_bytes() == first_bytes
+history = client.get("/admin/core/snapshot/export-jobs/", HTTP_HOST="admin.archivebox.localhost:5797", **headers)
+assert history.status_code == 200, history.status_code
+recent = {item["id"]: item for item in history.json()["jobs"]}
+assert recent[first_status["id"]]["download_url"] and not recent[first_status["id"]]["next_url"]
+assert recent[second_part["id"]]["next_url"] and recent[second_part["id"]]["ended_at"]
 # Hold a real unrelated export so the requested third part waits in the queue.
 blocker = launch_export(query=query, user=user, directory=str(Path.cwd() / "exports"), format="wacz", parts=True)
 os.kill(blocker.pid, signal.SIGSTOP)
@@ -678,7 +692,7 @@ def test_domain_metadata_export_uses_shared_native_selection(admin_client, saved
 
 def test_public_site_export_hides_private_metadata(saved_site, tmp_path):
     from archivebox.core.models import Folder, Snapshot, Tag
-    from archivebox.domains.exports import export_snapshots_to_directory
+    from archivebox.exports.snapshot_exports import export_snapshots_to_directory
 
     snapshot = saved_site[0][0]
     folder = Folder.objects.create(name="Editorial drafts", permissions="private")
@@ -699,7 +713,7 @@ def test_public_site_export_hides_private_metadata(saved_site, tmp_path):
 
 def test_public_site_export_discards_revoked_files(saved_site, tmp_path):
     from archivebox.core.models import Snapshot
-    from archivebox.domains.exports import export_snapshots_to_directory
+    from archivebox.exports.snapshot_exports import export_snapshots_to_directory
 
     snapshot = saved_site[0][0]
     selection = Snapshot.objects.filter(pk=snapshot.pk)
@@ -716,9 +730,9 @@ def test_public_site_export_discards_revoked_files(saved_site, tmp_path):
 
 
 def test_archive_digest_tracks_consumed_selection_when_folder_membership_changes(saved_site, tmp_path):
-    from archivebox.core.exports import selection_digest
+    from archivebox.exports.queryset import selection_digest
     from archivebox.core.models import Folder, Snapshot
-    from archivebox.domains.exports import export_snapshots_to_directory
+    from archivebox.exports.snapshot_exports import export_snapshots_to_directory
 
     first, second = (snapshot for snapshot, _, _ in saved_site[:2])
     folder = Folder.objects.create(name="Export selection", created_by=first.crawl.created_by)
@@ -848,15 +862,15 @@ def test_native_static_export_accepts_snapshot_without_html(snapshot, tmp_path):
 
 
 def test_removed_export_format_is_rejected_across_entry_points(admin_client, saved_site, tmp_path):
-    from archivebox.domains.export_service import launch_export
+    from archivebox.exports.export_service import launch_export
     from archivebox.machine.models import Process
 
     assert admin_client.get("/admin/core/snapshot/export.replay", HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
     assert admin_client.get("/api/v1/core/snapshots/export/replay", HTTP_HOST=ADMIN_TEST_HOST).status_code == 404
     with pytest.raises(ValueError, match="Select an export format"):
-        launch_export(scope="news.ycombinator.com", directory=str(tmp_path), format="replay")
+        launch_export(query="domain=news.ycombinator.com", directory=str(tmp_path), format="replay")
     with pytest.raises(CommandError, match="invalid choice: 'replay'"):
-        call_command("site_export", scope="news.ycombinator.com", format="replay", destination=str(tmp_path / "removed"))
+        call_command("site_export", query="domain=news.ycombinator.com", format="replay", destination=str(tmp_path / "removed"))
     assert not (tmp_path / "removed").exists()
     assert not Process.objects.filter(worker_type="site-export").exists()
 
@@ -868,7 +882,7 @@ def test_snapshot_export_formats_share_query_and_sort(admin_client, saved_site, 
     from xml.etree import ElementTree
     from zipfile import ZipFile
 
-    from archivebox.core.routes_util import build_snapshot_export_urls
+    from archivebox.exports.urls import build_snapshot_export_urls
 
     filters = {"q": "news.ycombinator.com", "search_mode": "url", "domain": "news.ycombinator.com", "sort": "-url,-id"}
     links = build_snapshot_export_urls(filters)
@@ -895,7 +909,7 @@ def test_archive_parts_preserve_selection_and_finished_downloads(export_viewer_b
     import zipfile
     from pathlib import Path
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.domains.exports import export_snapshot_part
+    from archivebox.exports.snapshot_exports import export_snapshot_part
 
     source = Path(__file__).parent / "fixtures/memento/iframetest.wacz"
     for snapshot, _, _ in saved_site:
@@ -915,7 +929,7 @@ def test_archive_parts_preserve_selection_and_finished_downloads(export_viewer_b
     limit = (single / ("site.wacz" if format == "wacz" else "site.zip")).stat().st_size * 2 + 1024
     if format == "html_zip":
         # The static writer budgets uncompressed files, including HTML copies.
-        from archivebox.domains.exports import export_snapshots_to_directory
+        from archivebox.exports.snapshot_exports import export_snapshots_to_directory
 
         sizes = []
         for snapshot in queryset:

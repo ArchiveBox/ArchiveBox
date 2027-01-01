@@ -1,21 +1,24 @@
 """On-demand portable exports of native crawl snapshots, without export state."""
 
+import errno
 import html
 import json
 import os
 import posixpath
 import re
-import time
 import shutil
+import time
 import zipfile
+from itertools import batched
 from pathlib import Path
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urlsplit
 
-from archivebox.config.common import get_config
-from archivebox.storage.backends import archive_storage, restore_snapshot
-from archivebox.core.models import ArchiveResult, Snapshot
-from django.template.defaultfilters import filesizeformat
 from abx_plugins.plugins.base.html import Resources
+from archivebox.config.common import get_config
+from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.misc.serve_static import (
+    rewrite_navigation_links,
+)
 from archivebox.plugins.discovery import (
     get_file_previewer,
     get_full_card_asset_providers,
@@ -23,12 +26,13 @@ from archivebox.plugins.discovery import (
     read_static_assets,
     rewrite_saved_document,
 )
-from archivebox.misc.serve_static import (
-    rewrite_navigation_links,
-)
+from archivebox.storage.backends import archive_storage, restore_snapshot
+from django.db.models import Prefetch
+from django.template.defaultfilters import filesizeformat
 
+from .export_formats import ARCHIVE_FILES, ARCHIVE_FORMATS, MAX_ARCHIVE_BYTES
+from .html import to_html
 from .wacz import write_site_wacz
-
 
 CSS_URL = re.compile(r"(?:url\(\s*|@import\s+)[\"']?([^\s\"'()]+)", re.IGNORECASE)
 
@@ -45,7 +49,9 @@ def captured_pages(snapshots):
         key = urlsplit(snapshot.url)._replace(scheme="", fragment="").geturl()
         if key in seen:
             continue
-        results = list(snapshot.archiveresult_set.all())
+        results = snapshot._admin_archiveresults if hasattr(snapshot, "_admin_archiveresults") else list(snapshot.archiveresult_set.all())
+        if not results:
+            continue
         root = snapshot.output_dir.resolve()
         for path in get_snapshot_canonical_html(snapshot, results):
             source = (root / path).resolve()
@@ -92,13 +98,7 @@ def _write_page(destination, snapshot_id, page_url, root, path, links, report_by
                 parsed = Resources(text)
                 parsed.feed(text)
                 resources = [value for _, _, value in parsed.spans] + CSS_URL.findall(text)
-                navigation = Resources(text, navigation=True)
-                navigation.feed(text)
-                base = urljoin(page_url, navigation.base_href or "")
-                keys = {urlsplit(urljoin(base, href))._replace(scheme="", fragment="").geturl() for _, _, href in navigation.spans}
-                targets = {key: posixpath.relpath(links[key], posixpath.dirname(prefix + relative)) for key in keys if key in links}
-                script = posixpath.relpath("archivebox-links.js", posixpath.dirname(prefix + relative))
-                text, _ = rewrite_navigation_links(text, page_url, targets, asset_base="./", external_links_script=script)
+                text, _ = rewrite_navigation_links(text, page_url, links, export_path=prefix + relative)
             content = text.encode("utf-8", errors="surrogateescape")
             report_bytes(len(content) - source_size)
             target.write_bytes(content)
@@ -118,6 +118,15 @@ def _write_page(destination, snapshot_id, page_url, root, path, links, report_by
                 pending.append(candidate.relative_to(root).as_posix())
 
 
+def _remove_finder_metadata(function, path, error):
+    # Finder can add .DS_Store after rmtree has listed a directory.
+    # Leave any other unexpected files alone and surface the cleanup error.
+    if function is not os.rmdir or error.errno != errno.ENOTEMPTY:
+        raise error
+    (Path(path) / ".DS_Store").unlink(missing_ok=True)
+    os.rmdir(path)
+
+
 def _snapshot_files(root):
     from archivebox.core.collection_dedupe import permitted_shared_file
 
@@ -130,6 +139,8 @@ def _snapshot_files(root):
             directories.remove("_archivebox")
         directories.sort()
         for filename in sorted(filenames):
+            if filename == ".DS_Store":
+                continue
             source = Path(current) / filename
             if source.parent == root and filename in {"index.html", "index.json", "index.jsonl"}:
                 continue
@@ -141,11 +152,12 @@ def _snapshot_files(root):
 def _check_public_selection(ids):
     # A permission edit can happen while files are being staged. Check the
     # selection before copying and again before publishing the finished export.
-    if Snapshot.objects.filter(pk__in=ids, permissions="public").count() != len(ids):
-        raise ValueError("The selected snapshots changed. Start a new export.")
+    for batch in batched(ids, 500):
+        if Snapshot.objects.filter(pk__in=batch, permissions="public").count() != len(batch):
+            raise ValueError("The selected snapshots changed. Start a new export.")
 
 
-def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, public_only=False):
+def write_static_site(destination, snapshots, *, snapshot_order, title, progress, max_bytes=0, public_only=False):
     sources = []
 
     def remember_sources():
@@ -154,7 +166,12 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, p
         discovered_bytes = 0
         reported_at = 0.0
         for snapshot in snapshots:
-            root = snapshot.output_dir.resolve()
+            # Queued snapshots belong in the index, but have no files to
+            # discover or copy until their output directory exists.
+            root = snapshot.output_dir
+            if not root.is_dir():
+                continue
+            root = root.resolve()
             if max_bytes:
                 # Reject while discovering actual selected artifacts, before
                 # loading more snapshot batches or copying gigabytes of files.
@@ -173,11 +190,11 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, p
             yield snapshot
 
     pages = captured_pages(remember_sources())
-    if not sources:
+    if not snapshot_order:
         raise ValueError("No snapshots match these filters.")
     archive_paths = {snapshot_id: relative_root for snapshot_id, _, relative_root in sources}
     if public_only:
-        _check_public_selection(archive_paths)
+        _check_public_selection(snapshot_order)
     links = {key: f"pages/{snapshot_id}/{path}" for snapshot_id, _, _, path, key in pages}
     (destination / "archivebox-links.js").write_text(
         "globalThis.__archiveboxExport={links:"
@@ -195,7 +212,7 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, p
         size += count
         now = time.monotonic()
         if now - reported_at >= 1:
-            progress({"pages": completed, "total_pages": len(sources), "bytes": size})
+            progress({"pages": completed, "total_pages": len(snapshot_order), "bytes": size})
             reported_at = now
 
     providers = tuple(get_full_card_asset_providers())
@@ -248,7 +265,7 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, p
                 with target.open("xb") as asset:
                     asset.write(data)
         completed = index + 1
-        progress({"pages": completed, "total_pages": len(sources), "bytes": size})
+        progress({"pages": completed, "total_pages": len(snapshot_order), "bytes": size})
 
     previews = {}
     for snapshot_id, page_url, root, path, key in pages:
@@ -257,24 +274,42 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, p
 
     # The collection index and details are the same renderers used by the CLI
     # and live snapshot UI; only their destination and relative URLs differ.
-    queryset = Snapshot.objects.filter(pk__in=archive_paths).select_related("crawl__created_by").prefetch_related("archiveresult_set")
+    queryset = Snapshot.objects.select_related("crawl__created_by").defer("crawl__urls", "crawl__config")
     if public_only:
         queryset = queryset.filter(permissions="public")
-    queryset = queryset.prefetch_related("tags")
-    (destination / "index.html").write_text(
-        queryset.to_html(
-            out_dir=destination,
-            preview_paths=previews,
-            player_files=player_files,
-            snapshot_order=archive_paths,
-            public_only=public_only,
-        ),
-    )
+    queryset = queryset.prefetch_related("archiveresult_set", "tags")
+    # A single ZIP part may have many thousands of small pages. Stream
+    # the same index in batches, independent of the archive byte limit.
+    with (destination / "index.html").open("w") as index_file:
+        # Every selected snapshot gets a detail page, including queued
+        # snapshots that had no saved files to copy above.
+        indexed = 0
+        for ids in batched(snapshot_order, 100):
+            batch = queryset.filter(pk__in=ids)
+            if len(batch) != len(ids):
+                raise ValueError("The selected snapshots changed. Start a new export.")
+            index_file.write(
+                to_html(
+                    batch,
+                    out_dir=destination,
+                    preview_paths=previews,
+                    player_files=player_files,
+                    snapshot_order=snapshot_order,
+                    public_only=public_only,
+                )
+            )
+            indexed += len(ids)
+            completed = max(completed, indexed)
+            if max_bytes:
+                # The generated detail pages alone can fill a part even when
+                # none of its snapshots have files yet. Charge them as written.
+                report_bytes(sum((destination / row.static_archive_path / "index.html").stat().st_size for row in batch))
+            progress({"pages": completed, "total_pages": len(snapshot_order), "bytes": size})
     (destination / "pages.json").write_text(json.dumps([{"url": page_url, "path": links[key]} for _, page_url, _, _, key in pages]))
-    final_size = sum(path.stat().st_size for path in destination.rglob("*") if path.is_file())
+    final_size = sum(path.stat().st_size for path in destination.rglob("*") if path.name != ".DS_Store" and path.is_file())
     report_bytes(final_size - size)
-    progress({"pages": len(sources), "total_pages": len(sources), "bytes": final_size})
-    return len(sources)
+    progress({"pages": len(snapshot_order), "total_pages": len(snapshot_order), "bytes": final_size})
+    return len(snapshot_order)
 
 
 def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pending=None, remaining=None):
@@ -284,7 +319,9 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pen
     seen = set()
     reported_at = 0.0
     for snapshot in snapshots:
-        results = list(snapshot.archiveresult_set.all())
+        results = snapshot._admin_archiveresults if hasattr(snapshot, "_admin_archiveresults") else list(snapshot.archiveresult_set.all())
+        if not results:
+            continue
         root = snapshot.output_dir.resolve()
         for result in results:
             if result.status != ArchiveResult.StatusChoices.SUCCEEDED:
@@ -321,7 +358,7 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pen
                     snapshot_ids[path] = str(snapshot.pk)
                     recording_urls[path] = snapshot.url
                     seen.add(path)
-    with (destination / "site.wacz").open("xb") as output:
+    with (destination / ARCHIVE_FILES["wacz"]).open("xb") as output:
         if pending is not None and seen != {Path(path) for path in pending}:
             raise ValueError("The remaining recordings changed. Start a new export.")
         count = write_site_wacz(
@@ -338,6 +375,12 @@ def write_wacz_site(destination, snapshots, *, title, progress, max_bytes=0, pen
     return count
 
 
+def archive_size_limit(format, max_bytes):
+    if format in ARCHIVE_FILES:
+        return min(max_bytes, MAX_ARCHIVE_BYTES) if max_bytes and max_bytes > 0 else MAX_ARCHIVE_BYTES
+    return max_bytes or 0
+
+
 def export_snapshots_to_directory(
     queryset,
     *,
@@ -351,19 +394,16 @@ def export_snapshots_to_directory(
     snapshot_ids=None,
     public_only=False,
 ):
-    from archivebox.core.exports import MAX_ARCHIVE_BYTES, selection_digest
-    from .export_service import FORMATS
+    from archivebox.exports.queryset import selection_digest
 
-    if format not in FORMATS:
+    if format not in ARCHIVE_FORMATS:
         raise ValueError("Select an archive export format.")
-    if format in {"html_zip", "wacz"}:
-        max_bytes = min(max_bytes, MAX_ARCHIVE_BYTES) if max_bytes and max_bytes > 0 else MAX_ARCHIVE_BYTES
-    max_bytes = max_bytes or 0
+    max_bytes = archive_size_limit(format, max_bytes)
     destination = Path(destination)
     if not destination.is_absolute():
         raise ValueError("Export destination must be an absolute path.")
     state = {"destination": str(destination), "format": format, "bytes": 0}
-    consumed_ids = []
+    consumed_ids = {}
 
     def report(update):
         if max_bytes and max(update.get("bytes", 0), update.get("total_bytes", 0)) > max_bytes:
@@ -376,44 +416,47 @@ def export_snapshots_to_directory(
         # Each batch is materialized before touching saved files; no open DB cursor
         # spans filesystem work. Slicing retains native CLI ordering and limits.
         offset = 0
-        # Stored paths depend on the crawl owner. Load those relations once with
-        # each batch instead of querying Crawl and User separately for every page.
         while True:
-            selected = (
-                queryset.filter(pk__in=snapshot_ids[offset : offset + 100]) if snapshot_ids is not None else queryset[offset : offset + 100]
-            )
-            batch = list(selected.select_related("crawl__created_by").prefetch_related("archiveresult_set"))
-            if snapshot_ids is not None and len(batch) != len(snapshot_ids[offset : offset + 100]):
+            ids = snapshot_ids[offset : offset + 100] if snapshot_ids is not None else None
+            selected = queryset.filter(pk__in=ids) if ids is not None else queryset[offset : offset + 100]
+            # Paths need the owner, never the full crawl URL list per row.
+            # Prefetch into lists to avoid keeping related QuerySets alive.
+            rows = selected.select_related("crawl__created_by").defer("crawl__urls", "crawl__config")
+            batch = {str(row.pk): row for row in rows.prefetch_related(Prefetch("archiveresult_set", to_attr="_admin_archiveresults"))}
+            if ids is not None and len(batch) != len(ids):
                 raise ValueError("The selected snapshots changed. Start a new export.")
             if not batch:
                 break
             if public_only:
-                _check_public_selection([item.pk for item in batch])
-            if snapshot_ids is not None:
-                order = {pk: index for index, pk in enumerate(snapshot_ids[offset : offset + 100])}
-                batch.sort(key=lambda snapshot: order[str(snapshot.pk)])
-            # Prefer directly saved pages without a collection-wide SQL sort or
-            # parent lookups. Stable sorting retains the query order in each group.
-            batch.sort(key=lambda snapshot: snapshot.parent_snapshot_id is not None)
-            consumed_ids.extend(snapshot.pk for snapshot in batch)
-            # ID and folder selections need the same descriptive filename as
-            # domain exports, without a separate query or filesystem scan.
-            for snapshot in batch:
+                _check_public_selection(batch)
+            # Prefer direct captures in each batch. Reuse the frozen ID strings
+            # for index order, final permission checks and the selection digest.
+            for pk in sorted(ids or batch, key=lambda pk: batch[pk].parent_snapshot_id is not None):
+                snapshot = batch[pk]
+                consumed_ids[pk] = len(consumed_ids)
                 if format != "wacz":
                     restore_snapshot(snapshot)
                 domain = urlsplit(snapshot.url).hostname or "snapshots"
                 state.setdefault("domain", domain)
                 if state["domain"] != domain:
                     state["domain"] = "snapshots"
-            yield from batch
+                yield snapshot
             offset += len(batch)
 
     destination.mkdir(parents=True, exist_ok=False)
-    archive_file = destination / ("site.zip" if format == "html_zip" else "site.wacz")
+    archive_file = destination / ARCHIVE_FILES[format] if format in ARCHIVE_FILES else None
     try:
         report({})
         if format in {"html", "html_zip"}:
-            write_static_site(destination, snapshots(), title=title, progress=report, max_bytes=max_bytes, public_only=public_only)
+            write_static_site(
+                destination,
+                snapshots(),
+                snapshot_order=consumed_ids,
+                title=title,
+                progress=report,
+                max_bytes=max_bytes,
+                public_only=public_only,
+            )
         else:
             write_wacz_site(
                 destination,
@@ -425,16 +468,17 @@ def export_snapshots_to_directory(
                 remaining=remaining,
             )
         if format == "html_zip":
+            assert archive_file is not None
             with zipfile.ZipFile(archive_file, "x", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as bundle:
                 for item in destination.rglob("*"):
-                    if item.is_file() and item != archive_file:
+                    if item.name != ".DS_Store" and item.is_file() and item != archive_file:
                         bundle.write(item, item.relative_to(destination).as_posix())
             if max_bytes and archive_file.stat().st_size > max_bytes:
                 raise ExportLimitExceeded(f"Export ZIP exceeds the {filesizeformat(max_bytes)} ({max_bytes} bytes) limit.")
             for item in destination.iterdir():
                 if item != archive_file:
-                    shutil.rmtree(item) if item.is_dir() else item.unlink()
-        if archive_file.is_file() and max_bytes and archive_file.stat().st_size > max_bytes:
+                    shutil.rmtree(item, onexc=_remove_finder_metadata) if item.is_dir() else item.unlink(missing_ok=True)
+        if archive_file and archive_file.is_file() and max_bytes and archive_file.stat().st_size > max_bytes:
             raise ValueError(f"Export archive exceeds the {filesizeformat(max_bytes)} ({max_bytes} bytes) limit.")
         if public_only:
             _check_public_selection(consumed_ids)
@@ -442,15 +486,15 @@ def export_snapshots_to_directory(
             {
                 "complete": True,
                 "selection_digest": selection_digest(consumed_ids),
-                **({"bytes": archive_file.stat().st_size} if archive_file.is_file() else {}),
+                **({"bytes": archive_file.stat().st_size} if archive_file and archive_file.is_file() else {}),
             },
         )
         return state
     except Exception as error:
-        if public_only or format in {"html_zip", "wacz"}:
+        if public_only or format in ARCHIVE_FILES:
             # This directory was created exclusively for this export above.
             # Failed downloads must not strand their copied staging trees.
-            shutil.rmtree(destination)
+            shutil.rmtree(destination, onexc=_remove_finder_metadata)
         report({"error": str(error), "complete": False})
         raise
 
@@ -472,21 +516,19 @@ def export_snapshot_part(
     slot. A small file freezes the remaining selection without database state.
     Completed parts are never reopened or deleted when a later part is stopped.
     """
-    from archivebox.core.exports import MAX_ARCHIVE_BYTES
-
-    max_bytes = min(max_bytes or MAX_ARCHIVE_BYTES, MAX_ARCHIVE_BYTES)
+    max_bytes = archive_size_limit(format, max_bytes)
     destination = Path(destination)
     previous_selection = json.loads((Path(previous) / "selection.json").read_text()) if previous else {}
-    ids = previous_selection.get("remaining_ids") if previous else [str(pk) for pk in queryset.values_list("pk", flat=True)]
+    ids = previous_selection["remaining_ids"] if previous else list(map(str, queryset.values_list("pk", flat=True).iterator()))
     part = previous_selection.get("part", 0) + 1
     if not ids:
         raise ValueError("No snapshots remain to export.")
     if previous:
         # Recheck access on every part. A saved selection never grants access
         # after a folder, snapshot permission, or requesting account changes.
-        allowed = {str(pk) for pk in queryset.values_list("pk", flat=True).iterator(chunk_size=1000)}
-        if not set(ids).issubset(allowed):
-            raise ValueError("The remaining selection changed. Start a new export.")
+        for batch in batched(ids, 500):
+            if queryset.filter(pk__in=batch).count() != len(batch):
+                raise ValueError("The remaining selection changed. Start a new export.")
     remaining = []
     selected = ids
     if format == "html_zip":
@@ -494,10 +536,9 @@ def export_snapshot_part(
         # are measured by the existing writer below, not guessed from DB sizes.
         selected = []
         size = 0
+        snapshots = Snapshot.objects.select_related("crawl__created_by").defer("crawl__urls", "crawl__config")
         for offset in range(0, len(ids), 100):
-            rows = {
-                str(row.pk): row for row in Snapshot.objects.filter(pk__in=ids[offset : offset + 100]).select_related("crawl__created_by")
-            }
+            rows = {str(row.pk): row for row in snapshots.filter(pk__in=ids[offset : offset + 100])}
             for pk in ids[offset : offset + 100]:
                 snapshot_size = sum(path.stat().st_size for path in _snapshot_files(rows[pk].output_dir.resolve()))
                 if selected and size + snapshot_size > max_bytes:
@@ -548,7 +589,8 @@ def export_snapshot_part(
             selected = selected[: max(1, len(selected) // 2)]
     rest = ids if format == "wacz" and remaining else ids[len(selected) :] if format == "html_zip" else []
     selection = {"part": part, "ids": selected, "remaining_ids": rest, "recordings": remaining}
-    (destination / "selection.json").write_text(json.dumps(selection))
+    with (destination / "selection.json").open("w") as stream:
+        json.dump(selection, stream)
     # Use saved sizes for the estimate instead of walking the entire collection
     # before offering cancellation. Whole recordings and rewritten ZIP assets
     # can change how many parts fit; only completed downloads have exact sizes.

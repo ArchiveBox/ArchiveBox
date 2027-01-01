@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from archivebox.core.models import Snapshot
-from archivebox.cli.archivebox_snapshot import iter_snapshot_json
+from archivebox.exports.queryset import iter_snapshot_json
 from archivebox.tests.conftest import create_test_url, parse_jsonl_output, run_archivebox_cmd, run_queued_crawls, cli_env
 
 from archivebox.tests.test_orm_helpers import use_archivebox_db
