@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
+from archivebox.config.url_presets import default_url_exclusions
 from archivebox.personas.models import Persona
 
 
@@ -60,12 +61,12 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         exclude.click()
         expect(exclude).to_have_attribute("aria-pressed", "true")
         expect(panel.locator(".detected-url-controls")).to_contain_text("Remove exclusion")
-        expect(limits.locator("#filter-summary")).to_contain_text("1 exclusion")
+        expect(limits.locator("#filter-summary")).to_contain_text("17 exclusions")
         expect(limits.locator("#id_url_filters_denylist")).not_to_have_value("")
         assert "URL_DENYLIST" not in page.locator("#id_config_rows .kv-key").evaluate_all("els => els.map(el => el.value)")
         exclude.click()
         expect(panel.locator(".detected-url-controls")).to_contain_text("Exclude")
-        expect(limits.locator("#id_url_filters_denylist")).to_have_value("")
+        expect(limits.locator("#id_url_filters_denylist")).to_have_value(default_url_exclusions())
         persona = page.locator("#id_persona")
         original = persona.input_value()
         persona.select_option("Reading")
@@ -87,7 +88,7 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         expect(raw).to_have_value(rules)
         limits.locator(":scope > summary").click()
         persona.select_option(original)
-        expect(limits.locator("#id_url_filters_denylist")).to_have_value("")
+        expect(limits.locator("#id_url_filters_denylist")).to_have_value(default_url_exclusions())
         editor.clear()
         expect(panel).to_be_hidden()
         expect(toggle).to_be_disabled()
@@ -157,7 +158,7 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         expect(page.locator("#detected-urls-summary")).to_have_text(">100 total")
         assert page.locator(".detected-url-item").count() == 100
         page.goto(f"{origin}/add/?url=https://news.ycombinator.com/&depth=2&max_urls=17#schedule")
-        expect(page.locator("#filter-summary")).to_have_text("2 hops")
+        expect(page.locator("#filter-summary")).to_have_text("2 hops · 16 exclusions")
         expect(page.locator("#limit-summary")).to_contain_text("17 URLs")
         schedule = page.locator("#schedule")
         expect(schedule.get_by_label("Repeat interval")).to_be_visible()

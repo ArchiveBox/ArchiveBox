@@ -18,6 +18,7 @@ from django.urls import reverse
 from lxml.html import fromstring
 
 from archivebox.config.common import ArchiveBoxConfig, get_config
+from archivebox.config.url_presets import default_url_exclusions
 from archivebox.core.models import Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Binary, Machine
@@ -1122,7 +1123,9 @@ def test_add_view_public_submission_ignores_plugin_and_custom_config(client, add
     assert crawl.config["DELETE_AFTER"] == "2h"
     assert crawl.config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"] == 2
     assert crawl.config["URL_ALLOWLIST"] == "example.com"
-    assert crawl.config["URL_DENYLIST"] == ("example.com/global-blocked" if empty_filters else "cdn.example.com")
+    assert crawl.config["URL_DENYLIST"] == (
+        "example.com/global-blocked\n" + default_url_exclusions() if empty_filters else "cdn.example.com"
+    )
     assert not crawl.url_passes_filters("https://other.example/public-safe")
     assert not crawl.url_passes_filters("https://example.com/global-blocked" if empty_filters else "https://cdn.example.com/")
     assert crawl.config.get("PLUGINS", "") == ""

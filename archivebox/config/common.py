@@ -992,6 +992,12 @@ def get_config(
                 for key, value in persona_config.items()
                 if scope_by_key.get(key) == _SCOPE_CRAWL_EXECUTION or key not in crawl_keys
             }
+        # A preset-only selection must not replace manual machine exclusions.
+        # A saved mixed list or explicit clear still owns the whole field.
+        if source_config.URL_DENYLIST and (rules := persona_config.get("URL_DENYLIST")):
+            manual = [line for line in source_config.URL_DENYLIST.splitlines() if not line.strip().startswith("preset:")]
+            if manual and all(line.strip().startswith("preset:") for line in rules.splitlines()):
+                persona_config["URL_DENYLIST"] = "\n".join([*manual, rules])
         # Merge individual overrides so an unrelated Machine setting survives.
         for key in plugin_execution_maps().keys() & persona_config.keys():
             base = scope_overrides.get(key, config_data.get(key))

@@ -37,8 +37,6 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         persona = copy(self.instance)
         persona.name = self.cleaned_data.get("name") or self.instance.name
         persona.config = config
-        if not persona.name:
-            return get_config(overrides=config)
         return get_config(persona=persona)
 
     # Importers are source commands, not extraction hooks on /add/. Their
@@ -152,7 +150,7 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
     @cached_property
     def plugin_groups(self) -> list[dict[str, Any]]:
         persona = self._plugin_grid_persona
-        runtime = get_config() if persona._state.adding else get_config(persona=persona)
+        runtime = get_config(persona=persona)
         self.settings_sources = {key: "Persona" if key in (persona.config or {}) else "System default" for key in runtime.model_dump()}
         self.build_plugin_groups(runtime)
         return self.__dict__["plugin_groups"]
@@ -174,7 +172,17 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         if not isinstance(manual_config, dict):
             manual_config = {}
         manual_config["PERMISSIONS"] = cleaned_data.get("permissions") or "public"
+        # A name-only edit may omit the rules. Carry forward the old profile's
+        # selection before resolving the new name, including an explicit clear.
+        if not self.instance._state.adding and "URL_DENYLIST" not in manual_config:
+            if (rules := self.instance.config_with_defaults.get("URL_DENYLIST")) is not None:
+                manual_config["URL_DENYLIST"] = rules
         cleaned_data["config"] = self.merge_settings(manual_config, get_config())
+        # The shared editor drops values equal to the inherited value. An
+        # explicit clear must survive even if the profile is later renamed.
+        field = self.config_input_name("archivebox", "URL_DENYLIST")
+        if self.data.get(field) == "" and ("settings_editor" not in self.data or "URL_DENYLIST" in self.data.getlist("settings_changed")):
+            cleaned_data["config"]["URL_DENYLIST"] = ""
 
         if import_mode == "none":
             return cleaned_data

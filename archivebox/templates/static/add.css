@@ -744,6 +744,7 @@
 .url-filter-label { flex: none; }
 .limit-editor { padding: 14px; }
 .url-filters-grid .config-url-rules { grid-template-columns: minmax(0, 1fr); padding: 10px; gap: 0; font-size: 13px; }
+.url-filters-grid .config-rule-presets { width: 100%; margin-top: 10px; box-sizing: border-box; }
 .url-filters-grid button { box-sizing: border-box; line-height: 1.4; }
 .url-filters-grid .config-url-rules textarea {
   display: block;

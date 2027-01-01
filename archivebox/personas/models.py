@@ -22,7 +22,9 @@ from django.core.exceptions import ValidationError
 from django.db.models.fields.json import KT
 from django.conf import settings
 from django.utils import timezone
+from django.utils.functional import cached_property
 
+from archivebox.config.url_presets import default_url_exclusions
 from archivebox.core.permissions import PERMISSIONS_VALUES, normalize_permissions
 from archivebox.base_models.models import ModelWithConfig, get_or_create_system_user_pk
 from django_compact_uuid import CompactUUIDField, compact_uuid, uuid7
@@ -98,6 +100,42 @@ class Persona(ModelWithConfig):
     class Meta(ModelWithConfig.Meta):
         app_label = "personas"
 
+    @cached_property
+    def _created_by_persona_migration(self) -> bool:
+        from django.db.migrations.recorder import MigrationRecorder
+
+        # The two fixtures used random IDs. On a renamed profile the creation
+        # time survives, as do the bounds recorded by Django for each step.
+        # Never infer identity from row order, public permissions or ownership.
+        history = MigrationRecorder.Migration.objects.using(self._state.db)
+        step = history.filter(applied__gte=self.created_at).order_by("applied").first()
+        fixtures = {"0005_anonymous_persona", "0006_default_persona_and_anonymous_exclusions"}
+        if not step or step.app != "personas" or step.name not in fixtures:
+            return False
+        previous = history.filter(applied__lt=step.applied).order_by("-applied").first()
+        if not previous:
+            return False
+        candidates = Persona.objects.using(self._state.db).filter(created_at__gt=previous.applied, created_at__lte=step.applied)
+        return not candidates.exclude(pk=self.pk).exists()
+
+    @property
+    def config_with_defaults(self) -> dict:
+        from archivebox.config.common import get_config
+
+        # A saved list replaces the defaults, including a partial list or an
+        # explicit empty string. Never re-enable switches on read or startup.
+        config = self.config or {}
+        if "URL_DENYLIST" in config or "URL_BLACKLIST" in config:
+            return config
+        if not self._state.adding and self.name.casefold() not in {"default", "anonymous"}:
+            current = get_config(resolve_plugins=False)
+            if (
+                self.name.casefold() not in {current.DEFAULT_PERSONA.casefold(), current.ANONYMOUS_PERSONA.casefold()}
+                and not self._created_by_persona_migration
+            ):
+                return config
+        return {**config, "URL_DENYLIST": default_url_exclusions()}
+
     def save(self, *args, **kwargs):
         # Adopt the spelling on disk, never rename a Chrome profile just to fix case.
         vars(self).pop("_persona_path", None)
@@ -106,6 +144,8 @@ class Persona(ModelWithConfig):
             self.name = canonical_name
             if kwargs.get("update_fields") is not None:
                 kwargs["update_fields"] = tuple(dict.fromkeys([*kwargs["update_fields"], "name"]))
+        if self._state.adding:
+            self.config = self.config_with_defaults
         config = dict(self.config or {})
         if str(config.get("PERMISSIONS") or "").strip().lower() not in PERMISSIONS_VALUES:
             from archivebox.config.common import get_config
@@ -230,7 +270,11 @@ class Persona(ModelWithConfig):
 
         # Importers and browser commands also merge this payload directly.
         # Stored legacy keys must not override the Machine in those paths either.
-        config = normalize_runtime_config(self.config, exclude_keys=host_config_keys(), json_safe=False)
+        config = normalize_runtime_config(self.config_with_defaults, exclude_keys=host_config_keys(), json_safe=False)
+        # The Add Persona form resolves the same defaults before a name or
+        # browser directory has been chosen.
+        if not self.name:
+            return config
         return derive_persona_config(name=self.path.name, config=config, persona_dir=self.path)
 
     def ensure_dirs(self) -> None:

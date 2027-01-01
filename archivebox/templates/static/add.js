@@ -97,7 +97,6 @@
         if (raw.name === 'url_filters_denylist') editor.querySelector('summary').append(filterHelp);
         const invalid = form.querySelector('.url-filters-field .error')?.textContent.includes(raw.dataset.configKey);
         editor.open = Boolean(invalid);
-        widget.toggleAttribute('data-invalid', Boolean(invalid));
         if (!editorTemplate.hasAttribute('data-can-compose')) {
             widget.removeAttribute('data-preview-url');
             widget.querySelector('.config-rule-preview').hidden = true;
@@ -452,7 +451,7 @@
             const input = form.elements[name];
             const key = input.dataset.configKey;
             const inherited = input.value === input.defaultValue;
-            input.defaultValue = overrides[key] || '';
+            input.defaultValue = (key === 'URL_DENYLIST' ? effectiveConfig[key] : overrides[key]) || '';
             if (inherited) input.value = input.defaultValue;
             input.dispatchEvent(new Event('change'));
             delete overrides[key];

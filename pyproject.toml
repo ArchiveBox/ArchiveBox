@@ -64,7 +64,7 @@ dependencies = [
     "django-supervisord-takeover @ https://github.com/ArchiveBox/django-supervisord-takeover/archive/64eeb7cdf151f2d81d1236790f94b4bdf857ae21.tar.gz",
     "django-tag-editor @ https://github.com/ArchiveBox/django-tag-editor/archive/fcc0273f884aa2a99051d8edf5149be633ce672e.tar.gz",
     "django-template-streaming @ https://github.com/ArchiveBox/django-template-streaming/archive/34e935bcab701e00d299e176f0f708a9976c4e38.tar.gz",
-    "django-url-rules @ https://github.com/ArchiveBox/django-url-rules/archive/de8b9bde9cff59d67da1e0a605980d516ef0d476.tar.gz",
+    "django-url-rules @ https://github.com/ArchiveBox/django-url-rules/archive/f3bd21e33837a356a3bc22bb9130ff2c14a3cb2a.tar.gz",
     "django-storages[s3]>=1.14.6",
     # Psycopg's binary extra already excludes PyPy. Express that split with the
     # same marker as Autobahn/cbor2 so uv does not combine incompatible PyPy and

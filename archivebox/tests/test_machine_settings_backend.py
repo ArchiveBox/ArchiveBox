@@ -279,6 +279,7 @@ django.setup()
 from django.http import QueryDict
 from archivebox.personas.forms import PersonaAdminForm
 from archivebox.personas.models import Persona
+from archivebox.config.url_presets import default_url_exclusions
 
 persona = Persona.objects.create(name='Validation Review', config={'PERMISSIONS': 'private', 'UNRELATED_SETTING': {'keep': [42]}})
 data = QueryDict('', mutable=True)
@@ -287,7 +288,7 @@ form = PersonaAdminForm(data, instance=persona)
 assert not form.is_valid(), 'Invalid runtime duration must not be saved'
 assert 'DELETE_AFTER' in str(form.errors), form.errors
 persona.refresh_from_db()
-assert persona.config == {'PERMISSIONS': 'private', 'UNRELATED_SETTING': {'keep': [42]}}
+assert persona.config == {'PERMISSIONS': 'private', 'URL_DENYLIST': default_url_exclusions(), 'UNRELATED_SETTING': {'keep': [42]}}
 """,
         cwd=initialized_archive,
     )

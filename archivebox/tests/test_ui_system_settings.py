@@ -257,6 +257,9 @@ print(json.dumps({'timeout': baseline.WGET_TIMEOUT, 'machine_id': str(machine.pk
             expect(page.locator(".errorlist").first).to_be_visible()
             assert stored_config("system") == initial_machine
             search.fill("URL_ALLOWLIST")
+            expect(rules.get_by_role("tab", name="Normal")).to_have_attribute("aria-selected", "true")
+            rules.get_by_role("tab", name="Regex").click()
+            expect(rules.locator("[data-rule-regex]")).to_have_value("[")
             rules.locator("[data-rule-regex]").fill("")
             page.locator('button[name="_continue"]').click()
             expect(page.locator(".success")).to_be_visible()

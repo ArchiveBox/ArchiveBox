@@ -4,6 +4,7 @@ import pytest
 from django.contrib.auth.models import Permission
 from django.urls import reverse
 
+from archivebox.config.url_presets import default_url_exclusions
 from archivebox.crawls.models import Crawl
 from archivebox.personas.models import Persona
 from archivebox.workers.runner import run_crawl
@@ -45,6 +46,7 @@ def test_duplicate_persona_settings_preserves_config_without_browser_identity(ad
     assert response.url == reverse("admin:personas_persona_change", args=[duplicate.pk])
     assert duplicate.created_by_id == admin_user.pk
     assert duplicate.config == {
+        "URL_DENYLIST": default_url_exclusions(),
         "PERMISSIONS": "private",
         "WGET_TIMEOUT": 75,
         "WGET_WARC_ENABLED": False,

@@ -1,3 +1,5 @@
+/* The settings grid resets the weight of all buttons, including preset titles. */
+#plugin-settings .config-preset-list button { font-weight: 600; }
 .config-url-rules { --accent: var(--abx-accent, #1266ad); }
 .config-url-rules .config-rule-defaults { margin-top: 10px; font-size: 12px; line-height: 1.5; color: var(--abx-muted, #565964); }
 .config-url-rules .config-rule-defaults a { color: var(--abx-accent, #0665bc); text-decoration: underline; }

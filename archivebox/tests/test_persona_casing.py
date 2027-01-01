@@ -22,6 +22,32 @@ def test_cli_create_reuses_case_insensitive_persona(initialized_archive):
     assert len(rows) == 1
     assert rows[0][0] == "personal"
     assert json.loads(rows[0][1])["PERMISSIONS"] == "private"
+    assert len(json.loads(rows[0][1])["URL_DENYLIST"].splitlines()) == 16
+
+
+@pytest.mark.django_db
+def test_persona_exclusions_survive_rename_and_opt_out(admin_user):
+    from archivebox.config.common import get_config
+    from archivebox.config.url_presets import url_presets
+
+    defaults = [f"preset:{key}" for key in url_presets()["defaultExclusions"]]
+    assert len(defaults) == 16
+    for name in ("Default", "Anonymous"):
+        persona = Persona.objects.get(name=name)
+        persona.name = f"{name} browsing"
+        persona.config["TIMEOUT"] = 74
+        persona.save()
+        persona.refresh_from_db()
+        assert get_config(persona=persona).URL_DENYLIST.splitlines() == defaults
+        for rules in ("\n".join(rule for rule in defaults if rule != "preset:gmail"), ""):
+            persona.config["URL_DENYLIST"] = rules
+            persona.save()
+            persona.refresh_from_db()
+            assert get_config(persona=persona).URL_DENYLIST == rules
+            assert persona.config["TIMEOUT"] == 74
+
+    custom = Persona.objects.create(name="Reading", config={"URL_DENYLIST": "mail.google.com"}, created_by=admin_user)
+    assert get_config(persona=custom).URL_DENYLIST == "mail.google.com"
 
 
 @pytest.mark.django_db
@@ -157,6 +183,7 @@ def test_admin_delete_removes_files_before_recreating_with_different_case(admin_
     assert response.status_code == 302, response.content
     recreated = Persona.objects.get()
     assert recreated.name == "PERSONAL"
+    assert len(recreated.config["URL_DENYLIST"].splitlines()) == 16
     assert (recreated.path / "chrome_profile").is_dir()
     assert not (recreated.path / "chrome_profile/Preferences").exists()
     assert not (recreated.path / "cookies.txt").exists()
@@ -223,6 +250,7 @@ def test_admin_case_only_edit_preserves_profile_directory(admin_client, admin_us
     assert response.status_code == 302, response.content
     persona.refresh_from_db()
     assert persona.name == "personal"
+    assert len(persona.config["URL_DENYLIST"].splitlines()) == 16
     assert profile.stat().st_ino == inode
     assert profile.read_text() == '{"profile":{"name":"Keep this profile"}}'
 

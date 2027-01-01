@@ -16,6 +16,10 @@ def url_presets():
     return data
 
 
+def default_url_exclusions() -> str:
+    return "\n".join(f"preset:{key}" for key in url_presets()["defaultExclusions"])
+
+
 def normalize_preset_host(host: str) -> str:
     # Only normalize known regional Google sites, never a lookalike suffix.
     service, _, base = host.partition(".")
