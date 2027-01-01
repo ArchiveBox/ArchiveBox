@@ -71,11 +71,11 @@ def queue_policy():
     # Prefer new submissions but preserve breadth-first URL order within
     # each crawl. A running browser yields only to a new submission.
     return QueuePolicy(
-        groups=Crawl,
+        task_sets=Crawl,
         tasks=Snapshot,
         relation="crawl",
         children="snapshot_set",
-        group_states=Crawl.RUNNABLE_STATES,
+        task_set_states=Crawl.RUNNABLE_STATES,
         task_states=Snapshot.RUNNABLE_STATES,
         task_order=("depth", "created_at", "pk"),
         oldest=("retry_at", "created_at"),
@@ -138,7 +138,7 @@ def ready_snapshots(pending, busy, algorithm, slots, admit, crawl_id):
         pending,
         busy,
         slots,
-        group_id=crawl_id,
+        task_set_id=crawl_id,
         resource="reversed_domain",
         select=algorithm.pending_snapshots,
         admit=lambda key, now: admit(domain_label_from_key(key), now, authority=domain_authority_from_key(key)),

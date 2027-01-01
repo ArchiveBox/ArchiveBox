@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal, TextIO, TypedDict, Unpack, cast
 from uuid import UUID
 
 from asgiref.sync import sync_to_async
-from django_abxbus import db_context, is_external_task_cancelled, run_event_now, task_context
+from django_abxbus import db_context, run_event_now
 from django.db.models import OuterRef, Q, Subquery
 from archivebox.crawls.base_algorithm import queue_policy
 from django.utils import timezone
@@ -39,11 +39,23 @@ if TYPE_CHECKING:
     from archivebox.crawls.models import Crawl
     from abxbus import BaseEvent
     from abx_dl.cli import LiveBusUI
-    from abx_dl.events import CrawlAbortEvent, CrawlStartEvent
+    from abx_dl.events import CrawlAbortEvent, CrawlPromptEvent, CrawlStartEvent
     from archivebox.crawls.base_algorithm import BaseAlgorithm, StartProfile
     from archivebox.machine.models import NetworkInterface, Process
 
-from django_model_workers.groups import AdmissionOptions, GroupRunner
+from django_model_workers.events import (
+    TaskSetAdmissionEvent,
+    WorkerStartEvent,
+    TaskSetStartEvent,
+    WorkerStopEvent,
+    WorkerFlushEvent,
+    WorkerCleanupEvent,
+    TaskSetReleaseEvent,
+    TaskStartEvent,
+    TaskStopEvent,
+    TaskSetAbortEvent,
+)
+from django_model_workers.task_sets import AdmissionOptions, TaskSetRunner
 from archivebox.workers.resource_admission import resource_admission
 
 from archivebox.config.common import (
@@ -64,7 +76,7 @@ from archivebox.plugins.discovery import (
     snapshot_attempt_timeout,
 )
 from django_abx_plugins.selection import parse_plugin_selection
-from django_model_workers.queues import GroupQueue, reconcile_group
+from django_model_workers.queues import TaskSetQueue, reconcile_task_set
 from django_compact_uuid import compact_uuid
 from archivebox.config.constants import CONSTANTS
 from django_model_workers.claims import after_lifecycle_locks, claim_lost
@@ -182,7 +194,7 @@ def _run_spare_crawl(pk):
         lock=crawl_lifecycle_lock(str(pk), blocking=False, concurrent=True, capture=True),
         read_only=collection_read_only,
         task=partial(run_due_snapshot, lock_seconds=60, schedule_all_crawls=True, wait_for_resources=False),
-        group=partial(run_due_crawl, lock_seconds=10, schedule_all_crawls=True, wait_for_resources=False),
+        task_set=partial(run_due_crawl, lock_seconds=10, schedule_all_crawls=True, wait_for_resources=False),
     )
 
 
@@ -196,24 +208,24 @@ class CrawlOptions(TypedDict, total=False):
     schedule_all_crawls: bool
     wait_for_resources: bool
     claimed_snapshot: tuple[str, str, datetime] | None
-    on_admission: Callable[[], None] | None
+    report_admission: bool
+    admission_snapshot: Any
 
 
-class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[str, Any], "BaseAlgorithm"]):
+class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[str, Any], "BaseAlgorithm"]):
     logger = logging.getLogger(__name__)
     task_label = "Snapshot"
     error_message = "One or more snapshot tasks failed"
-    is_external_task_cancelled = staticmethod(is_external_task_cancelled)
 
     thread_name = "archivebox-crawl"
-    spare_group = staticmethod(_spare_crawl_id)
+    spare_task_set = staticmethod(_spare_crawl_id)
     run_spare = staticmethod(_run_spare_crawl)
 
     def __init__(self, crawl: Crawl, **options: Unpack[CrawlOptions]):
         from archivebox.services import bus_name, create_bus, register_services
         from archivebox.personas.runtime import PersonaRuntime
         from archivebox.services.archive_result_service import ArchiveResultService
-        from abx_dl.events import CrawlAbortEvent
+        from abx_dl.events import CrawlAbortEvent, CrawlPromptEvent, CrawlStartEvent
         from archivebox.services.crawl_service import CrawlService
         from abx_dl.services.archive_result_service import ArchiveResultService as HookArchiveResultService
         from abx_dl.services.process_service import ProcessService as HookProcessService
@@ -224,13 +236,18 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         interactive_interrupts = options.get("interactive_interrupts", False)
         selected_plugins = options.get("selected_plugins")
         shared = schedule_all_crawls and not wait_for_resources and uses_crawl_claims()
-        super().__init__(crawl, group_id=str(crawl.id), admission=resource_admission, slots=_daemon_slots if shared else None)
+        super().__init__(
+            crawl,
+            task_set_id=str(crawl.id),
+            admission=resource_admission,
+            slots=_daemon_slots if shared else None,
+            bus=create_bus(name=bus_name("ArchiveBox", str(crawl.id)), total_timeout=3600.0),
+        )
         self.catalog = get_plugin_catalog()
         self.algorithm: BaseAlgorithm | None = None
-        self.bus = create_bus(
-            name=bus_name("ArchiveBox", str(crawl.id)),
-            total_timeout=3600.0,
-        )
+        # Register in release order. abxbus runs every serial handler even
+        # if a prior write failed, and each service rechecks ownership.
+        self.bus.on(TaskSetReleaseEvent, self.on_TaskSetReleaseEvent)
         self.profile = PersonaRuntime(crawl, self.bus, self.catalog)
         # Flush consecutive URL filter decisions before the next process
         # starts, or before cleanup if the last hook was filtered.
@@ -241,21 +258,19 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             catalog=self.catalog,
             config_overrides=self.config_overrides,
             requested_plugins=selected_plugins,
-            refresh_cookies=self.profile.refresh_cookies,
-            interrupted=self.execution_interrupted,
+            profile=self.profile,
+            worker=self,
         )
-        self.results = ArchiveResultService(self.bus, retries=self.snapshot_service.retries, previews=self.snapshot_service.previews)
+        self.results = ArchiveResultService(self.bus)
         self.process_service = HookProcessService(
             self.bus,
             emit_jsonl=False,
             interactive_tty=interactive_interrupts,
             env_filter=filter_crawl_env,
-            interrupted_hook_prompt=self._prompt_in_foreground if interactive_interrupts else None,
         )
         self.process_service.stdout_filter = _stream_hook_stdout
         self.persisted_process_service, self.binary_process_service, self.machine_service = register_services(
             self.bus,
-            results=self.results,
             crawl=True,
         )
         self.crawl_service = CrawlService(self.bus, crawl_id=str(crawl.id))
@@ -265,19 +280,32 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         # siblings. Wait with the same owner and browser instead. Shutdown,
         # takeover, cancellation and lease loss still interrupt admission.
         self.requeue_on_pressure = (not wait_for_resources or schedule_all_crawls) and not uses_crawl_claims()
-        self.on_admission = options.get("on_admission")
-        self.claimed_snapshot = options.get("claimed_snapshot")
+        self._admission_snapshot = options.get("admission_snapshot")
+        self.claimed = options.get("claimed_snapshot")
         self.admit_snapshot = None
         self.show_progress = options.get("show_progress", True)
         self.interactive_interrupts = interactive_interrupts
         self.bus.on(CrawlAbortEvent, self.on_CrawlAbortEvent)
+        if interactive_interrupts:
+            self.bus.on(CrawlPromptEvent, self.on_CrawlPromptEvent)
 
         HookArchiveResultService(self.bus, emit_jsonl=False, catalog=self.catalog)
         self.requested_plugins = selected_plugins
         self.selected_plugins = selected_plugins
         self.initial_snapshot_ids = options.get("snapshot_ids")
-        self._snapshot_events = self.snapshot_service.executions.events
-        self.stopping = self.snapshot_service.stopping
+        self._batch: list[str] = []
+        self._first: list[str | UUID] = []
+        if options.get("report_admission"):
+            self.bus.on(TaskSetAdmissionEvent, self.on_TaskSetAdmissionEvent)
+        self.bus.on(WorkerStartEvent, self.on_WorkerStartEvent)
+        self.bus.on(TaskSetStartEvent, self.on_TaskSetStartEvent)
+        self.bus.on(WorkerStopEvent, self.on_WorkerStopEvent)
+        self.bus.on(WorkerFlushEvent, self.on_WorkerFlushEvent)
+        self.bus.on(WorkerCleanupEvent, self.on_WorkerCleanupEvent)
+        self.bus.on(TaskStartEvent, self.on_TaskStartEvent)
+        self.bus.on(TaskStopEvent, self.on_TaskStopEvent__stop_hooks)
+        self.bus.on(CrawlStartEvent, self.on_CrawlStartEvent)
+        self.bus.on(TaskSetAbortEvent, self.on_TaskSetAbortEvent__stop_crawl)
         self.base_config: ArchiveBoxBaseConfig | dict[str, Any] = {}
         self.derived_config: dict[str, Any] = {}
         self.primary_url = ""
@@ -296,7 +324,8 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
 
     async def on_CrawlAbortEvent(self, event: CrawlAbortEvent) -> None:
         # A handled resource failure still has a terminal fact to persist.
-        self.request_abort(user=event.user_initiated, interrupted=not event.user_initiated and not event.error)
+        if self._abort is None or (event.user_initiated and not self.user_aborted):
+            self.request_abort(user=event.user_initiated, error=event.error or "")
         if event.user_initiated:
             # Exit 130 alone cannot distinguish a user's abort from a worker
             # displaced by takeover. Tell the owning add command explicitly
@@ -308,7 +337,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
     def _interrupt_hook(self) -> None:
         from abx_dl.events import CrawlPauseEvent
 
-        def force():
+        if self.user_aborted:
             # Only terminate processes owned by this command.
             if os.environ.get("SUPERVISOR_PROCESS_NAME"):
                 os.write((sys.__stderr__ or sys.stderr).fileno(), b"ARCHIVEBOX_CRAWL_ABORTED\n")
@@ -316,22 +345,24 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             self.process_service.force_kill_owned_processes()
             os._exit(130)
 
-        def draining():
+        if self.draining:
+            self.request_abort(user=True)
             if os.environ.get("SUPERVISOR_PROCESS_NAME"):
                 os.write((sys.__stderr__ or sys.stderr).fileno(), b"ARCHIVEBOX_CRAWL_ABORTED\n")
             stream = self._live_stream if self._live_stream is not None and not self._live_stream.closed else (sys.__stderr__ or sys.stderr)
             os.write(stream.fileno(), b"\nAborting crawl - finishing shutdown... Ctrl+C again to force exit.\n")
 
-        async def dispatch() -> None:
-            # ArchiveBox transports terminal intent; abx-dl alone decides pause
-            # versus abort. No local counter may compete with its controller.
-            await self.bus.emit(CrawlPauseEvent()).now()
+        elif self.prompting:
+            self.choose_interrupt_action("abort")
+        else:
+            # The signal handler only transports intent. abx-dl owns the
+            # foreground process and decides whether to pause or abort.
+            self.bus.emit(CrawlPauseEvent())
 
-        self.interrupt(force=force, draining=draining, pause=dispatch)
-
-    async def _prompt_in_foreground(self, hook_name: str) -> Literal["abort", "retry", "skip"]:
+    async def on_CrawlPromptEvent(self, event: CrawlPromptEvent) -> Literal["abort", "retry", "skip"]:
         from abx_dl.services.process_service import ProcessService as HookProcessService
 
+        hook_name = event.hook_name
         rendered = self._live_ui.show_interrupt_prompt(hook_name) if self._live_ui is not None else False
         if sys.stdin.isatty():
             # Direct run is itself the outer terminal owner. Keep its asyncio
@@ -341,25 +372,24 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
                 await HookProcessService.read_interrupt_choice(
                     hook_name,
                     render=not rendered,
-                    is_active=lambda: not self.signal_abort_requested,
-                    on_abort=lambda: setattr(self, "user_aborted", True),
+                    is_active=lambda: self._abort is None,
+                    on_abort=lambda: self.request_abort(user=True),
                 )
                 or "abort"
             )
-            if choice == "abort":
+            if choice == "abort" and not self.user_aborted:
                 # Also cover an inactive prompt that defaulted to abort. A
                 # typed answer is recorded at the keypress by on_abort above.
-                self.user_aborted = True
+                self.request_abort(user=True)
             return choice
 
         # A supervised worker has log pipes instead of terminal input. Its add
         # parent owns the same shared reader and returns the answer via signals.
-        def prompt():
-            stream = sys.__stderr__ or sys.stderr
-            stream.write("ARCHIVEBOX_HOOK_INTERRUPTED " + json.dumps({"hook_name": hook_name, "rendered": rendered}) + "\n")
-            stream.flush()
+        stream = sys.__stderr__ or sys.stderr
+        stream.write("ARCHIVEBOX_HOOK_INTERRUPTED " + json.dumps({"hook_name": hook_name, "rendered": rendered}) + "\n")
+        stream.flush()
 
-        return await self.interrupt_choice(prompt)
+        return await self.interrupt_choice()
 
     def _request_abort_from_signal(self, sig: signal.Signals) -> None:
         self.shutdown(sig, daemon=os.environ.get("ARCHIVEBOX_RUNNER_DAEMON") == "1")
@@ -367,12 +397,12 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
     async def cancelled(self) -> bool:
         from archivebox.crawls.models import Crawl
 
-        return await super().cancelled() or await Crawl.objects.filter(id=self.group.id, status=Crawl.StatusChoices.SEALED).aexists()
+        return await super().cancelled() or await Crawl.objects.filter(id=self.task_set.id, status=Crawl.StatusChoices.SEALED).aexists()
 
     async def admission_stopped(self, *, refresh_config: bool = False) -> bool:
         from archivebox.crawls.models import Crawl
 
-        if self.signal_abort_requested or claim_lost():
+        if self._abort is not None or claim_lost():
             return True
         if await sync_to_async(collection_read_only)():
             return True
@@ -380,10 +410,10 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         # row so a pause turning into a cancellation cannot slip between polls.
         if refresh_config:
             # Refill needs current config and persona, never the URL intake.
-            await self.group.arefresh_from_db(fields=["status", "config", "persona"])
-            crawl = self.group
+            await self.task_set.arefresh_from_db(fields=["status", "config", "persona"])
+            crawl = self.task_set
         else:
-            crawl = await Crawl.objects.only("status").aget(id=self.group.id)
+            crawl = await Crawl.objects.only("status").aget(id=self.task_set.id)
         return crawl.is_paused or crawl.status == Crawl.StatusChoices.SEALED
 
     async def stop_requested_tasks(self) -> None:
@@ -397,26 +427,27 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         # Stop an individual capture promptly when its parent is still running.
         stop_capture = Q(status=Snapshot.StatusChoices.SEALED) | Q(
             status=Snapshot.StatusChoices.PAUSED,
-            crawl__status=self.group.StatusChoices.STARTED,
+            crawl__status=self.task_set.StatusChoices.STARTED,
         )
-        stop = Q(status=Snapshot.DELETING_STATE) | (Q(pk__in=list(self._snapshot_events)) & stop_capture)
+        stop = Q(status=Snapshot.DELETING_STATE) | (Q(pk__in=list(self.snapshot_service.executions.active)) & stop_capture)
         stopped = Snapshot.objects.filter(stop, pk__in=active_ids).values_list("pk", "status")
         async for snapshot_pk, status in stopped:
             snapshot_id = str(compact_uuid(snapshot_pk))
-            if not self.stop_task(snapshot_id):
-                continue
-            if (snapshot_event := self._snapshot_events.get(snapshot_id)) is not None:
-                if status == Snapshot.StatusChoices.PAUSED:
-                    await self.process_service.pause_snapshot_hooks(snapshot_event)
-                else:
-                    self.process_service.force_stop_snapshot(snapshot_event)
+            if not self.stopped(snapshot_id):
+                reason = "pause" if status == Snapshot.StatusChoices.PAUSED else "cancel"
+                stop_event = self.bus.emit(TaskStopEvent(task_id=snapshot_id, reason=reason))
+                await run_event_now(stop_event)
+
+    async def on_TaskStopEvent__stop_hooks(self, event: TaskStopEvent) -> None:
+        service = self.snapshot_service.executions.active.get(event.task_id)
+        if service and service.request:
+            if event.reason == "pause":
+                await self.process_service.pause_snapshot_hooks(service.request)
+            else:
+                self.process_service.force_stop_snapshot(service.request)
 
     async def watch_for_cancelled_crawl(self, parent_event: BaseEvent, *, poll_interval: float = 1.0) -> None:
         from abx_dl.events import CrawlAbortEvent
-
-        async def cancel():
-            event = self.bus.emit(CrawlAbortEvent(user_initiated=False, event_parent_id=parent_event.event_id))
-            await run_event_now(event, event.event_timeout)
 
         seen_rules = set()
 
@@ -425,12 +456,15 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
 
             await sync_to_async(tick)(seen_rules, active_ids=active_ids)
 
-        await self.watch(
-            cancel,
+        if await self.watch(
             poll_interval=poll_interval,
             check=check if self.schedule_all_crawls and os.environ.get("ARCHIVEBOX_RUNNER_DAEMON") == "1" else None,
             error_message="Could not check active snapshot rules",
-        )
+        ):
+            # The DB watcher also runs outside handlers, where event.bus is
+            # unavailable. Preserve the caller's lifecycle for that path.
+            event = self.bus.emit(CrawlAbortEvent(user_initiated=False, event_parent_id=parent_event.event_id))
+            await run_event_now(event)
 
     async def load(self) -> list[str]:
         start_profile = partial(self.profile.start_profile, asyncio.get_running_loop())
@@ -442,33 +476,53 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         register_plugin_eventbus(self.bus, normalize_runtime_config(self.base_config))
         return snapshot_ids
 
-    def progress(self) -> LiveBusUI | None:
+    async def on_TaskSetAdmissionEvent(self, event: TaskSetAdmissionEvent) -> None:
+        _runner_console_line(crawl=self.task_set, snapshot=self._admission_snapshot)
+
+    async def on_WorkerStartEvent(self, event: WorkerStartEvent) -> None:
+        self._batch = await self.load()
         self._live_ui = self._create_live_ui()
-        return self._live_ui
+        if self._live_ui:
+            self._live_ui.__enter__()
 
-    async def execute(self, snapshot_ids: list[str]) -> None:
-        if snapshot_ids:
-            await self.run_crawl(snapshot_ids[0], snapshot_ids)
+    async def on_TaskSetStartEvent(self, event: TaskSetStartEvent) -> None:
+        if self._batch:
+            await self.run_crawl(self._batch[0], self._batch, event)
 
-    async def flush(self) -> None:
-        await self.bus.wait_until_idle(timeout=1.0 if self.skip_wait_until_idle else 30.0)
+    async def on_TaskSetAbortEvent__stop_crawl(self, event: TaskSetAbortEvent) -> None:
+        from abx_dl.events import CrawlAbortEvent
+
+        # A crawl abort already reached the hook services. Only a task set
+        # command from outside that path needs translating back to the crawl.
+        if event.task_set_id == self.task_set_id and not self.process_service.abort_requested:
+            abort = event.emit(CrawlAbortEvent(user_initiated=event.user_initiated, error=event.error))
+            await run_event_now(abort)
+
+    async def on_WorkerStopEvent(self, event: WorkerStopEvent) -> None:
+        await self.process_service.stop()
+
+    async def on_WorkerFlushEvent(self, event: WorkerFlushEvent) -> None:
         await self.binary_process_service.flush_missing_finalizers()
 
-    async def close_progress(self) -> None:
-        if self._live_stream is not None:
-            try:
-                self._live_stream.close()
-            except Exception:
-                pass
-            self._live_stream = None
+    async def on_WorkerCleanupEvent(self, event: WorkerCleanupEvent) -> None:
+        try:
+            if self._live_ui:
+                self._live_ui.__exit__(None, None, None)
+        finally:
+            if self._live_stream is not None:
+                try:
+                    self._live_stream.close()
+                except Exception:
+                    pass
+                self._live_stream = None
 
-    async def project_binaries(self) -> None:
+    async def on_TaskSetReleaseEvent(self, event: TaskSetReleaseEvent) -> None:
         from archivebox.services.binary_service import project_abxpkg_derived_cache_to_db
 
         # The library is shared across crawls. Discovering its
         # binaries must not hold up operations on this crawl.
         # Startup can fail before config is loaded. Preserve that exception.
-        if not self.base_config:
+        if claim_lost() or not self.base_config:
             return
         lib_dir = self.base_config["ABXPKG_LIB_DIR"]
         archive_dir = CONSTANTS.ARCHIVE_DIR.resolve()
@@ -496,25 +550,14 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             interrupt_handlers=self.interrupt_handlers(self._interrupt_hook, interactive=self.interactive_interrupts),
             raise_on_first_signal=False,
         ):
-            await self.run_services(
-                load=self.load,
-                execute=self.execute,
-                progress=self.progress,
-                stop=self.process_service.stop,
-                flush=self.flush,
-                close=partial(self.bus.destroy, clear=False),
-                cleanup=(self.close_progress, self.profile.wait_for_profile),
-                release=(self.project_binaries, self.profile.release, db_context()(sync_to_async(self.crawl_service.release))),
-                on_admission=self.on_admission,
-                claimed=self.claimed_snapshot,
-            )
+            await super().run()
 
     def defer(self, **options: Unpack[AdmissionOptions]) -> bool:
         from archivebox.core.models import Snapshot
 
         return self.admission.defer(
-            self.group,
-            self.group.snapshot_set,
+            self.task_set,
+            self.task_set.snapshot_set,
             runnable=Snapshot.RUNNABLE_STATES,
             minimum_free=lambda: int(self.configuration()["MEMORY_MIN_FREE"]),
             logger=self.logger,
@@ -522,33 +565,16 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             **options,
         )
 
-    async def enqueue(self, snapshot_id: str | UUID, crawl_start_event: CrawlStartEvent | None = None) -> None:
-        # ORM queue reads return UUIDs; event records carry compact strings.
-        # Use the shared UUID representation before task/lease lookup and the
-        # preparation/cleanup guards, or later snapshots skip those projections.
-        from abx_dl.events import CrawlStartEvent
-        from abxbus.event_bus import get_current_event, in_handler_context
+    async def enqueue(self, snapshot_id: str | UUID) -> None:
+        # The ORM and event records must address the same lease.
+        await super().enqueue(str(compact_uuid(snapshot_id)))
 
-        snapshot_id = str(compact_uuid(snapshot_id))
-        if not await self.admit_task():
-            return
-        current_event = crawl_start_event or get_current_event()
-        if not isinstance(current_event, CrawlStartEvent) and in_handler_context():
-            return
-        await self.start_task(
-            snapshot_id,
-            lambda: (
-                self.run_snapshot(snapshot_id, current_event)
-                if isinstance(current_event, CrawlStartEvent)
-                else self.run_snapshot(snapshot_id)
-            ),
-            context=task_context(),
-        )
-
-    async def renew_group(self, until: datetime) -> None:
+    async def renew_task_set(self, until: datetime) -> None:
         from archivebox.crawls.models import Crawl
 
-        await Crawl.objects.filter(id=self.group.id, status=Crawl.StatusChoices.STARTED).aupdate(retry_at=until, modified_at=timezone.now())
+        await Crawl.objects.filter(id=self.task_set.id, status=Crawl.StatusChoices.STARTED).aupdate(
+            retry_at=until, modified_at=timezone.now()
+        )
 
     async def renew_task(self, key: str, until: datetime) -> bool | None:
         return await self.snapshot_service.renew_lease(key, until)
@@ -560,15 +586,15 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
     def configuration(self):
         from archivebox.config.common import get_config
 
-        return get_config(crawl=self.group, overrides=self.config_overrides)
+        return get_config(crawl=self.task_set, overrides=self.config_overrides)
 
     def higher_priority(self, active: list[str]) -> bool:
-        return self.schedule_all_crawls and queue_policy().higher_priority(self.group_id, active)
+        return self.schedule_all_crawls and queue_policy().higher_priority(self.task_set_id, active)
 
     def pending(self, active_snapshot_ids: Sequence[str | UUID], slots: int) -> list[str | UUID]:
         from archivebox.core.models import Snapshot
 
-        snapshots = self.group.snapshot_set
+        snapshots = self.task_set.snapshot_set
         pending = (
             snapshots.filter(status__in=Snapshot.RUNNABLE_STATES, retry_at__lte=timezone.now())
             .exclude(id__in=active_snapshot_ids)
@@ -583,28 +609,22 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         if self.admit_snapshot:
             from archivebox.crawls.base_algorithm import ready_snapshots
 
-            return ready_snapshots(pending, busy, self.algorithm, slots, self.admit_snapshot, self.group.pk)
+            return ready_snapshots(pending, busy, self.algorithm, slots, self.admit_snapshot, self.task_set.pk)
         return [pk for pk, _ in self.algorithm.pending_snapshots(pending, busy, slots)]
-
-    def can_refill(self) -> bool:
-        from abx_dl.events import CrawlStartEvent
-        from abxbus.event_bus import get_current_event
-
-        return isinstance(get_current_event(), CrawlStartEvent)
 
     def load_run_state(self, *, start_profile: StartProfile | None = None) -> list[str]:
         from archivebox.config.common import get_config
 
-        self.primary_url = self.crawl_service.prepare(self.group)
+        self.primary_url = self.crawl_service.prepare(self.task_set)
         machine, current_iface, current_process = self.machine_service.prepare()
         self.profile.resolve()
-        self.base_config = get_config(crawl=self.group, overrides=self.config_overrides)
+        self.base_config = get_config(crawl=self.task_set, overrides=self.config_overrides)
         # The merged user payload owns auth paths and binary selections. The
         # install phase publishes resolved binaries; stale machine paths must
         # not override explicit runtime settings before that phase runs.
         env = _environment_config()
         self.derived_config = self.machine_service.derived_config(machine, self.base_config, env)
-        self.crawl_output_dir = self.crawl_service.prepare_output(self.group)
+        self.crawl_output_dir = self.crawl_service.prepare_output(self.task_set)
         snapshot_ids = self.select_snapshots(env)
         # Parse and deduplicate before copying browser state. An empty import
         # has no capture runtime to prepare; a large persona otherwise blocks
@@ -614,7 +634,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             assert self.algorithm is not None
             services: tuple[Callable[[], None], ...] = (
                 partial(self.machine_service.start_services, current_process, self.base_config, self.selected_plugins),
-                partial(self.persisted_process_service.record_crawl_config, machine, self.profile.persona, self.group),
+                partial(self.persisted_process_service.record_crawl_config, machine, self.profile.persona, self.task_set),
                 partial(self.profile.prepare, self.base_config, env, self.algorithm.start_profile),
             )
             for service in services:
@@ -639,7 +659,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         self.max_concurrent_tasks = resource_admission.task_limit(int(self.base_config["CRAWL_MAX_CONCURRENT_SNAPSHOTS"]))
         self.algorithm = algorithm(
             self.catalog.select(self.selected_plugins),
-            self.group.max_depth,
+            self.task_set.max_depth,
             self.max_concurrent_tasks,
             self.base_config,
             start_profile,
@@ -662,7 +682,7 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
                     plugin.name for event_name in runtime_events for plugin, _hook in self.catalog.hooks(event_name, names=enabled_plugins)
                 }
                 self.selected_plugins = sorted(runtime_plugins)
-        if self.group.is_paused:
+        if self.task_set.is_paused:
             return []
         # Plan shared services and CrawlSetup for the same selections the
         # snapshots will use. A queued request may need a different browser
@@ -673,12 +693,14 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         if self.initial_snapshot_ids:
             snapshot_ids = [str(snapshot_id) for snapshot_id in self.initial_snapshot_ids]
             pending = (
-                self.group.snapshot_set.filter(id__in=snapshot_ids) if self.requested_plugins is None else self.group.snapshot_set.none()
+                self.task_set.snapshot_set.filter(id__in=snapshot_ids)
+                if self.requested_plugins is None
+                else self.task_set.snapshot_set.none()
             )
         else:
             # Preserve breadth-first URL order within the selected crawl.
             snapshot_ids = []
-            pending = self.group.snapshot_set.filter(status__in=Snapshot.RUNNABLE_STATES, retry_at__lte=timezone.now()).order_by(
+            pending = self.task_set.snapshot_set.filter(status__in=Snapshot.RUNNABLE_STATES, retry_at__lte=timezone.now()).order_by(
                 "depth",
                 "created_at",
                 "pk",
@@ -699,24 +721,24 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         if self.setup_plugins:
             self.selected_plugins = sorted(self.setup_plugins.union(self.default_plugins if use_defaults else ()))
         if not snapshot_ids:
-            if self.group.snapshot_set.exclude(status__in=[Snapshot.StatusChoices.SEALED, Snapshot.StatusChoices.PAUSED]).exists():
+            if self.task_set.snapshot_set.exclude(status__in=[Snapshot.StatusChoices.SEALED, Snapshot.StatusChoices.PAUSED]).exists():
                 return []
             created = self.create_initial_snapshots()
-            snapshots = created or list(self.group.snapshot_set.filter(depth__in=[0, 1]).order_by("depth", "created_at", "pk"))
+            snapshots = created or list(self.task_set.snapshot_set.filter(depth__in=[0, 1]).order_by("depth", "created_at", "pk"))
             snapshot_ids = [str(snapshot.id) for snapshot in snapshots]
         return snapshot_ids
 
     def create_initial_snapshots(self) -> list:
-        if self.group.snapshot_set.exists():
+        if self.task_set.snapshot_set.exists():
             return []
 
         # Plain URL lists need no parser subprocess. Every other submitted
         # document is parsed by abx-dl and returned as discovery facts; only
         # those facts cross the ArchiveBox persistence boundary.
         parser_name = str(self.base_config.get("PARSER") or "auto").strip().lower()
-        direct_urls = self.group.direct_urls(parser_name)
+        direct_urls = self.task_set.direct_urls(parser_name)
         if direct_urls:
-            return self.group.create_discovered_snapshots(
+            return self.task_set.create_discovered_snapshots(
                 None,
                 ({"url": url} for url in direct_urls),
                 depth=0,
@@ -724,19 +746,19 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
 
         assert isinstance(self.base_config, ArchiveBoxBaseConfig)
         runtime_config = self.base_config.for_crawl_runtime(
-            crawl=self.group,
+            crawl=self.task_set,
             persona=self.profile.persona,
-            crawl_output_dir=self.group.output_dir,
+            crawl_output_dir=self.task_set.output_dir,
         )
         discovered = parse_crawl_input(
-            self.group.urls,
-            self.group.output_dir / "input",
+            self.task_set.urls,
+            self.task_set.output_dir / "input",
             runtime_config,
             parser_name=parser_name,
             derived_config=self.derived_config,
         )
         records = [snapshot.model_dump(mode="json") for snapshot in discovered]
-        created = self.group.create_discovered_snapshots(None, records, depth=0)
+        created = self.task_set.create_discovered_snapshots(None, records, depth=0)
         if created:
             self.primary_url = created[0].url
         return created
@@ -777,12 +799,11 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         )
         return live_ui
 
-    async def run_crawl(self, root_snapshot_id: str, snapshot_ids: list[str]) -> None:
+    async def run_crawl(self, root_snapshot_id: str, snapshot_ids: list[str], parent: BaseEvent) -> None:
         from abx_dl.models import Snapshot as AbxSnapshot
         from abx_dl.orchestrator import run_crawl
 
-        # The algorithm is chosen once when the crawl is loaded. Its callbacks
-        # must use that same instance throughout setup and admission.
+        # Shared setup and admission must see the same algorithm instance.
         algorithm = self.algorithm
         assert algorithm is not None
         # Startup already has one resource slot. Reserve its URL before
@@ -810,29 +831,26 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
             id=str(payload.snapshot.pk),
             url=payload.snapshot.url,
             depth=int(payload.snapshot.depth),
-            crawl_id=str(self.group.id),
+            crawl_id=str(self.task_set.id),
         )
 
-        async def run_snapshots(_event: CrawlStartEvent) -> None:
-            await self.run_batch(snapshot_ids, self.base_config, explicit=self.initial_snapshot_ids is not None, first=first)
+        self._batch, self._first = snapshot_ids, first
+        async with self.crawl_services(plugins, parent):
+            await self.profile.ready()
+            await run_crawl(
+                parent,
+                snapshot=abx_snapshot,
+                output_dir=output_dir,
+                catalog=plugins,
+                config=config,
+                derived=derived_config,
+                snapshot_timeout=snapshot_attempt_timeout(plugins, config),
+                snapshot_count=int(config.get("CRAWL_MAX_URLS") or len(snapshot_ids) or 1),
+                crawl_service=algorithm.crawl_service,
+            )
 
-        await run_crawl(
-            self.bus,
-            snapshot=abx_snapshot,
-            output_dir=output_dir,
-            catalog=plugins,
-            config=config,
-            derived=derived_config,
-            snapshot_timeout=snapshot_attempt_timeout(plugins, config),
-            snapshot_count=int(config.get("CRAWL_MAX_URLS") or len(snapshot_ids) or 1),
-            crawl_service=algorithm.crawl_service,
-            run_snapshots=run_snapshots,
-            abort_requested=self.abort_requested,
-            services=partial(self.crawl_services, plugins),
-            prepare=self.profile.ready,
-        )
-        if await self.cancelled():
-            self.skip_wait_until_idle = True
+    async def on_CrawlStartEvent(self, event: CrawlStartEvent) -> None:
+        await self.run_batch(event, self._batch, self.base_config, explicit=self.initial_snapshot_ids is not None, first=self._first)
 
     @asynccontextmanager
     async def crawl_services(self, plugins, crawl_event):
@@ -845,39 +863,32 @@ class CrawlRunner(GroupRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict[s
         services = []
         if is_postgres() and any(plugin.config.snapshot_live_preview_route for plugin in plugins.values()):
             assert isinstance(self.base_config, ArchiveBoxBaseConfig)
-            services.append(serve_frames(self.group.pk, self.results.previews, self.base_config.TMP_DIR))
-        services.append(publish_crawl_usage(self.group_id, self.persisted_process_service.running_hooks, self.base_config))
+            services.append(serve_frames(self.task_set.pk, self.snapshot_service.previews, self.base_config.TMP_DIR))
+        services.append(publish_crawl_usage(self.task_set_id, self.persisted_process_service.running_hooks, self.base_config))
         async with self.services(*services, watcher=self.watch_for_cancelled_crawl(crawl_event)):
             yield
 
-    async def run_snapshot(self, snapshot_id: str, crawl_start_event: CrawlStartEvent | None = None) -> None:
-        from abx_dl.events import CrawlStartEvent
-        from abxbus.event_bus import get_current_event
+    async def on_TaskStartEvent(self, event: TaskStartEvent) -> None:
+        await self.run_snapshot(event.task_id, event)
 
-        # Both explicit and projected batches reserve room via capacity().
-        # A second semaphore frozen at startup strands later increases.
+    async def run_snapshot(self, snapshot_id: str, parent: BaseEvent) -> None:
         async with db_context(serialize_sqlite=True):
-            parent_event = crawl_start_event or get_current_event()
-            if not isinstance(parent_event, CrawlStartEvent):
-                raise RuntimeError("Snapshot events must be emitted from a CrawlStartEvent handler")
-            crawl_start_event = parent_event
             payload = await self.snapshot_service.load_snapshot_payload(snapshot_id, prepare=False)
             if not await sync_to_async(payload.eligible, thread_sensitive=True)():
                 return
             assert self.algorithm is not None
             setup = self.algorithm.setup
-            # Shared setup reads the group's config until it has finished.
+            # Shared setup reads the crawl's config until it has finished.
             completed = await self.snapshot_service.run(
-                crawl_start_event,
+                parent,
                 payload,
                 defaults=self.default_plugins,
                 derived=normalize_runtime_config(self.derived_config),
                 factory=self.algorithm.snapshot_service,
                 publish_config=setup is None or setup.done(),
-                abort_requested=self.abort_requested,
             )
             if completed and self.process_discovered_snapshots_inline:
-                await self.refill()
+                self.wake()
 
 
 def run_crawl(crawl_id: str, **options: Unpack[CrawlOptions]) -> None:
@@ -913,7 +924,7 @@ def run_due_crawl(
         if crawl.status in (crawl.StatusChoices.QUEUED, crawl.StatusChoices.STARTED):
             from archivebox.core.models import Snapshot
 
-            result = reconcile_group(
+            result = reconcile_task_set(
                 crawl,
                 crawl.snapshot_set.all(),
                 runnable=Snapshot.RUNNABLE_STATES,
@@ -926,7 +937,7 @@ def run_due_crawl(
                 return result
             run_crawl(
                 str(crawl.id),
-                on_admission=partial(_runner_console_line, crawl=crawl),
+                report_admission=True,
                 process_discovered_snapshots_inline=True,
                 interactive_interrupts=interactive_interrupts,
                 schedule_all_crawls=schedule_all_crawls,
@@ -986,14 +997,14 @@ def run_due_snapshot(
         from archivebox.personas.runtime import uses_shared_browser
 
         config = get_config(crawl=snapshot.crawl, persona=snapshot.crawl.resolve_persona())
-        grouped = uses_crawl_claims() or snapshot_admission(config) or uses_shared_browser(config)
+        run_as_crawl = uses_crawl_claims() or snapshot_admission(config) or uses_shared_browser(config)
 
-        # A group drains siblings under the parent lock. Only maintenance
+        # A crawl drains siblings under the parent lock. Only maintenance
         # needs a child lease in that case, and only after checking liveness.
         def claim() -> bool:
             return snapshot.claim_processing_lock(lock_seconds=lock_seconds, refresh=True)
 
-        if not grouped and not claim():
+        if not run_as_crawl and not claim():
             return False
         # An expired lease can still have a live process. Defer both paths
         # before migrating files or launching a second sequence.
@@ -1001,13 +1012,13 @@ def run_due_snapshot(
         if any(proc.is_running for proc in cast(PagedQuerySet, running).paged_iterator(chunk_size=100)):
             return snapshot.update_and_requeue(retry_at=timezone.now() + timedelta(seconds=lock_seconds))
         if snapshot.fs_migration_needed:
-            if grouped and not claim():
+            if run_as_crawl and not claim():
                 return False
             lease = {"status": snapshot.status, "retry_at": snapshot.retry_at}
             if snapshot.fs_migration_needed:
                 snapshot.migrate_filesystem_to_current_version()
-            if grouped:
-                # Let the group select this child immediately, unless another
+            if run_as_crawl:
+                # Let the crawl select this child immediately, unless another
                 # worker changed the lease while the files were being copied.
                 if not snapshot.safe_update({"retry_at": timezone.now()}, refresh=True, extra_filter=lease):
                     return False
@@ -1018,12 +1029,12 @@ def run_due_snapshot(
             interactive_interrupts=interactive_interrupts,
             wait_for_resources=wait_for_resources,
         )
-        if grouped:
+        if run_as_crawl:
             # A future parent retry can coexist with due children after a restart.
             if not uses_crawl_claims() and not snapshot.crawl.claim_processing_lock(lock_seconds=lock_seconds):
                 return False
             options.update(
-                on_admission=partial(_runner_console_line, crawl=snapshot.crawl),
+                report_admission=True,
                 schedule_all_crawls=schedule_all_crawls,
             )
         else:
@@ -1034,7 +1045,8 @@ def run_due_snapshot(
             if snapshot.status != Snapshot.StatusChoices.STARTED:
                 return True
             options.update(
-                on_admission=partial(_runner_console_line, crawl_id=snapshot.crawl_id, snapshot=snapshot),
+                report_admission=True,
+                admission_snapshot=snapshot,
                 claimed_snapshot=(str(snapshot.id), snapshot.status, snapshot.retry_at),
                 snapshot_ids=[str(snapshot.id)],
             )
@@ -1176,8 +1188,8 @@ def _crawl_queues(crawl_id, interactive_interrupts, daemon, runtime_config, fore
         # A foreground command can register between selection and claim.
         return foreground_runner_command is None or foreground_runner().owns(foreground_runner_command)
 
-    return GroupQueue(
-        groups=crawls,
+    return TaskSetQueue(
+        task_sets=crawls,
         tasks=snapshots,
         maintenance=maintenance,
         policy=queue_policy(),
@@ -1289,9 +1301,9 @@ def run_pending_crawls(
     if maintenance_only:
         queues.append(partial(_filesystem_maintenance, deletion))
     else:
-        groups = _crawl_queues(crawl_id, interactive_interrupts, daemon, runtime_config, foreground_runner_command)
+        task_sets = _crawl_queues(crawl_id, interactive_interrupts, daemon, runtime_config, foreground_runner_command)
         queues.append(
-            partial(groups.run_due, crawl_id, busy=deletion.active.is_set, maintain=maintain and not skip_sealed_snapshot_maintenance),
+            partial(task_sets.run_due, crawl_id, busy=deletion.active.is_set, maintain=maintain and not skip_sealed_snapshot_maintenance),
         )
         if crawl_id is None:
             queues.append(_binaries)

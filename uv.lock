@@ -342,7 +342,7 @@ requires-dist = [
     { name = "django-abx-config", url = "https://github.com/ArchiveBox/django-abx-config/archive/ad2407aec98119501a8a487aefa08d6fa47862f7.tar.gz" },
     { name = "django-abx-plugins", url = "https://github.com/ArchiveBox/django-abx-plugins/archive/6d42db99ab8d2de8b74730f60a2e55a8c4b6a516.tar.gz" },
     { name = "django-abx-search", url = "https://github.com/ArchiveBox/django-abx-search/archive/57cb90c574fb12d3d4c5e3f9960813e283633c45.tar.gz" },
-    { name = "django-abxbus", url = "https://github.com/ArchiveBox/django-abxbus/archive/ba59656c6c9a2f183ef6715aed3fbc76b4feee63.tar.gz" },
+    { name = "django-abxbus", url = "https://github.com/ArchiveBox/django-abxbus/archive/df8898d3974d1deb212b0d48a21b8c2480d6f272.tar.gz" },
     { name = "django-admin-change-form", url = "https://github.com/ArchiveBox/django-admin-change-form/archive/831da9bfdb6b30bc8b3748cfbfd36c74ccc5dab7.tar.gz" },
     { name = "django-admin-data-views", specifier = ">=0.4.1" },
     { name = "django-admin-timing", url = "https://github.com/ArchiveBox/django-admin-timing/archive/7e83d023e5233a85495525b8143344d57e2e9cbe.tar.gz" },
@@ -358,7 +358,7 @@ requires-dist = [
     { name = "django-live-progress", url = "https://github.com/ArchiveBox/django-live-progress/archive/64aaad0f1a7d081d5b8f8fbe2e191bf9c7cef59d.tar.gz" },
     { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/7c4f37b0eaaa4eb70cfffe59b0e90921c1df3498.tar.gz" },
     { name = "django-migration-live-progress", url = "https://github.com/ArchiveBox/django-migration-live-progress/archive/75929ee5f9fb95772374c3db6b7e004e8a9d35cd.tar.gz" },
-    { name = "django-model-workers", url = "https://github.com/ArchiveBox/django-model-workers/archive/f8bed9d5b4f7d4e396d4a492a6a881a7f46d8521.tar.gz" },
+    { name = "django-model-workers", url = "https://github.com/ArchiveBox/django-model-workers/archive/5218fd0067a97adb00139d0875882ffcf08cc893.tar.gz" },
     { name = "django-ninja", specifier = ">=1.7.3" },
     { name = "django-object-actions", specifier = ">=4.3.0" },
     { name = "django-permission-grid", url = "https://github.com/ArchiveBox/django-permission-grid/archive/632a14d69f51998caae56e5f423b2593de89efb7.tar.gz" },
@@ -1223,12 +1223,12 @@ requires-dist = [{ name = "django", specifier = ">=5.2" }]
 [[package]]
 name = "django-abxbus"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-abxbus/archive/ba59656c6c9a2f183ef6715aed3fbc76b4feee63.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-abxbus/archive/df8898d3974d1deb212b0d48a21b8c2480d6f272.tar.gz" }
 dependencies = [
     { name = "abxbus" },
     { name = "django" },
 ]
-sdist = { hash = "sha256:d1050879e03d9e0ac8ee7097835d510edfa7a1ef4c85fcaf51555f1c07c78879" }
+sdist = { hash = "sha256:574c82946b2b548c3d0ec83238dafcd64a5417fcd77dfa4516dad6a1b279effa" }
 
 [package.metadata]
 requires-dist = [
@@ -1445,16 +1445,18 @@ requires-dist = [
 [[package]]
 name = "django-model-workers"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-model-workers/archive/f8bed9d5b4f7d4e396d4a492a6a881a7f46d8521.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-model-workers/archive/5218fd0067a97adb00139d0875882ffcf08cc893.tar.gz" }
 dependencies = [
+    { name = "abxbus" },
     { name = "atomicwrites" },
     { name = "django" },
     { name = "psutil" },
 ]
-sdist = { hash = "sha256:0c1be1826d53903b6d01c022819d2db85c9102a2c426d92b1ddc2e9cc4e7591b" }
+sdist = { hash = "sha256:2ca523749022a94aeb9195315a05f75651c7af128fa926eee6e75214f8e03620" }
 
 [package.metadata]
 requires-dist = [
+    { name = "abxbus", specifier = ">=2.5.117" },
     { name = "atomicwrites", specifier = ">=1.4.1" },
     { name = "django", specifier = ">=5.2" },
     { name = "django-admin-data-views", marker = "extra == 'admin'", specifier = ">=0.4.1" },

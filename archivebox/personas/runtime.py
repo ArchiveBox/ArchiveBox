@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 from asgiref.sync import sync_to_async
 from django_abxbus import db_context
+from django_model_workers.events import TaskSetReleaseEvent, TaskSetCleanupEvent
+from django_model_workers.claims import claim_lost
 
 from .models import Persona
 
@@ -54,6 +56,8 @@ class PersonaRuntime:
         self.config: ArchiveBoxBaseConfig
         self.cookie_version: str | None = None
         self._copy: Future[None] | None = None
+        self.bus.on(TaskSetCleanupEvent, self.on_TaskSetCleanupEvent)
+        self.bus.on(TaskSetReleaseEvent, self.on_TaskSetReleaseEvent)
 
     def resolve(self) -> None:
         self.persona = self.crawl.resolve_persona()
@@ -125,13 +129,13 @@ class PersonaRuntime:
         if self._copy is not None:
             await asyncio.shield(asyncio.wrap_future(self._copy))
 
-    async def wait_for_profile(self) -> None:
+    async def on_TaskSetCleanupEvent(self, event: TaskSetCleanupEvent) -> None:
         if self._copy is not None:
             # Setup may never have started if ownership changed.
             # Never remove the runtime underneath the copy process.
             await asyncio.wait([asyncio.wrap_future(self._copy)])
 
-    async def release(self) -> None:
-        if self.runtime_persona:
+    async def on_TaskSetReleaseEvent(self, event: TaskSetReleaseEvent) -> None:
+        if not claim_lost() and self.runtime_persona:
             async with db_context():
                 await sync_to_async(self.runtime_persona.cleanup_runtime_for_crawl)(self.crawl)

@@ -7,11 +7,14 @@ from django.utils import timezone
 from abx_dl.events import CrawlCleanupEvent, CrawlCompletedEvent, CrawlSetupEvent, CrawlStartEvent
 from abx_dl.services.base import BaseService
 from django_model_workers.claims import claim_lost
+from django_model_workers.events import TaskSetReleaseEvent
+from django_abxbus import db_context
+from asgiref.sync import sync_to_async
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS
 
 
 class CrawlService(BaseService):
-    LISTENS_TO = [CrawlSetupEvent, CrawlStartEvent, CrawlCleanupEvent, CrawlCompletedEvent]
+    LISTENS_TO = [CrawlSetupEvent, CrawlStartEvent, CrawlCleanupEvent, CrawlCompletedEvent, TaskSetReleaseEvent]
     EMITS = []
 
     def __init__(self, bus, *, crawl_id: str):
@@ -20,6 +23,7 @@ class CrawlService(BaseService):
         self.crawl_id = crawl_id
         self.active = Crawl.objects.filter(id=crawl_id).exclude(status__in=Crawl.INACTIVE_STATES)
         super().__init__(bus)
+        self.bus.on(TaskSetReleaseEvent, self.on_TaskSetReleaseEvent)
         self.bus.on(CrawlSetupEvent, self.mark_active)
         self.bus.on(CrawlStartEvent, self.mark_active)
         self.bus.on(CrawlCleanupEvent, self.mark_active)
@@ -76,6 +80,11 @@ class CrawlService(BaseService):
             retry_at=None if is_finished else timezone.now(),
             modified_at=timezone.now(),
         )
+
+    async def on_TaskSetReleaseEvent(self, event: TaskSetReleaseEvent) -> None:
+        if not claim_lost():
+            async with db_context():
+                await sync_to_async(self.release)()
 
     def release(self) -> None:
         from archivebox.crawls.models import Crawl

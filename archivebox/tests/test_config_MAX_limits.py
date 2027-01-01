@@ -155,7 +155,7 @@ def test_run_snapshot_pauses_descendant_when_crawl_max_size_is_reached(tmp_path,
 
     async def run_child_from_crawl_start() -> list[SnapshotEvent]:
         async def on_crawl_start(_event: CrawlStartEvent) -> None:
-            await runner.run_snapshot(str(child.id))
+            await runner.run_snapshot(str(child.id), _event)
 
         runner.bus.on(CrawlStartEvent, on_crawl_start)
         crawl_start = runner.bus.emit(

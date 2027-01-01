@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from datetime import datetime
+from abxbus import BaseEvent
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -12,7 +14,7 @@ from abx_dl.events import ArchiveResultEvent, ProcessCompletedEvent, ProcessEven
 from abx_dl.output_files import OutputManifest
 from django_abxbus import EventBatch, Projection, drain_write
 
-from .process_service import ProcessService, hook_writes, parse_event_datetime
+from .process_service import ProcessService, ProcessSavedEvent, hook_writes, parse_event_datetime
 
 if TYPE_CHECKING:
     from archivebox.core.models import Snapshot
@@ -77,8 +79,7 @@ def _with_hook_result(snapshots, plugin, hook_name):
 def _save_archiveresult_event_to_db(
     event: ArchiveResultEvent,
     process_started: ProcessStartedEvent | ProcessCompletedEvent | None,
-    retries=None,
-) -> Snapshot | None:
+) -> Snapshot | datetime | None:
     """Project one ArchiveResultEvent with a single thread-sensitive ORM hop.
 
     Avoid a separate thread-sensitive handoff per query. Return the loaded
@@ -175,13 +176,14 @@ def _save_archiveresult_event_to_db(
         # Preserve Chrome's single retry across process and runner restarts.
         # The same failure can arrive twice (stdout and exit reconciliation).
         # The first stored deadline also identifies the subsequent attempt.
+        retry_at = None
         hint = (event.output_json or {}).get("retry_at")
         if event.status == "failed" and isinstance(hint, str):
             deadline = parse_event_datetime(hint)
             if deadline and timezone.is_aware(deadline):
                 defaults["retry_at"] = deadline
-                if retries is not None and not (result and result.retry_at):
-                    retries[str(event.snapshot_id)] = deadline
+                if not (result and result.retry_at):
+                    retry_at = deadline
         elif result and result.retry_at:
             defaults["retry_at"] = None
         subscribed = snapshot.hook_subscribed
@@ -215,7 +217,7 @@ def _save_archiveresult_event_to_db(
 
     if result.status in (ArchiveResult.StatusChoices.SUCCEEDED, ArchiveResult.StatusChoices.NORESULTS):
         return snapshot
-    return None
+    return retry_at
 
 
 def _read_archiveresult_outputs(
@@ -334,25 +336,30 @@ def _save_filtered_results(events: list[ArchiveResultEvent]) -> None:
     ArchiveResult.objects.bulk_create(rows)
 
 
+class ArchiveResultSavedEvent(BaseEvent):
+    snapshot_id: str
+    retry_at: datetime | None = None
+
+
 class ArchiveResultService(Projection):
     """Project abx-dl ArchiveResult facts into Django models."""
 
-    LISTENS_TO = [ArchiveResultEvent, ProcessEvent, SnapshotCleanupEvent]
-    EMITS = []
+    LISTENS_TO = [ArchiveResultEvent, ProcessEvent, ProcessSavedEvent, SnapshotCleanupEvent]
+    EMITS = [ArchiveResultSavedEvent]
 
-    def __init__(self, bus, *, retries=None, previews=None):
-        self.retries = retries
-        self.previews = previews if previews is not None else {}
+    def __init__(self, bus):
         super().__init__(bus)
+        self.bus.on(ProcessSavedEvent, self.on_ProcessSavedEvent)
         self.bus.on(ArchiveResultEvent, self.on_ArchiveResultEvent__save_to_db)
         # Both boundaries are direct children of the owning SnapshotEvent.
         self._filtered = EventBatch(bus, _save_filtered_results, flush_on=(ProcessEvent, SnapshotCleanupEvent))
 
-    async def started(self, event: ProcessStartedEvent, process_id: str) -> None:
-        if event.hook_name.startswith("on_Snapshot"):
+    async def on_ProcessSavedEvent(self, saved: ProcessSavedEvent) -> None:
+        event = await self.find_ancestor(saved, ProcessStartedEvent)
+        if event and event.hook_name.startswith("on_Snapshot"):
             snapshot = await self.find_ancestor(event, SnapshotEvent)
             if snapshot is not None:
-                await hook_writes.save(mark_archiveresult_started, event, snapshot_id=snapshot.snapshot_id, process_id=process_id)
+                await hook_writes.save(mark_archiveresult_started, event, snapshot_id=snapshot.snapshot_id, process_id=saved.process_id)
 
     @hook_writes.trace("archivebox.ArchiveResultService.on_ArchiveResultEvent__save_to_db")
     async def on_ArchiveResultEvent__save_to_db(self, event: ArchiveResultEvent) -> None:
@@ -372,11 +379,16 @@ class ArchiveResultService(Projection):
         async with self.save_lock(key):
             # Finish the reported outcome under its lock or snapshot cleanup
             # will see STARTED and mark a completed capture as failed.
-            snapshot = await drain_write(hook_writes.save(_save_archiveresult_event_to_db, event, process_started, self.retries))
+            snapshot = await drain_write(hook_writes.save(_save_archiveresult_event_to_db, event, process_started))
             if snapshot is None:
                 return
-            if preview := self.previews.get(event.snapshot_id):
-                await preview.update(event)
+            saved = event.emit(
+                ArchiveResultSavedEvent(snapshot_id=str(event.snapshot_id), retry_at=snapshot if isinstance(snapshot, datetime) else None)
+            )
+            await saved.now()
+            await saved.event_results_list()
+            if isinstance(snapshot, datetime):
+                return
             # Archive storage may block on remote reads. Keep title/URL discovery
             # outside Django's shared executor so one hook cannot prevent other
             # hooks from persisting their result before the event deadline.

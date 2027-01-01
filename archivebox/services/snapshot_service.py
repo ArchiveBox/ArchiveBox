@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from types import MappingProxyType
+from abxbus import BaseEvent
+from .archive_result_service import ArchiveResultSavedEvent
 from dataclasses import dataclass, field
 from django_abx_plugins.selection import parse_plugin_selection
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from datetime import datetime
 from functools import partial
@@ -14,13 +17,12 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 from abx_dl.events import (
     ArchiveResultEvent,
-    CrawlStartEvent,
     ProcessCompletedEvent,
     SnapshotCleanupEvent,
     SnapshotCompletedEvent,
     SnapshotEvent,
 )
-from abx_dl.services.snapshot_service import SnapshotServices
+from abx_dl.services.snapshot_service import SnapshotServices as DownloadSnapshotServices
 from django_abxbus import LeasedProjection
 
 if TYPE_CHECKING:
@@ -286,6 +288,7 @@ class SnapshotPayload:
     explicit_plugins: bool
     config: dict[str, Any] = field(init=False)
     output_dir: str = field(init=False)
+    retry_at: datetime | None = None
 
     def __post_init__(self) -> None:
         # Resolve the path once while the joined crawl and owner are loaded.
@@ -438,8 +441,26 @@ class SnapshotPayload:
         return next((value for value in (requested, config.get("RETRY_PLUGINS") or None, selected, defaults) if value is not None), None)
 
 
+class SnapshotServices(DownloadSnapshotServices):
+    async def start(self, event: SnapshotEvent) -> None:
+        from django_supervisord_takeover.supervisord_util import is_postgres_disconnect
+
+        # A disconnected database cannot confirm the lease. Propagate the
+        # original exception to the scheduler before hooks or sealing start.
+        if any(is_postgres_disconnect(result.error) for result in event.event_results.values()):
+            return
+        await super().start(event)
+
+
 class SnapshotService(LeasedProjection[list[str], datetime]):
-    LISTENS_TO = [SnapshotEvent, SnapshotCompletedEvent]
+    LISTENS_TO = [
+        SnapshotEvent,
+        SnapshotCleanupEvent,
+        SnapshotCompletedEvent,
+        ArchiveResultEvent,
+        ArchiveResultSavedEvent,
+        ProcessCompletedEvent,
+    ]
     EMITS = []
 
     def __init__(
@@ -448,10 +469,10 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         *,
         crawl_id: str,
         catalog: PluginCatalog,
-        refresh_cookies: Callable[[Persona, Path, bool], Awaitable[None]] | None = None,
+        profile=None,
+        worker=None,
         config_overrides: dict[str, Any] | None = None,
         requested_plugins: list[str] | None = None,
-        interrupted: Callable[[], bool] | None = None,
     ):
         from archivebox.core.models import Snapshot
 
@@ -459,31 +480,55 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         self.catalog = catalog
         self.config_overrides = config_overrides
         self.requested_plugins = requested_plugins
-        self.refresh_cookies = refresh_cookies
+        self.profile = profile
+        self.worker = worker
         self._cookie_lock = asyncio.Lock()
         self._prepared_webhook_snapshots: set[str] = set()
-        self.retries: dict[str, datetime] = {}
+        self._payloads: dict[str, SnapshotPayload] = {}
         super().__init__(
             bus,
             Snapshot.objects.filter(status=Snapshot.StatusChoices.STARTED),
             lease_field="retry_at",
-            interrupted=interrupted,
         )
         self.bus.on(SnapshotEvent, self.on_SnapshotEvent)
         self.bus.on(SnapshotCompletedEvent, self.on_SnapshotCompletedEvent)
-        self.stopping: set[str] = set()
-        from django_supervisord_takeover.supervisord_util import is_postgres_disconnect
-
-        self.executions = SnapshotServices(
-            bus,
-            cleanup=self.on_SnapshotCleanupEvent,
-            output=self.record_output,
-            interrupted=interrupted,
-            retryable=is_postgres_disconnect,
-        )
+        self.executions = SnapshotServices(bus)
+        self.bus.on(ArchiveResultSavedEvent, self.on_ArchiveResultSavedEvent)
+        self.bus.on(ArchiveResultEvent, self.on_ArchiveResultEvent)
+        self.bus.on(ProcessCompletedEvent, self.on_ProcessCompletedEvent)
         self._known_outputs: dict[str, set[str]] = {}
         self._output_dirs: dict[str, dict] = {}
-        self.previews = {}
+        self._previews = {}
+        self._listening = False
+
+    @property
+    def previews(self):
+        return MappingProxyType(self._previews)
+
+    def interrupted(self) -> bool:
+        return self.worker is not None and self.worker.execution_interrupted()
+
+    def stopped(self, key: str) -> bool:
+        return self.worker is not None and self.worker.stopped(key)
+
+    async def on_ArchiveResultSavedEvent(self, event: ArchiveResultSavedEvent) -> None:
+        owner = self.executions.active.get(event.snapshot_id)
+        if not owner or not owner.request or not self.bus.event_is_child_of(event, owner.request):
+            return
+        if event.retry_at:
+            self._payloads[event.snapshot_id].retry_at = event.retry_at
+        elif preview := self._previews.get(event.snapshot_id):
+            result = await self.find_ancestor(event, ArchiveResultEvent)
+            if result:
+                await preview.update(result)
+
+    async def on_ArchiveResultEvent(self, event: ArchiveResultEvent) -> None:
+        if event.snapshot_id in self._known_outputs:
+            await self.record_output(event.snapshot_id, event)
+
+    async def on_ProcessCompletedEvent(self, event: ProcessCompletedEvent) -> None:
+        if owner := self.executions.for_output(event.output_dir):
+            await self.record_output(owner.snapshot.id, event)
 
     async def load_snapshot_payload(self, snapshot_id: str, *, prepare: bool = True) -> SnapshotPayload:
         from archivebox.config.common import get_config
@@ -532,8 +577,8 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         async with self._cookie_lock:
             payload = await sync_to_async(load_context, thread_sensitive=True)()
             persona = payload.snapshot.crawl.persona
-            if self.refresh_cookies and persona:
-                await self.refresh_cookies(persona, payload.crawl_local_root, payload.local_root is None)
+            if self.profile and persona:
+                await self.profile.refresh_cookies(persona, payload.crawl_local_root, payload.local_root is None)
 
         if prepare:
             return await asyncio.to_thread(payload.prepare)
@@ -552,7 +597,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
             and event.pid
             and not event.cancelled
             and event.status != "skipped"
-            and snapshot_id not in self.stopping
+            and not self.stopped(snapshot_id)
         ):
             from archivebox.storage.inventory import discover_hook_files
 
@@ -560,19 +605,15 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
 
     async def run(
         self,
-        parent: CrawlStartEvent,
+        parent: BaseEvent,
         payload: SnapshotPayload,
         *,
         defaults: list[str] | None,
         derived: dict[str, Any],
         factory: Callable[..., DownloadSnapshotService],
         publish_config: bool,
-        abort_requested: Callable[[], Awaitable[bool]],
     ) -> bool:
-        from abx_dl.config import GlobalConfig, RuntimeConfig
         from abx_dl.models import Snapshot
-        from abx_dl.orchestrator import publish_config_events
-        from archivebox.services.snapshot_preview import SnapshotPreview
         from archivebox.plugins.discovery import snapshot_attempt_timeout
 
         selection = payload.selected_plugins(self.requested_plugins, defaults)
@@ -580,39 +621,18 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         config = payload.execution_config(catalog)
         key = str(payload.snapshot.pk)
         output_dir = Path(payload.output_dir)
+        if self.stopped(key) or self.interrupted():
+            return False
         self._known_outputs[key] = set()
         self._output_dirs[key] = {}
 
-        async def abort():
-            return key in self.stopping or await abort_requested()
-
-        async def prepare(service: DownloadSnapshotService) -> None:
-            if key in self.stopping:
-                return
-            # Re-read permissions after the lease is claimed. An external
-            # change before execution can still veto sharing this URL.
-            prepared = await asyncio.to_thread(payload.prepare)
-            config.clear()
-            config.update(prepared.execution_config(catalog))
-            service.config = RuntimeConfig(user=GlobalConfig(**config), derived=derived)
-            if publish_config:
-                await publish_config_events(self.bus, config)
-
-            def publish_input():
-                from django.db import close_old_connections
-
-                try:
-                    row = prepared.snapshot
-                    row.refresh_from_db()
-                    row.reconcile_filesystem_links()
-                    row.write_index_jsonl(output_dir=output_dir)
-                finally:
-                    close_old_connections()
-
-            preview = self.previews[key] = SnapshotPreview(service)
-            await preview.start(service)
-            await asyncio.to_thread(publish_input)
-
+        # Register the hook executor after preparation observers and publish
+        # only after abx-dl has finished its cleanup hooks.
+        if not self._listening:
+            self.executions.listen()
+            self.bus.on(SnapshotCleanupEvent, self.on_SnapshotCleanupEvent)
+            self._listening = True
+        self._payloads[key] = payload
         try:
             completed = await self.executions.run(
                 parent,
@@ -623,13 +643,10 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
                 derived=derived,
                 timeout=snapshot_attempt_timeout(catalog, config),
                 factory=factory,
-                prepare=prepare,
                 publish_config=publish_config,
-                abort_requested=abort,
                 defer_output_scan=True,
-                stopped=lambda: key in self.stopping,
             )
-            if completed is None:
+            if completed is None or self.interrupted():
                 return False
             if not completed.error and config.get("HASHES_COLLECTION_DEDUP") is True:
                 from archivebox.core.collection_dedupe import deduplicate_sealed
@@ -637,46 +654,82 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
                 await asyncio.to_thread(deduplicate_sealed, key)
             return True
         finally:
-            if preview := self.previews.pop(key, None):
+            if preview := self._previews.pop(key, None):
                 preview.close()
-            del self._known_outputs[key], self._output_dirs[key]
+            del self._known_outputs[key], self._output_dirs[key], self._payloads[key]
 
     async def on_SnapshotEvent(self, event: SnapshotEvent) -> None:
         from archivebox.core.models import Snapshot
 
         snapshot = await Snapshot.objects.filter(id=event.snapshot_id, crawl_id=self.crawl_id).afirst()
 
-        if snapshot is not None:
-            if snapshot.is_paused:
-                return
-            if snapshot.status == Snapshot.StatusChoices.QUEUED:
-                await sync_to_async(snapshot.advance_lifecycle, thread_sensitive=True)()
-                await sync_to_async(snapshot.refresh_from_db, thread_sensitive=True)()
-            if snapshot.status != Snapshot.StatusChoices.STARTED:
-                return
-            if owner := self.executions.active.get(event.snapshot_id):
-                from archivebox.config.constants import CONSTANTS
-                from archivebox.storage.inventory import manifest_files
-                from archivebox.storage.models import File
+        # A user edit between reservation and dispatch can revoke admission.
+        # The same stop signal also releases a queued slot in the algorithm.
+        if snapshot is None or snapshot.is_paused or self.stopped(event.snapshot_id) or self.interrupted():
+            event._force_stop_signal.set()
+            return
+        if snapshot.status == Snapshot.StatusChoices.QUEUED:
+            await sync_to_async(snapshot.advance_lifecycle, thread_sensitive=True)()
+            await sync_to_async(snapshot.refresh_from_db, thread_sensitive=True)()
+        if snapshot.status != Snapshot.StatusChoices.STARTED:
+            event._force_stop_signal.set()
+            return
+        if owner := self.executions.active.get(event.snapshot_id):
+            from archivebox.config.constants import CONSTANTS
+            from archivebox.storage.inventory import manifest_files
+            from archivebox.storage.models import File
 
-                # On a retry, published files and unfinished hook reports can
-                # both predate this attempt. Seed once, never per hook.
-                known = self._known_outputs[event.snapshot_id]
-                prefix = owner.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
+            # On a retry, published files and unfinished hook reports can
+            # both predate this attempt. Seed once, never per hook.
+            known = self._known_outputs[event.snapshot_id]
+            prefix = owner.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
 
-                # Deserializing old JSON reports can be expensive. Keep both
-                # the database cursor and path resolution off the event loop.
-                @sync_to_async
-                def seed():
-                    rows = File.objects.filter(snapshot_id=snapshot.pk, path__startswith=prefix).values_list("path", flat=True)
-                    known.update(path[len(prefix) :] for path in rows.iterator())
-                    reports = snapshot.archiveresult_set.exclude(output_files={}).values_list("pk", "plugin", "output_files")
-                    for report in reports.iterator(chunk_size=16):
-                        known.update(manifest_files([report]))
+            # Deserializing old JSON reports can be expensive. Keep both
+            # the database cursor and path resolution off the event loop.
+            @sync_to_async
+            def seed():
+                rows = File.objects.filter(snapshot_id=snapshot.pk, path__startswith=prefix).values_list("path", flat=True)
+                known.update(path[len(prefix) :] for path in rows.iterator())
+                reports = snapshot.archiveresult_set.exclude(output_files={}).values_list("pk", "plugin", "output_files")
+                for report in reports.iterator(chunk_size=16):
+                    known.update(manifest_files([report]))
 
-                await seed()
-            retry_plugins = [str(name).strip() for name in (snapshot.config or {}).get("RETRY_PLUGINS", []) if str(name).strip()]
-            await self.begin(event.snapshot_id, event, snapshot.retry_at, retry_plugins)
+            await seed()
+        retry_plugins = [str(name).strip() for name in (snapshot.config or {}).get("RETRY_PLUGINS", []) if str(name).strip()]
+        await self.begin(event.snapshot_id, event, snapshot.retry_at, retry_plugins)
+
+        key = event.snapshot_id
+        service = self.executions.active.get(key)
+        if not service or self.stopped(key):
+            return
+        payload = self._payloads[key]
+        from abx_dl.config import GlobalConfig, RuntimeConfig
+        from abx_dl.orchestrator import publish_config_events
+        from archivebox.services.snapshot_preview import SnapshotPreview
+
+        # Re-read permissions after the lease is claimed. An external
+        # change before execution can still veto sharing this URL.
+        prepared = await asyncio.to_thread(payload.prepare)
+        config = prepared.execution_config(service.catalog)
+        service.config = RuntimeConfig(user=GlobalConfig(**config), derived=service.config.derived)
+        setup = self.worker.algorithm.setup if self.worker and self.worker.algorithm else None
+        if setup is None or setup.done():
+            await publish_config_events(self.bus, config, parent=event)
+
+        def publish_input():
+            from django.db import close_old_connections
+
+            try:
+                row = prepared.snapshot
+                row.refresh_from_db()
+                row.reconcile_filesystem_links()
+                row.write_index_jsonl(output_dir=service.output_dir)
+            finally:
+                close_old_connections()
+
+        preview = self._previews[key] = SnapshotPreview(service)
+        await preview.start(service)
+        await asyncio.to_thread(publish_input)
 
     async def on_SnapshotCleanupEvent(self, event: SnapshotCleanupEvent) -> None:
         if not event.finalize_snapshot:
@@ -686,7 +739,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         snapshot_id = event.snapshot_id
 
         async def discover():
-            if snapshot_id not in self.stopping:
+            if not self.stopped(snapshot_id):
                 await aproject_discovered_snapshots(snapshot_id)
 
         await self.publish(
@@ -704,7 +757,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
 
     def _publish_snapshot(self, snapshot_id: str, snapshot, retry_plugins: list[str]) -> datetime:
         service = self.executions.active.get(snapshot_id)
-        cancelled = snapshot_id in self.stopping or bool(service and service.abort_requested)
+        cancelled = self.stopped(snapshot_id) or bool(service and service.abort_requested)
         inventory = snapshot.finalize_output_metadata(cancelled=cancelled)
         snapshot.refresh_from_db()
         record = snapshot.to_json()
@@ -726,12 +779,12 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         lease = await self.finish(snapshot_id, event)
         if lease is None:
             return
-        retry_at = self.retries.pop(snapshot_id, None)
+        retry_at = payload.retry_at if (payload := self._payloads.get(snapshot_id)) else None
         await sync_to_async(finalize_completed_snapshot, thread_sensitive=True)(
             event.snapshot_id,
             owned_retry_at=lease.expires_at,
             consumed_retry_plugins=lease.state,
-            retry_at=None if snapshot_id in self.stopping else retry_at,
+            retry_at=None if self.stopped(snapshot_id) else retry_at,
             published_modified_at=lease.published,
             error=event.error,
         )

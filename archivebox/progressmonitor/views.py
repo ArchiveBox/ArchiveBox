@@ -875,7 +875,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 continue
             workers.record(
                 worker_id=str(proc["id"]),
-                group_id=crawl_id,
+                task_set_id=crawl_id,
                 hostname=proc["machine__hostname"],
                 task_id=snapshot_id,
                 started_at=proc["started_at"],
@@ -1111,7 +1111,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
                 "completed_snapshots": completed_snapshots,
                 "started_snapshots": started_snapshots,
                 "active_snapshots_count": active_by_crawl[crawl_id],
-                "hostname": workers.group_hosts.get(crawl_id) if is_admin else None,
+                "hostname": workers.task_set_hosts.get(crawl_id) if is_admin else None,
                 "pending_snapshots": pending_snapshots,
                 "worker_pid": crawl_process_pids.get(crawl_id),
             }
@@ -1422,7 +1422,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             # The serving node need not run the crawl. A peer may be between
             # hooks, still renewing its claim. A missing local PID is never
             # evidence that the runner crashed.
-            crawl_worker_state = workers.group_state(crawl_id, paused=is_paused)
+            crawl_worker_state = workers.task_set_state(crawl_id, paused=is_paused)
             needs_runner = (
                 request.user.is_superuser
                 and crawl["status"] == Crawl.StatusChoices.STARTED

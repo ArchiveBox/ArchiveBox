@@ -62,7 +62,7 @@ def _run_shipped_snapshot_hook(
     from archivebox.machine.models import Process
     from archivebox.plugins.discovery import get_plugin_catalog
     from archivebox.services.archive_result_service import ArchiveResultService
-    from archivebox.services.process_service import ProcessService as PersistedProcessService
+    from archivebox.services.process_service import ProcessSavedEvent, ProcessService as PersistedProcessService
 
     discovered_plugin = get_plugin_catalog().get(plugin)
     assert discovered_plugin is not None, f"missing test plugin {plugin}"
@@ -89,8 +89,9 @@ def _run_shipped_snapshot_hook(
     bus = create_bus(name=f"test_real_{plugin}_{snapshot.id}")
     hook_process_service = HookProcessService(bus, emit_jsonl=False, interactive_tty=False)
     HookArchiveResultService(bus, emit_jsonl=False)
-    projection = None if cancel_result_write else ArchiveResultService(bus)
-    PersistedProcessService(bus, on_started=projection.started if projection else None)
+    if not cancel_result_write:
+        ArchiveResultService(bus)
+    PersistedProcessService(bus)
 
     async def run() -> None:
         try:
@@ -170,6 +171,7 @@ def _run_shipped_snapshot_hook(
     process = Process.objects.filter(pwd=str(output_dir)).order_by("-created_at").first()
     assert process is not None
     process.refresh_from_db()
+    assert [event.process_id for event in bus.event_history.values() if isinstance(event, ProcessSavedEvent)] == [str(process.pk)]
     assert process.exit_code in expected_exit_codes, (process.stdout, process.stderr)
     results = ArchiveResult.objects.filter(snapshot=snapshot, plugin=plugin, hook_name=projected_hook_name)
     result = results.first() if cancel_when is not None else results.get()
@@ -1041,8 +1043,8 @@ def test_result_consumer_timeout_surfaces_after_real_hook_completion(tmp_path, h
         bus = create_bus(name="test_result_consumer_sqlite_contention")
         HookProcessService(bus, emit_jsonl=False, interactive_tty=False)
         HookResultService(bus, emit_jsonl=False)
-        results = ArchiveResultService(bus)
-        ProcessService(bus, on_started=results.started)
+        ArchiveResultService(bus)
+        ProcessService(bus)
         writer = await asyncio.to_thread(sqlite3.connect, db_path, check_same_thread=False)
         try:
             snapshot_event = SnapshotEvent(url=snapshot.url, snapshot_id=str(snapshot.id), output_dir=str(snapshot_dir))

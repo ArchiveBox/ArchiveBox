@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
@@ -67,12 +67,16 @@ def normalize_process_env(env: dict) -> dict:
     return normalized
 
 
+class ProcessSavedEvent(BaseEvent):
+    process_id: str
+
+
 class ProcessService(Projection):
     LISTENS_TO: ClassVar[list[type[BaseEvent]]] = [
         ProcessStartedEvent,
         ProcessCompletedEvent,
     ]
-    EMITS: ClassVar[list[type[BaseEvent]]] = []
+    EMITS: ClassVar[list[type[BaseEvent]]] = [ProcessSavedEvent]
 
     @staticmethod
     def launch(process):
@@ -95,8 +99,7 @@ class ProcessService(Projection):
         finally:
             process.mark_exited(exit_code=code)
 
-    def __init__(self, bus, *, on_started: Callable[[ProcessStartedEvent, str], Awaitable[None]] | None = None):
-        self.on_started = on_started
+    def __init__(self, bus):
         self._iface = None
         self._crawl_config = None
         self._env_configs = {}
@@ -184,8 +187,11 @@ class ProcessService(Projection):
         if event.pid and event.subprocess.returncode is None:
             self.running_hooks[event.pid] = event.subprocess
         process = await hook_writes.save(self._save_started_process_to_db, event)
-        if self.on_started:
-            await self.on_started(event, str(process.id))
+        # ProcessStartedEvent handlers can run in parallel. Only this write
+        # establishes the foreign key used by ArchiveResult.
+        saved = event.emit(ProcessSavedEvent(process_id=str(process.id)))
+        await saved.now()
+        await saved.event_results_list()
         return process.to_json()
 
     def _save_started_process_to_db(self, event: ProcessStartedEvent):

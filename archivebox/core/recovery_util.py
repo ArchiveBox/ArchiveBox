@@ -14,7 +14,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
     from archivebox.machine.models import Process
     from archivebox.crawls.locks import owned_crawl_ids, recover_expired_crawl_processes
     from django.db.models import Exists, OuterRef, Q, Subquery
-    from django_model_workers.queues import recover_groups, recover_tasks
+    from django_model_workers.queues import recover_task_sets, recover_tasks
 
     now = timezone.now()
     recovery_console = Console(stderr=True, highlight=False, soft_wrap=True)
@@ -170,7 +170,7 @@ def recover_orchestrator_state(*, include_plugins: bool = False, crawl_id: str |
             cleaned["crawls_started_with_due_snapshots"],
             cleaned["crawls_started_waiting_on_future_snapshots"],
             cleaned["crawls_started_without_active_snapshots"],
-        ) = recover_groups(
+        ) = recover_task_sets(
             crawls.filter(status=Crawl.StatusChoices.STARTED, **crawl_filter),
             active_child_snapshots,
             due_child_snapshots,

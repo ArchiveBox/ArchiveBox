@@ -65,7 +65,6 @@ def count_selected_hooks(catalog: PluginCatalog, selected_plugins: list[str] | N
 def register_services(
     bus: EventBus,
     *,
-    results: ArchiveResultService | None = None,
     crawl: bool = False,
     lib_dir: Path | None = None,
 ) -> tuple[ProcessService, ArchiveBoxBinaryService, MachineService]:
@@ -73,7 +72,7 @@ def register_services(
 
     # Register persistence before resolution so even a cached response
     # has a matching process when its completion event is delivered.
-    processes = ProcessService(bus, on_started=results.started if results else None)
+    processes = ProcessService(bus)
     binaries = ArchiveBoxBinaryService(bus, crawl=crawl)
     BinaryService(bus, lib_dir=lib_dir, auto_install=False)
     TagService(bus)

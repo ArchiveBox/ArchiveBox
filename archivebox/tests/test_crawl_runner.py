@@ -445,7 +445,6 @@ def test_ensure_background_runner_does_not_spawn_runner_without_supervisord():
 def test_runner_task_context_clears_inherited_abxbus_handler_context(tmp_path):
     from abx_dl.events import CrawlEvent, MachineEvent
     from abxbus.event_bus import in_handler_context
-    from archivebox.workers import runner as runner_module
 
     bus = create_bus(name="test_runner_task_context_clears_inherited_abxbus_handler_context")
     observations = []
@@ -458,7 +457,9 @@ def test_runner_task_context_clears_inherited_abxbus_handler_context(tmp_path):
 
     async def on_crawl(event):
         assert in_handler_context() is True
-        task = asyncio.create_task(emit_from_runner_task(), context=runner_module.task_context())
+        from django_abxbus import task_context
+
+        task = asyncio.create_task(emit_from_runner_task(), context=task_context())
         await task
 
     bus.on(CrawlEvent, on_crawl)
@@ -763,14 +764,17 @@ def test_crawl_runner_uses_real_lib_dir_for_machine_binary_config(tmp_path, herm
 
     # Existing external binary overrides survive alongside managed binaries.
     # Missing paths and broken symlinks must not leak into runner config.
-    # ArchiveBox.conf mirror values remain unchanged for plugin hooks.
+    # Machine preferences belong to the resolved settings. Re-emitting
+    # them as derived install state would override a crawl or persona.
     assert runner.derived_config == {
         "WGET_BINARY": str(wget_binary),
         "YTDLP_BINARY": str(external_binary),
         "ABX_INSTALL_CACHE": {"wget": "2026-03-24T00:00:00+00:00"},
-        "CHROME_ISOLATION": "snapshot",
-        "CHROME_USER_DATA_DIR": "/tmp/stale-profile",
     }
+    machine.refresh_from_db()
+    assert machine.config["CHROME_ISOLATION"] == runner.base_config["CHROME_ISOLATION"] == "snapshot"
+    assert machine.config["CHROME_USER_DATA_DIR"] == "/tmp/stale-profile"
+    assert "/tmp/stale-profile" not in runner.base_config.values()
     assert runner.base_config["ABXPKG_LIB_DIR"] == resolved_lib_dir
     assert runner.base_config["CHROME_KEEPALIVE"] is False
     assert runner.selected_plugins == ["__archivebox_test_no_plugins__"]
@@ -780,7 +784,15 @@ def test_crawl_runner_uses_real_lib_dir_for_machine_binary_config(tmp_path, herm
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("snapshot_id_format", ["queued", "compact", "dashed", "uuid"])
 def test_crawl_runner_without_capture_hooks_emits_lifecycle_and_seals_crawl(tmp_path, snapshot_id_format):
-    from abx_dl.events import CrawlEvent, MachineEvent
+    from django_model_workers.events import (
+        TaskSetAdmissionEvent,
+        TaskSetReleaseEvent,
+        TaskSetStartEvent,
+        TaskStartEvent,
+        TaskCompletedEvent,
+        WorkerCleanupEvent,
+    )
+    from abx_dl.events import CrawlAbortEvent, CrawlEvent, MachineEvent
     from abx_dl.events import SnapshotCompletedEvent, SnapshotEvent
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.crawls.models import Crawl
@@ -805,6 +817,13 @@ def test_crawl_runner_without_capture_hooks_emits_lifecycle_and_seals_crawl(tmp_
     runner = CrawlRunner(crawl, snapshot_ids=snapshot_ids, selected_plugins=[])
 
     seen_events = {
+        TaskSetAdmissionEvent: [],
+        TaskSetStartEvent: [],
+        TaskStartEvent: [],
+        TaskCompletedEvent: [],
+        WorkerCleanupEvent: [],
+        TaskSetReleaseEvent: [],
+        CrawlAbortEvent: [],
         CrawlEvent: [],
         CrawlSetupEvent: [],
         CrawlStartEvent: [],
@@ -828,6 +847,11 @@ def test_crawl_runner_without_capture_hooks_emits_lifecycle_and_seals_crawl(tmp_
     completed_events = seen_events[CrawlCompletedEvent]
     machine_events = seen_events[MachineEvent]
 
+    # The crawl aggregates failures by ancestry. A new root for any task
+    # would let its CLI command report success after a failed capture.
+    for phase in (TaskSetAdmissionEvent, TaskSetStartEvent, WorkerCleanupEvent, TaskSetReleaseEvent):
+        assert [event.task_set_id for event in seen_events[phase]] == [str(crawl.id)]
+    assert not seen_events[CrawlAbortEvent]
     assert len(crawl_events) == 1
     assert len(setup_events) == 1
     assert len(start_events) == 1
@@ -835,6 +859,11 @@ def test_crawl_runner_without_capture_hooks_emits_lifecycle_and_seals_crawl(tmp_
     assert len(snapshot_completed_events) == 1
     assert len(cleanup_events) == 1
     assert len(completed_events) == 1
+    assert runner.bus.event_is_child_of(crawl_events[0], seen_events[TaskSetStartEvent][0])
+    assert runner.bus.event_is_child_of(snapshot_events[0], seen_events[TaskStartEvent][0])
+    for phase in (TaskStartEvent, TaskCompletedEvent):
+        assert [event.task_id for event in seen_events[phase]] == [snapshot_events[0].snapshot_id]
+        assert runner.bus.event_is_child_of(seen_events[phase][0], start_events[0])
     assert runner.bus.event_is_child_of(setup_events[0], crawl_events[0])
     assert runner.bus.event_is_child_of(start_events[0], crawl_events[0])
     assert runner.bus.event_is_child_of(cleanup_events[0], crawl_events[0])
