@@ -16,7 +16,7 @@ from .s3 import ArchiveS3Storage, linked_snapshot
 
 def move_snapshot(remote, prefixes, *, check, require_index, manifest=None, staged=None):
     from .maintenance import remote_files
-    from .workers import _small_s3_uploads
+    from django_filesystem_migrations.uploads import small_uploads
 
     target, *sources = prefixes
     s3 = isinstance(remote, ArchiveS3Storage)
@@ -54,13 +54,13 @@ def move_snapshot(remote, prefixes, *, check, require_index, manifest=None, stag
     if s3:
         # The alias and the three physical prefixes are independent reads.
         # Keep writes behind the complete inventory and conflict checks.
-        link = _small_s3_uploads.submit(remote.read_link, base)
-        reads = {p: _small_s3_uploads.submit(listing, p) for p in dict.fromkeys([target, *sources])}
+        link = small_uploads.submit(remote.read_link, base)
+        reads = {p: small_uploads.submit(listing, p) for p in dict.fromkeys([target, *sources])}
         alias = link.result()
         if alias is not None:
             source = linked_snapshot(root, alias) + "/"
             if source not in reads:
-                reads[source] = _small_s3_uploads.submit(listing, source)
+                reads[source] = small_uploads.submit(listing, source)
         current = reads.pop(target).result()
         old = {p: future.result() for p, future in reads.items()}
     else:
@@ -154,7 +154,7 @@ def move_snapshot(remote, prefixes, *, check, require_index, manifest=None, stag
             if i % 64 == 0:
                 check()
             if s3:
-                pending.add(_small_s3_uploads.submit(copy, obj, name))
+                pending.add(small_uploads.submit(copy, obj, name))
             else:
                 copy(obj, name)
         for future in pending:

@@ -48,7 +48,8 @@ def scan_jobs(config):
 def snapshot_inputs(snapshot, scratch, accepts):
     from django.conf import settings
     from archivebox.config.constants import CONSTANTS
-    from archivebox.storage.backends import DOWNLOAD_WORKERS, UploadPending, archive_storage, valid_name
+    from django_filesystem_migrations.storage import DOWNLOAD_WORKERS
+    from archivebox.storage.backends import UploadPending, archive_storage, valid_name
     from archivebox.storage.workers import active_upload
 
     root = snapshot.output_dir

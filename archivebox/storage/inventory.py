@@ -17,6 +17,7 @@ from archivebox.config.constants import CONSTANTS
 from archivebox.core.models import ArchiveResult, Snapshot
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 from django_compact_uuid import uuid7
+from django_filesystem_migrations.models import missing_files
 
 from .backends import valid_name
 
@@ -692,28 +693,14 @@ def register_files(batch, file_model, using):
     """Serialize manifest and late-file inserts under the same snapshot lock."""
     if not batch:
         return set()
-    ids = {item["snapshot_id"] for item in batch}
     manager = file_model.objects.using(using)
     with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using):
-        live = set(
-            Snapshot.objects.using(using)
-            .select_for_update()
-            .filter(pk__in=ids, fs_version=Snapshot.filesystem.current)
-            .order_by("pk")
-            .values_list("pk", flat=True),
+        registered, fresh = missing_files(
+            Snapshot.objects.using(using).filter(fs_version=Snapshot.filesystem.current),
+            manager,
+            "snapshot_id",
+            batch,
         )
-        # The scan deliberately runs outside the transaction. Retention can
-        # remove one snapshot without invalidating the rest of the page.
-        if live != ids:
-            batch = [item for item in batch if item["snapshot_id"] in live]
-            if not batch:
-                return set()
-        rows = manager.filter(snapshot_id__in=live)
-        # A concurrent rescan may have found different keys in this prefix.
-        registered = set(rows.order_by().values_list("snapshot_id", flat=True).distinct())
-        paths = {item["path"] for item in batch}
-        present = set(rows.filter(path__in=paths).values_list("snapshot_id", "path")) if registered else set()
-        fresh = [item for item in batch if (item["snapshot_id"], item["path"]) not in present]
         # A plugin result can disappear independently of its snapshot.
         # Check only owners of new rows in one query for the whole batch.
         owners = {item["archiveresult_id"] for item in fresh if item["archiveresult_id"] is not None}

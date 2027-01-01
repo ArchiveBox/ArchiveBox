@@ -96,9 +96,30 @@ filesystem: Filesystem[Snapshot] = Filesystem(
     modified_field="modified_at",
     help_text='Filesystem version of this snapshot (e.g., "0.7.0", "0.8.0", "0.9.4").',
     migrations=[
-        Migration(("0.7.0", "0.8.0", "0.8.5"), "0.9.0", move_snapshot),
-        Migration(("0.9.0", "0.9.1", "0.9.2", "0.9.3"), "0.9.4", migrate_crawl, source_path=lambda row: row.output_dir),
-        Migration("0.9.4", "0.9.5", compact_snapshot, source_path=hyphenated_path),
+        # Timestamp directories mixed every user's captures in one folder.
+        # Group by owner, date and domain, with the snapshot UUID as identity.
+        Migration(
+            ("0.7.0", "0.8.0", "0.8.5"),
+            "0.9.0",
+            move_snapshot,
+        ),
+        # Early nested layouts could leave both the snapshot and its crawl
+        # under older names. Start from the directory still serving the files
+        # and expose the crawl at its canonical path without copying siblings.
+        Migration(
+            ("0.9.0", "0.9.1", "0.9.2", "0.9.3"),
+            "0.9.4",
+            migrate_crawl,
+            source_path=lambda row: row.output_dir,
+        ),
+        # Some imports already marked 0.9.4 used hyphenated UUIDs. Give those
+        # rows another pass so lookups by compact UUID find the saved files.
+        Migration(
+            "0.9.4",
+            "0.9.5",
+            compact_snapshot,
+            source_path=hyphenated_path,
+        ),
     ],
     finish=finish,
 )

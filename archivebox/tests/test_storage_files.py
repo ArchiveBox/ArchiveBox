@@ -1519,7 +1519,7 @@ def test_eviction_rechecks_snapshot_and_catalog_together(snapshot, settings, tmp
 
 
 def test_eviction_keeps_a_concurrent_replacement(tmp_path):
-    from archivebox.storage.workers import remove_uploaded
+    from django_filesystem_migrations.files import remove_uploaded
 
     output = tmp_path / "title.txt"
     output.write_bytes(b"old")
@@ -1804,7 +1804,7 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
 
 def test_eviction_preserves_in_place_rewrite(tmp_path):
     import os
-    from archivebox.storage.workers import remove_uploaded
+    from django_filesystem_migrations.files import remove_uploaded
 
     path = tmp_path / "title.txt"
     path.write_bytes(b"old")

@@ -41,6 +41,8 @@ def recorded_snapshot_files(root):
         # list the bucket just to decide which URLs can be rewritten.
         keys = {prefix + path for path in paths if valid_name(path)}
         rows = storage.recorded(prefix.rstrip("/"))
+        if rows is None:
+            return set()
         found = {key for batch in batched(keys, 500) for key in rows.filter(path__in=batch).values_list("path", flat=True)}
         if restore:
             for key in found:

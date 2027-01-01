@@ -153,7 +153,8 @@ def test_article_and_metadata_cards_are_readable_before_bulk_upload(snapshot, bu
     from django.utils import timezone
 
     from archivebox.core.models import ArchiveResult
-    from archivebox.storage.workers import SMALL_UPLOAD_BYTES, local_outputs, upload_capture
+    from django_filesystem_migrations.uploads import SMALL_UPLOAD_BYTES
+    from archivebox.storage.workers import local_outputs, upload_capture
 
     settings.ARCHIVE_STORAGE_UPLOAD = True
     storage = archive_storage()

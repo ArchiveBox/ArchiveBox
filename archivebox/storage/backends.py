@@ -1,15 +1,13 @@
 import os
-import tempfile
-from contextlib import contextmanager
 from datetime import timedelta
 from functools import cache, cached_property
 from pathlib import Path
-from threading import BoundedSemaphore, local
+from threading import local
 from typing import cast
 
 from django.conf import settings
 from django.core.exceptions import SuspiciousFileOperation
-from django.core.files.storage import FileSystemStorage, storages
+from django.core.files.storage import storages
 
 from django_filesystem_migrations.storage import LocalStorage
 
@@ -132,8 +130,20 @@ class ArchiveStorage(LocalStorage):
 
     valid_name = staticmethod(valid_name)
 
-    def open_remote(self, remote, name, mode):
-        return read_remote(name, lambda: remote.open(name, mode))
+    read_remote = staticmethod(read_remote)
+    link_suffix = ".rclonelink"
+    temp_prefix = ".archivebox-"
+
+    def restore_root(self, path: Path) -> Path:
+        from archivebox.misc.archive_ownership import snapshot_location
+
+        root, _ = snapshot_location(path)
+        return root
+
+    def permitted_shared_file(self, root, path, current, *, links, authorize):
+        from archivebox.core.collection_dedupe import permitted_shared_file
+
+        return permitted_shared_file(root, path, current, storage=self, links=links, authorize=authorize)
 
     def recorded(self, name):
         """Bound every metadata lookup to one snapshot, even on a cold disk."""
@@ -142,175 +152,14 @@ class ArchiveStorage(LocalStorage):
         from .models import File
 
         if "archive_remote" not in settings.STORAGES:
-            return File.objects.none()
+            return None
+        if not name:
+            return File.objects.all()
         try:
             _, query = snapshot_location(Path(self.path(name)))
         except ValueError:
             return File.objects.none()
         return File.objects.filter(snapshot_id__in=Snapshot.objects.filter(query).values("pk"))
-
-    def listdir(self, path):
-        try:
-            dirs, files = super().listdir(path)
-        except FileNotFoundError:
-            if "archive_remote" not in settings.STORAGES:
-                raise
-            dirs, files = [], []
-        directories = {entry for entry in dirs if valid_name(entry)}
-        names = {entry for entry in files if valid_name(entry)}
-        if "archive_remote" in settings.STORAGES:
-            from django.db.models import Case, CharField, F, Value, When
-            from django.db.models.functions import StrIndex, Substr
-            from .models import File
-
-            # A directory with thousands of descendants only needs one row per
-            # immediate child. Keep the snapshot FK filter for scoped lookups.
-            prefix = str(path).rstrip("/") + "/" if path else ""
-            rows = self.recorded(path) if path else File.objects.all()
-            if prefix:
-                # SQLite LIKE folds case, but these are literal object keys.
-                rows = rows.alias(parent=Substr("path", 1, len(prefix))).filter(parent=prefix)
-            slash = StrIndex("relative", Value("/"))
-            rows = rows.annotate(relative=Substr("path", len(prefix) + 1), slash=slash)
-            child = Case(When(slash__gt=0, then=Substr("relative", 1, slash)), default=F("relative"), output_field=CharField())
-            for entry in rows.values_list(child, flat=True).distinct().iterator():
-                name = entry.rstrip("/")
-                if valid_name(name) and name not in names and name not in directories:
-                    (directories if entry.endswith("/") else names).add(name)
-        return sorted(directories), sorted(names)
-
-    def chunks(self, name):
-        """Read a sequential stream without restoring it into the local archive."""
-        try:
-            # LocalStorage.open falls through to a spooled remote file. Keep
-            # misses here so sequential reads share the bounded GET stream.
-            source = FileSystemStorage.open(self, name, "rb")
-        except FileNotFoundError:
-            with _downloads, self._remote_chunks(name) as chunks:
-                yield from chunks
-        else:
-            with source:
-                yield from source.chunks()
-
-    @contextmanager
-    def _remote_chunks(self, name, *, follow_links=True):
-        from .s3 import ArchiveS3Storage
-
-        backend = self.remote
-        if backend is None:
-            raise FileNotFoundError(name)
-        # django-storages issues two HEADs and spools the GET. A sequential
-        # reader can stream a single GET unless it needs decoding or options.
-        if isinstance(backend, ArchiveS3Storage) and not backend.gzip and not backend.get_object_parameters(name):
-            # During restore a missing key can be a stored symlink. Check that
-            # representation before waiting on an upload, otherwise rescan
-            # waits on its own claim for every successfully uploaded symlink.
-            stream = read_remote(name, lambda: backend.open_body(name)) if follow_links else backend.open_body(name, follow_links=False)
-            with stream as body:
-                yield body.iter_chunks(chunk_size=1024 * 1024)
-        else:
-            with read_remote(name, lambda: backend.open(name, "rb")) as remote:
-                yield remote.chunks()
-
-    def restore(self, name, *, recorded=True, authorize=None, regular_only=False):
-        """Restore the original storage tree, publishing the body before its symlinks."""
-        from archivebox.misc.archive_ownership import snapshot_location
-        from .s3 import ArchiveS3Storage
-
-        path = Path(self.path(name))
-        root, _ = snapshot_location(path)
-        if path.is_file() and not path.is_symlink() and path.resolve() == path:
-            return path
-        if recorded and not self.recorded(name).filter(path=name).exists() and not path.is_symlink():
-            raise FileNotFoundError(name)
-        # Link and body can be evicted independently. Resolve each edge using
-        # the local directory entry first, then the remote one. Never copy a
-        # target's bytes into the symlink name or create a file through a symlink.
-        links = {}
-        remote = self.remote
-        for _ in range(16):
-            if name in links:
-                raise SuspiciousFileOperation("Cyclic archive link")
-            current = Path(self.location) / name
-            if not current.is_relative_to(root):
-                from archivebox.core.collection_dedupe import permitted_shared_file
-
-                # Only permitted_shared_file can authorize a
-                # different snapshot. A plain S3 reader must never do so.
-                if not permitted_shared_file(root, path, current, storage=self, links=links, authorize=authorize):
-                    raise PermissionError(name)
-                break
-            if current.parent.resolve() != current.parent or (regular_only and current.is_symlink()):
-                raise SuspiciousFileOperation(name)
-            if current.is_symlink():
-                links[name] = os.readlink(current)
-                name = link_destination(name, links[name], restoring=True)
-                continue
-            if current.is_file():
-                break
-            if isinstance(remote, FileSystemStorage):
-                source = Path(remote.path(name))
-                if source.parent.resolve() != source.parent:
-                    raise SuspiciousFileOperation(name)
-                if source.is_symlink():
-                    if regular_only:
-                        raise PermissionError(name)
-                    links[name] = os.readlink(source)
-                    name = link_destination(name, links[name], restoring=True)
-                    continue
-            try:
-                with _downloads, self._remote_chunks(name, follow_links=False) as chunks:
-                    if not current.parent.is_dir():
-                        current.parent.mkdir(parents=True, exist_ok=True)
-                    with tempfile.NamedTemporaryFile(dir=current.parent, prefix=".archivebox-", delete=False) as tmp:
-                        try:
-                            for chunk in chunks:
-                                tmp.write(chunk)
-                            tmp.close()
-                            try:
-                                os.link(tmp.name, current)
-                            except FileExistsError:
-                                if current.is_symlink() or not current.is_file():
-                                    raise
-                        finally:
-                            os.unlink(tmp.name)
-            except FileNotFoundError:
-                if regular_only:
-                    raise
-                if isinstance(remote, ArchiveS3Storage):
-                    name = read_remote(name, lambda name=name: remote.linked_output(name, links=links))
-                elif remote is not None:
-                    with remote.open(name + ArchiveS3Storage.link_suffix, "rb") as stored:
-                        links[name] = os.fsdecode(stored.read(4096))
-                    name = link_destination(name, links[name], restoring=True)
-                else:
-                    raise
-                continue
-            break
-        else:
-            raise SuspiciousFileOperation("Excessive archive links")
-
-        # A concurrent producer wins. Check the exact symlink before reusing
-        # it, including when the reader began with a dangling local symlink.
-        for alias, target in reversed(links.items()):
-            link = Path(self.location) / alias
-            if not link.parent.is_dir():
-                link.parent.mkdir(parents=True, exist_ok=True)
-            # A component followed by ".." may itself be a symlink. The
-            # kernel must reach precisely the body we just validated.
-            if link.parent.resolve() != link.parent or (link.parent / target).resolve() != current:
-                raise SuspiciousFileOperation(alias)
-            try:
-                link.symlink_to(target)
-            except FileExistsError:
-                if not link.is_symlink() or os.readlink(link) != target:
-                    raise
-        return path
-
-
-# Reserve capacity for local work even while the bucket is unreachable.
-DOWNLOAD_WORKERS = 4
-_downloads = BoundedSemaphore(DOWNLOAD_WORKERS)
 
 
 def restore_snapshot(snapshot, prefix=""):

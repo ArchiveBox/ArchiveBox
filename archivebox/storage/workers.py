@@ -5,23 +5,20 @@ import hashlib
 import heapq
 import json
 from django_filesystem_migrations.storage import fingerprint
-from django_filesystem_migrations.uploads import upload_file, upload_link
+from django_filesystem_migrations import files
+from django_filesystem_migrations.uploads import UPLOAD_BATCH_SIZE, UploadQueue, upload_file, upload_link, uploads
 from django_abx_model_workers.scanner import read_checkpoint, save_checkpoint
 import logging
 import os
 import stat
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from itertools import batched, chain
 from pathlib import Path
 from typing import cast
 
-from archivebox.storage import UPLOAD_BATCH_SIZE
-
-SMALL_UPLOAD_BYTES = 256 * 1024
 
 logger = logging.getLogger(__name__)
 
@@ -66,67 +63,33 @@ def local_outputs(root, base, *, since=0, known=None, directories=None, aliases=
     # Upload the files needed by the list and cards before large response
     # trees. One walk, claim and checkpoint cover the entire capture.
     priority: dict[str, tuple] = {name: (0,) for role in ("list_icon", "primary_preview") for name in get_snapshot_role_names(role)}
-    if not root.resolve(strict=True).is_relative_to(base.resolve()):
-        raise ValueError(f"Invalid capture directory: {root}")
-    # Validate the shared prefix once. Building a Path and recomputing its
-    # relative name for every response dominates a warm reconciliation.
-    relative = root.relative_to(base)
-    if relative.parts and not valid_name(relative.as_posix()):
-        return
-    pending = [(root, relative.as_posix() + "/" if relative.parts else "")]
-    while pending:
-        directory, prefix = pending.pop()
-        signature = None
-        if directories is not None:
-            # Several hooks can share a directory. A new child changes the
-            # directory itself, but a nested addition leaves its ancestors
-            # untouched. Revisit child directories even on a parent hit.
-            info = os.lstat(directory)
-            if not stat.S_ISDIR(info.st_mode):
-                continue
-            signature = fingerprint(info)
-            cached = directories.get(directory)
-            if cached and cached[0] == signature:
-                pending.extend(reversed(cached[1]))
-                continue
-        dirs = []
-        # Close the directory before yielding a batch to a slow remote PUT.
-        # DirEntry keeps the native path for lstat without resolving symlinks.
-        with os.scandir(directory) as entries:
-            children = list(entries)
-        for entry in children:
-            if known is not None and (prefix + entry.name in known or entry.name == ".hooks"):
-                continue
-            if not valid_name(entry.name):
-                continue
-            if entry.is_dir(follow_symlinks=False):
-                if directory == root and entry.name not in priority:
-                    order = output_plugin_order(entry.name)
-                    if order.group in {"article_text", "metadata"} and not plugin_card_is_hidden(entry.name):
-                        priority[entry.name] = (1, *order.sort_key(0))
-                dirs.append((entry.path, prefix + entry.name + "/"))
-            elif aliases is not None and entry.is_symlink():
-                # lstat/readlink also work after cache eviction. Following the
-                # symlink would lose paths whose targets exist only remotely
-                # and could walk outside this snapshot or into a directory loop.
-                relative = entry.path[len(os.fspath(root)) + 1 :]
-                aliases[relative] = (os.readlink(entry.path), fingerprint(os.lstat(entry.path)))
-            elif entry.is_file(follow_symlinks=False) and (aliases is not None or not entry.name.startswith(".archivebox-")):
-                if known is not None and (entry.name.endswith(OUTPUT_FILE_METADATA_SUFFIXES) or entry.name == ".DS_Store"):
-                    continue
-                info = os.lstat(entry.path)
-                if stat.S_ISREG(info.st_mode) and info.st_ctime_ns >= since:
-                    yield prefix + entry.name, info
-        if directory == root:
-            # The list view requests these immediately after sealing. Send
-            # them in the first batch, before large trees of response bodies
-            # can leave both public nodes waiting on a single upload claim.
-            dirs.sort(key=lambda item: priority.get(os.path.basename(item[0]), (2,)))
-        if directories is not None:
-            # Save the pre-listing signature so a concurrent create invalidates
-            # the entry. The independent seal scan never uses this cache.
-            directories[directory] = signature, dirs
-        pending.extend(reversed(dirs))
+
+    def order(name):
+        if name in priority:
+            return priority[name]
+        group = output_plugin_order(name)
+        if group.group in {"article_text", "metadata"} and not plugin_card_is_hidden(name):
+            return (1, *group.sort_key(0))
+        return (2,)
+
+    def skip(prefix, entry):
+        if known is not None:
+            if prefix + entry.name in known or entry.name == ".hooks":
+                return True
+            if (entry.name.endswith(OUTPUT_FILE_METADATA_SUFFIXES) or entry.name == ".DS_Store") and entry.is_file(follow_symlinks=False):
+                return True
+        return aliases is None and entry.name.startswith(".archivebox-") and entry.is_file(follow_symlinks=False)
+
+    yield from files.local_outputs(
+        root,
+        base,
+        since=since,
+        directories=directories,
+        aliases=aliases,
+        valid_name=valid_name,
+        skip=skip,
+        priority=order,
+    )
 
 
 def prepare_rerun(snapshot, *, overwrite=False):
@@ -175,14 +138,6 @@ def checkpoint_path(storage, capture):
     target = [destination(), str(capture.pk), str(capture.output_dir)]
     key = hashlib.sha256(json.dumps(target).encode()).hexdigest()
     return CONSTANTS.CACHE_DIR / "storage" / key[:2] / f"{key}.json"
-
-
-# Reuse connections across captures. Only the supervising thread touches the ORM.
-_uploads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="archive-upload")
-# A page of small response bodies used to wait through four waves of PUTs.
-# Send one page concurrently (at most 16 MiB of small object bodies), while
-# multipart transfers keep their separate pool and internal parallelism.
-_small_s3_uploads = ThreadPoolExecutor(max_workers=UPLOAD_BATCH_SIZE, thread_name_prefix="archive-s3")
 
 
 class UploadBusy(RuntimeError):
@@ -344,7 +299,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
     failure = None
     total = last_used = 0
     native_paths = {}
-    jobs = {}
+    jobs = UploadQueue(stack)
     link_sizes = {}
     checkpoint_size = len(completed)
     checkpoint_changed = False
@@ -363,8 +318,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
             raise UploadBusy(str(capture.pk))
         replaced = []
         published = []
-        for job in as_completed(jobs):
-            name, signature, replacement, relative = jobs.pop(job)
+        for job, (name, signature, replacement, relative) in jobs.completed(keep):
             try:
                 digest = job.result()
             except Exception as exc:
@@ -397,8 +351,6 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 # even though lstat on the symlink has not changed.
                 completed[relative] = [*signature, digest if size is not None else ""]
                 checkpoint_changed = True
-            if len(jobs) <= keep:
-                break
         # A File must describe verified bytes. Register successful siblings
         # together before checkpointing, never the proposed batch before PUT.
         if published:
@@ -643,10 +595,6 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
             # creates, check that prefix once before sending any bytes.
             if new and not storage.remote.if_none_match:
                 existing = storage.remote.existing_outputs(listing)
-        if not jobs:
-            # An exception while scanning the next page must still drain the
-            # outstanding transfers before the Process releases its claim.
-            stack.callback(wait, jobs)
         for name, signature, source_name in batch:
             replacement = replacement_for(name, signature, signature[2])
             # Publish a new manifest last. Otherwise a catalog scan could
@@ -655,10 +603,19 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
             if name == index and known is not None and (name not in known or replacement):
                 manifest = name, signature, replacement, source_name
                 continue
-            pool = _small_s3_uploads if signature[2] <= SMALL_UPLOAD_BYTES and isinstance(storage.remote, ArchiveS3Storage) else _uploads
             relative = source_name.removeprefix(prefix)
-            job = pool.submit(upload_file, storage, name, signature, existing, bool(replacement), source_name, upload_hashes.get(relative))
-            jobs[job] = (name, signature, replacement, relative)
+            jobs.submit(
+                (name, signature, replacement, relative),
+                upload_file,
+                storage,
+                name,
+                signature,
+                existing,
+                bool(replacement),
+                source_name,
+                upload_hashes.get(relative),
+                small=signature[2] <= getattr(storage.remote, "small_upload_bytes", -1),
+            )
         # Refill while the last requests are still in flight. Keep a page
         # of work for the small-object pool across database round trips,
         # queuing only paths and fingerprints, never payloads.
@@ -744,7 +701,8 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 size = shared_file_size(prefix, name, shared, {name: target})
             link_sizes[alias] = size
             replacement = replacement_for(name, signature, size)
-            job = _small_s3_uploads.submit(
+            jobs.submit(
+                (name, signature, replacement, alias),
                 upload_link,
                 storage,
                 name,
@@ -753,8 +711,8 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 native=bool(source_name and size is not None),
                 replacement=bool(replacement),
                 suffix=ArchiveS3Storage.link_suffix,
+                small=True,
             )
-            jobs[job] = (name, signature, replacement, alias)
             if len(jobs) > batch_size:
                 finish_uploads(keep=batch_size)
     finish_uploads(publish=True)
@@ -926,60 +884,6 @@ def sealed_captures(since, retry, *, models=None):
             remaining = rows.filter(pk__lt=page[-1].pk)
 
 
-def remove_uploaded(path, info, digest, *, aliases=()):
-    from uuid import uuid4
-
-    # Rename changes ctime. Pin the local inode and compare its contents
-    # across the rename so a writer restoring size and mtime cannot fool us.
-    # This only runs for eviction and never reads from the bucket.
-    with path.open("rb") as source:
-        if fingerprint(os.fstat(source.fileno())) != fingerprint(info):
-            return False
-        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
-            return False
-        if fingerprint(os.fstat(source.fileno())) != fingerprint(info):
-            return False
-        # Browsing links are local views of a single uploaded body. Retire
-        # them first so an interruption cannot leave links without a target.
-        for alias, plugin, target in aliases:
-            try:
-                if alias.parent.resolve() != alias.parent or os.readlink(alias) != target:
-                    continue
-                alias.unlink()
-            except FileNotFoundError:
-                continue
-            for directory in alias.parents:
-                if directory == plugin:
-                    break
-                try:
-                    directory.rmdir()
-                except OSError:
-                    break
-        staged = path.with_name(f".archivebox-{uuid4().hex}")
-        path.rename(staged)
-        removed = False
-        try:
-            current = staged.lstat()
-            if fingerprint(current)[:-1] != fingerprint(info)[:-1] or current.st_nlink != 1:
-                return False
-            source.seek(0)
-            if hashlib.file_digest(source, "sha256").hexdigest() != digest or fingerprint(staged.lstat()) != fingerprint(current):
-                return False
-            staged.unlink()
-            removed = True
-            return True
-        finally:
-            if not removed:
-                # Never overwrite another producer's replacement. Keep the
-                # displaced entry for recovery if the original path is busy.
-                try:
-                    os.link(staged, path, follow_symlinks=False)
-                except OSError:
-                    logger.exception("Retained concurrent write to %s at %s", path, staged)
-                else:
-                    staged.unlink()
-
-
 def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None, aliases=None):
     from django.db import connections
     from django.db.models import Exists
@@ -1068,7 +972,7 @@ def trim_snapshot(storage, pk, checkpoint, excess, cutoff, *, native_paths=None,
             continue
         if fingerprint(path.lstat()) != signature[:5]:
             continue
-        if not remove_uploaded(path, info, signature[5], aliases=links.get(key, ())):
+        if not files.remove_uploaded(path, info, signature[5], aliases=links.get(key, ()), temp_prefix=storage.temp_prefix):
             continue
         completed.pop(key)
         freed += size
@@ -1345,7 +1249,7 @@ def run(*, catalog=False):
                             logger.error("Could not mirror sources", exc_info=failure)
                         elif sources is not None:
                             previous = sources.result()
-                        sources = _uploads.submit(sync_sources, previous)
+                        sources = uploads.submit(sync_sources, previous)
                 since = reconcile(
                     storage,
                     verified,

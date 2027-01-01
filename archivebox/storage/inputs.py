@@ -274,7 +274,7 @@ def sync_sources(previous=None):
     from .backends import valid_name
     from .maintenance import remote_files
     from .s3 import ArchiveS3Storage
-    from .workers import _small_s3_uploads
+    from django_filesystem_migrations.uploads import small_uploads
     from django_filesystem_migrations.storage import fingerprint
 
     storage = archive_storage()
@@ -361,7 +361,7 @@ def sync_sources(previous=None):
                 continue
             size = signature[2] if signature else max(known.values(), default=0)
             if isinstance(storage.remote, ArchiveS3Storage) and size <= 256 * 1024:
-                pending.append(_small_s3_uploads.submit(mirror, relative))
+                pending.append(small_uploads.submit(mirror, relative))
             else:
                 mirror(relative)
         for future in pending:

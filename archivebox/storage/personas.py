@@ -399,7 +399,7 @@ def delete_remote_persona(remote, pk, lost):
             remove_tree(path)
         return
     if isinstance(remote, ArchiveS3Storage):
-        remote.delete_persona(prefix, lost)
+        remote.delete_versions(prefix, lost)
         return
     backend = settings.STORAGES["archive_remote"]["BACKEND"]
     if backend == BACKENDS["gcloud"][1]:
