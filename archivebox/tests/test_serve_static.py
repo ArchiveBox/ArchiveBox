@@ -17,7 +17,7 @@ from archivebox.tests.conftest import captured_page, localhost_session, set_mach
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("hyphenated", [False, True])
-def test_replay_opens_legacy_output_without_existence_preflights(snapshot, hyphenated):
+def test_file_lookup_opens_legacy_output_without_existence_preflights(snapshot, hyphenated):
     import os
     import sys
     import uuid
@@ -44,7 +44,7 @@ def test_replay_opens_legacy_output_without_existence_preflights(snapshot, hyphe
                 preflights.append((str(arg0), callee.__name__))
 
     tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
-    sys.monitoring.use_tool_id(tool_id, "replay-preflights")
+    sys.monitoring.use_tool_id(tool_id, "snapshot-preflights")
     sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
     sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
     try:
@@ -61,7 +61,7 @@ def test_replay_opens_legacy_output_without_existence_preflights(snapshot, hyphe
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("folder", ["wget/github.githubassets.com/assets", "responses/all"])
-def test_missing_replay_asset_stays_in_its_capture_directory(snapshot, folder):
+def test_missing_snapshot_asset_stays_in_its_capture_directory(snapshot, folder):
     import sys
     from urllib.parse import urlsplit
 
@@ -102,7 +102,7 @@ def test_missing_replay_asset_stays_in_its_capture_directory(snapshot, folder):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("fs_version", ["0.7.0", "0.8.0", "0.8.5"])
-def test_replay_searches_the_same_timestamp_directory_only_once(snapshot, fs_version):
+def test_snapshot_searches_the_same_timestamp_directory_only_once(snapshot, fs_version):
     import os
     import sys
     from urllib.parse import urlsplit
@@ -117,7 +117,7 @@ def test_replay_searches_the_same_timestamp_directory_only_once(snapshot, fs_ver
     root = snapshot.get_storage_path_for_version(fs_version)
     directory = root / "Assets"
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "Saved.bin").write_bytes(b"recorded replay")
+    (directory / "Saved.bin").write_bytes(b"recorded snapshot")
     missing = urlsplit(build_snapshot_url(str(snapshot.id), "Assets/absent.bin"))
     scans = []
 
@@ -126,7 +126,7 @@ def test_replay_searches_the_same_timestamp_directory_only_once(snapshot, fs_ver
             scans.append(arg0)
 
     tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
-    sys.monitoring.use_tool_id(tool_id, "replay-timestamp-misses")
+    sys.monitoring.use_tool_id(tool_id, "snapshot-timestamp-misses")
     sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
     sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
     try:
@@ -147,7 +147,7 @@ def test_replay_searches_the_same_timestamp_directory_only_once(snapshot, fs_ver
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("component", ["file", "directory"])
-def test_replay_rechecks_replaced_filesystem_components(snapshot, live_server, tmp_path, component):
+def test_snapshot_rechecks_replaced_filesystem_components(snapshot, live_server, tmp_path, component):
     import shutil
     from urllib.parse import urlsplit
 
@@ -245,7 +245,7 @@ def test_original_resource_alias_preserves_snapshot_containment(snapshot, tmp_pa
 
 
 @pytest.mark.django_db(transaction=True)
-def test_dynamic_resource_alias_renders_in_full_replay(snapshot, live_server, browser_runtime, tmp_path):
+def test_dynamic_resource_alias_renders_in_full_snapshot(snapshot, live_server, browser_runtime, tmp_path):
     import json
     import os
     from urllib.parse import urlsplit
@@ -321,7 +321,7 @@ def test_dynamic_resource_alias_renders_in_full_replay(snapshot, live_server, br
                 }"""),
                 ),
             )
-            page.screenshot(path=str(tmp_path / "dynamic-resource-replay.png"))
+            page.screenshot(path=str(tmp_path / "dynamic-resource-snapshot.png"))
             page.locator("#main-frame").scroll_into_view_if_needed()
             page.screenshot(path=str(tmp_path / "dynamic-resource-full.png"))
         finally:
@@ -332,7 +332,7 @@ def test_dynamic_resource_alias_renders_in_full_replay(snapshot, live_server, br
 @pytest.mark.parametrize("mode", ["safe-subdomains-fullreplay", "safe-onedomain-nojsreplay"])
 @pytest.mark.parametrize("query,headers", [("", {}), ("?raw=1", {"HTTP_RANGE": "bytes=0-5"}), ("?preview=1", {})])
 @pytest.mark.parametrize("link_kind", ["absolute", "relative", "directory", "casefold"])
-def test_public_replay_rejects_escaping_symlinks(snapshot, tmp_path, mode, query, headers, link_kind):
+def test_public_snapshot_rejects_escaping_symlinks(snapshot, tmp_path, mode, query, headers, link_kind):
     import os
     from urllib.parse import urlsplit
 
@@ -365,7 +365,7 @@ def test_public_replay_rejects_escaping_symlinks(snapshot, tmp_path, mode, query
 
 
 @pytest.mark.parametrize("query", ["?files=1", "?download=zip"])
-def test_directory_replay_rejects_escaping_symlink(tmp_path, query):
+def test_directory_snapshot_rejects_escaping_symlink(tmp_path, query):
     from django.http import Http404
 
     root = tmp_path / "snapshot"
@@ -379,7 +379,7 @@ def test_directory_replay_rejects_escaping_symlink(tmp_path, query):
 
 
 @pytest.mark.parametrize("target", ["missing", "loop", ".persona/private.txt"])
-def test_replay_rejects_broken_or_private_symlink(tmp_path, target):
+def test_snapshot_rejects_broken_or_private_symlink(tmp_path, target):
     from django.http import Http404
 
     (tmp_path / ".persona").mkdir()
@@ -409,9 +409,9 @@ def test_directory_index_omits_escaping_and_broken_symlinks(tmp_path):
 def test_directory_index_resolves_shared_output_with_request_owned_open(tmp_path, monkeypatch):
     import os
 
-    from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, REPLAY_PREHEADER_OPERATION
+    from archivebox.core.snapshot_timing import SNAPSHOT_PREHEADER_CANCELLED, SNAPSHOT_PREHEADER_OPERATION
     from archivebox.misc import serve_static
-    from archivebox.misc.replay_open import REPLAY_OPEN_FILES
+    from archivebox.misc.file_lookup import OPEN_FILES
 
     if not hasattr(os, "O_PATH"):
         pytest.skip("Linux FUSE lookup requires O_PATH")
@@ -421,7 +421,7 @@ def test_directory_index_resolves_shared_output_with_request_owned_open(tmp_path
     alias.symlink_to("note.txt")
     observed = []
     request = RequestFactory().get("/?files=1")
-    setattr(request, "archivebox_replay_preheader_deadline", True)
+    setattr(request, "archivebox_snapshot_preheader_deadline", True)
 
     def open_file(path, flags, operation):
         observed.append((path, operation.phase))
@@ -431,9 +431,9 @@ def test_directory_index_resolves_shared_output_with_request_owned_open(tmp_path
         request,
         "scope",
         {
-            REPLAY_OPEN_FILES: open_file,
-            REPLAY_PREHEADER_CANCELLED: lambda: False,
-            REPLAY_PREHEADER_OPERATION: [None],
+            OPEN_FILES: open_file,
+            SNAPSHOT_PREHEADER_CANCELLED: lambda: False,
+            SNAPSHOT_PREHEADER_OPERATION: [None],
         },
     )
     monkeypatch.setattr(serve_static, "is_fuse_path", lambda path: path == alias)
@@ -446,7 +446,7 @@ def test_directory_index_resolves_shared_output_with_request_owned_open(tmp_path
 
 @pytest.mark.parametrize("byte_range", [None, "bytes=2-5"])
 @pytest.mark.parametrize("path", ["alias.txt", "linked/note.txt", "LINKED/NOTE.TXT"])
-def test_replay_preserves_in_snapshot_symlinks(tmp_path, path, byte_range):
+def test_snapshot_preserves_in_snapshot_symlinks(tmp_path, path, byte_range):
     root = tmp_path / "snapshot"
     (root / "nested").mkdir(parents=True)
     content = b"0123456789"
@@ -467,15 +467,15 @@ def test_replay_preserves_in_snapshot_symlinks(tmp_path, path, byte_range):
 
 
 @pytest.mark.parametrize("cancel_root_lookup", [False, True])
-def test_replay_root_alias_resolves_with_the_active_operation(tmp_path, cancel_root_lookup):
+def test_output_root_alias_resolves_with_the_active_operation(tmp_path, cancel_root_lookup):
     import os
     import sys
     from threading import Event
 
     from django.test import AsyncRequestFactory
 
-    from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, REPLAY_PREHEADER_OPERATION
-    from archivebox.misc.replay_open import REPLAY_CASEFOLD_PATH, REPLAY_OPEN_FILES, ReplayOpenCancelled, ReplayOpenWorkers
+    from archivebox.core.snapshot_timing import SNAPSHOT_PREHEADER_CANCELLED, SNAPSHOT_PREHEADER_OPERATION
+    from archivebox.misc.file_lookup import CASEFOLD_PATH, OPEN_FILES, FileLookupCancelled, FileLookupWorkers
     from archivebox.misc.serve_static import _resolve_existing_path
 
     if not hasattr(os, "O_PATH"):
@@ -486,15 +486,15 @@ def test_replay_root_alias_resolves_with_the_active_operation(tmp_path, cancel_r
     alias = tmp_path / "legacy-layout"
     alias.symlink_to(root, target_is_directory=True)
     cancelled = Event()
-    workers = ReplayOpenWorkers()
+    workers = FileLookupWorkers()
     request = AsyncRequestFactory().head("/capture.txt?raw=1", headers={"Range": "bytes=0-4"})
-    setattr(request, "archivebox_replay_preheader_deadline", True)
+    setattr(request, "archivebox_snapshot_preheader_deadline", True)
     getattr(request, "scope").update(
         {
-            REPLAY_PREHEADER_OPERATION: [None],
-            REPLAY_PREHEADER_CANCELLED: cancelled.is_set,
-            REPLAY_OPEN_FILES: workers.open,
-            REPLAY_CASEFOLD_PATH: workers.casefold,
+            SNAPSHOT_PREHEADER_OPERATION: [None],
+            SNAPSHOT_PREHEADER_CANCELLED: cancelled.is_set,
+            OPEN_FILES: workers.open,
+            CASEFOLD_PATH: workers.casefold,
         },
     )
     observed = []
@@ -504,7 +504,7 @@ def test_replay_root_alias_resolves_with_the_active_operation(tmp_path, cancel_r
         if frame.f_code is not _resolve_existing_path.__code__ or frame.f_locals["path"] != alias:
             return
         if event == "call":
-            observed.append((frame.f_locals["request"], frame.f_locals["operation"], request.scope[REPLAY_PREHEADER_OPERATION][0]))
+            observed.append((frame.f_locals["request"], frame.f_locals["operation"], request.scope[SNAPSHOT_PREHEADER_OPERATION][0]))
             if cancel_root_lookup:
                 cancelled.set()
         elif event == "c_call" and arg is os.open:
@@ -514,7 +514,7 @@ def test_replay_root_alias_resolves_with_the_active_operation(tmp_path, cancel_r
     sys.setprofile(observe)
     try:
         if cancel_root_lookup:
-            with pytest.raises(ReplayOpenCancelled):
+            with pytest.raises(FileLookupCancelled):
                 serve_static_with_byterange_support(request, "capture.txt", document_root=alias)
             assert not direct_opens
         else:
@@ -597,7 +597,7 @@ def test_favicons_allow_long_lived_shared_caching(tmp_path, validator, filename)
         headers={key.removeprefix("HTTP_").replace("_", "-"): value for key, value in headers.items()},
     )
     setattr(request, "archivebox_cache_policy", "private")
-    response = serve_static_with_byterange_support(request, f"favicon/{filename}", document_root=tmp_path, is_archive_replay=True)
+    response = serve_static_with_byterange_support(request, f"favicon/{filename}", document_root=tmp_path, is_snapshot_file=True)
     assert response.status_code == (304 if validator in ("etag", "modified") else 206 if validator == "range" else 200)
     assert response["Cache-Control"] == "public, max-age=31536000, s-maxage=31536000, immutable"
     if response.streaming:
@@ -607,7 +607,7 @@ def test_favicons_allow_long_lived_shared_caching(tmp_path, validator, filename)
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("mode", ["safe-subdomains-fullreplay", "safe-onedomain-nojsreplay"])
 @pytest.mark.parametrize("permissions", ["public", "unlisted", "private"])
-def test_favicon_cache_policy_survives_replay_and_middleware(snapshot, admin_user, mode, permissions):
+def test_favicon_cache_policy_survives_snapshot_and_middleware(snapshot, admin_user, mode, permissions):
     import hashlib
     import json
     from urllib.parse import urlsplit
@@ -647,7 +647,7 @@ def test_favicon_cache_policy_survives_replay_and_middleware(snapshot, admin_use
         admin = Client()
         admin.force_login(admin_user)
         grant = admin.get(
-            f"/admin/core/snapshot/replay-auth/?snapshot={snapshot.id}&next={url.path}",
+            f"/admin/core/snapshot/auth/?snapshot={snapshot.id}&next={url.path}",
             HTTP_HOST=get_admin_host(),
         )
         assert grant.status_code == 302
@@ -694,7 +694,7 @@ def test_svg_favicon_saved_with_ico_extension_uses_svg_content_type(tmp_path):
     content = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#f60"/></svg>'
     (tmp_path / "favicon.ico").write_bytes(content)
     request = RequestFactory().get("/favicon.ico")
-    response = serve_static_with_byterange_support(request, "favicon.ico", document_root=tmp_path, is_archive_replay=True)
+    response = serve_static_with_byterange_support(request, "favicon.ico", document_root=tmp_path, is_snapshot_file=True)
     assert response.status_code == 200
     assert response["Content-Type"] == "image/svg+xml; charset=utf-8"
     assert b"".join(streaming_content(response)) == content
@@ -825,7 +825,7 @@ def test_path_routed_directory_index_keeps_file_browsing_context(tmp_path: Path)
         "",
         document_root=tmp_path,
         show_indexes=True,
-        is_archive_replay=True,
+        is_snapshot_file=True,
     )
 
     html = response.content.decode()
@@ -838,7 +838,7 @@ def test_path_routed_directory_index_keeps_file_browsing_context(tmp_path: Path)
         "archivewebpage",
         document_root=tmp_path,
         show_indexes=True,
-        is_archive_replay=True,
+        is_snapshot_file=True,
     )
 
     nested_html = nested_response.content.decode()
@@ -1100,7 +1100,7 @@ def test_directory_index_has_filter_and_per_entry_downloads(tmp_path: Path):
         "",
         document_root=tmp_path,
         show_indexes=True,
-        is_archive_replay=True,
+        is_snapshot_file=True,
     )
     html = response.content.decode()
     assert 'aria-label="Filter files"' in html
@@ -1153,7 +1153,7 @@ def test_directory_zip_excludes_symlinks_outside_export_root(tmp_path: Path):
         "",
         document_root=root,
         show_indexes=True,
-        is_archive_replay=True,
+        is_snapshot_file=True,
     )
     assert response.status_code == 200
     with zipfile.ZipFile(io.BytesIO(b"".join(streaming_content(response)))) as archive:
@@ -1206,7 +1206,7 @@ def test_directory_zip_resolves_ancestors_per_directory_not_per_file(tmp_path):
     assert len(root_lookups) == 1, root_lookups
 
 
-def test_replay_resolves_existing_paths_without_repeated_ancestor_metadata(tmp_path):
+def test_snapshot_resolves_existing_paths_without_repeated_ancestor_metadata(tmp_path):
     import os
     import sys
 
@@ -1223,7 +1223,7 @@ def test_replay_resolves_existing_paths_without_repeated_ancestor_metadata(tmp_p
             lookups.append(Path(arg0))
 
     tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
-    sys.monitoring.use_tool_id(tool_id, "replay-existing-lookups")
+    sys.monitoring.use_tool_id(tool_id, "snapshot-existing-lookups")
     sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
     sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
     try:
@@ -1272,7 +1272,7 @@ def test_directory_previews_only_small_supported_files(tmp_path: Path):
         "",
         document_root=tmp_path,
         show_indexes=True,
-        is_archive_replay=True,
+        is_snapshot_file=True,
     )
     html = response.content.decode()
     assert 'data-url="small.txt?raw=1"' in html
@@ -1288,7 +1288,7 @@ def test_directory_index_reads_each_entry_metadata_once(tmp_path, relative):
     import sys
     from collections import Counter
 
-    from archivebox.misc.replay_open import scan_directory_entries
+    from archivebox.misc.file_lookup import scan_directory_entries
 
     root = tmp_path.resolve()
     listing = root / relative
@@ -1366,7 +1366,7 @@ def test_directory_index_resolves_document_root_once(tmp_path, linked_root):
             root_lookups.append(str(arg0))
 
     tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
-    sys.monitoring.use_tool_id(tool_id, "replay-root-lookups")
+    sys.monitoring.use_tool_id(tool_id, "snapshot-root-lookups")
     sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
     sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
     try:
@@ -1387,7 +1387,7 @@ def test_directory_index_resolves_document_root_once(tmp_path, linked_root):
 
 
 @pytest.mark.parametrize("missing_parent", [True, False])
-def test_missing_replay_path_does_not_resolve_ancestors(tmp_path, missing_parent):
+def test_missing_output_path_does_not_resolve_ancestors(tmp_path, missing_parent):
     import os
     import sys
 
@@ -1404,7 +1404,7 @@ def test_missing_replay_path_does_not_resolve_ancestors(tmp_path, missing_parent
             calls.append(Path(arg0))
 
     tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
-    sys.monitoring.use_tool_id(tool_id, "missing-replay-lookups")
+    sys.monitoring.use_tool_id(tool_id, "missing-snapshot-lookups")
     sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
     sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
     try:
@@ -1415,7 +1415,7 @@ def test_missing_replay_path_does_not_resolve_ancestors(tmp_path, missing_parent
         sys.monitoring.free_tool_id(tool_id)
     assert resolved == target
     # A missing component cannot contain a link. Rewalking known ancestors
-    # forces needless remote metadata requests for every replay 404.
+    # forces needless remote metadata requests for every snapshot 404.
     assert all(path != root and path.is_relative_to(root) for path in calls), calls
     assert len(calls) == (1 if missing_parent else 2), calls
 
@@ -1435,7 +1435,7 @@ def test_missing_plugin_saved_page_roots_do_not_resolve_ancestors(tmp_path):
                 calls.append((callee.__name__, path.relative_to(root).as_posix()))
 
     tool_id = next(tool for tool in range(6) if sys.monitoring.get_tool(tool) is None)
-    sys.monitoring.use_tool_id(tool_id, "replay-provider-lookups")
+    sys.monitoring.use_tool_id(tool_id, "snapshot-provider-lookups")
     sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, observe)
     sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
     try:
@@ -1449,7 +1449,7 @@ def test_missing_plugin_saved_page_roots_do_not_resolve_ancestors(tmp_path):
 
 
 @pytest.mark.parametrize("target_kind", ["inside", "outside", "missing"])
-def test_plugin_replay_root_symlinks_remain_contained(tmp_path, target_kind):
+def test_plugin_output_root_symlinks_remain_contained(tmp_path, target_kind):
     from archivebox.plugins.discovery import get_saved_page_roots
 
     root = tmp_path / "snapshot"
@@ -1484,7 +1484,7 @@ def test_directory_zip_head_keeps_headers_without_generating_zip(tmp_path, use_a
             "",
             document_root=root,
             show_indexes=True,
-            is_archive_replay=True,
+            is_snapshot_file=True,
         )
 
     async def collect_async(response):
@@ -1516,7 +1516,7 @@ def test_directory_zip_head_keeps_headers_without_generating_zip(tmp_path, use_a
     "mode",
     ["auto", "safe-subdomains-fullreplay", "safe-onedomain-nojsreplay", "unsafe-onedomain-noadmin", "danger-onedomain-fullreplay"],
 )
-def test_document_mode_keeps_replay_policy(snapshot, client, mode):
+def test_document_mode_keeps_snapshot_policy(snapshot, client, mode):
     from urllib.parse import urlsplit
     from archivebox.core.routes_util import build_snapshot_url
 

@@ -16,7 +16,7 @@ def _read_remote_output(path: Path, stop: int) -> bytes:
 
     from botocore.exceptions import ClientError
 
-    from archivebox.storage.replay import RemoteFileReader
+    from archivebox.storage.files import RemoteFileReader
 
     reader = RemoteFileReader(path)
     reader.stop = stop
@@ -726,7 +726,7 @@ class ArchiveBoxHost:
                     data = source.read_bytes()
             except FileNotFoundError:
                 # Remote collections can retain only a manifest locally. Read
-                # the indexed icon directly, since replay reserves /favicon.ico
+                # the indexed icon directly, since snapshot reserves /favicon.ico
                 # for ArchiveBox on older snapshot subdomains.
                 storage = archive_storage()
                 if storage.remote is None:
@@ -752,7 +752,7 @@ class ArchiveBoxHost:
 
         icons = {}
         # Only the full collection administrator can reuse a global list of
-        # replay URLs. Other viewers may still request a specific visible icon.
+        # snapshot URLs. Other viewers may still request a specific visible icon.
         fallbacks = fallbacks and request.user.is_active and request.user.is_staff and request.user.is_superuser
         # A viewer with a specific capture can use its own icon first.
         preferred = {str(snapshot): domain for domain, snapshot in (preferred or {}).items() if domain in domains[:30]}
@@ -770,7 +770,7 @@ class ArchiveBoxHost:
             # Single-icon viewers can use the same lazy URL as list rows.
             # Graph requests explicit alternatives for invisible or stale icons.
             if not fallbacks:
-                # Replay candidates can include captures outside this viewer's scope.
+                # Snapshot candidates can include captures outside this viewer's scope.
                 if url := domain_favicon_url(f"https://{domain}"):
                     icons[domain] = [url]
                 continue

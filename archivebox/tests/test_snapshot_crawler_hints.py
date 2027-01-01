@@ -1,4 +1,4 @@
-"""Crawler hints cover generated replay views without disabling downloads."""
+"""Crawler hints cover generated snapshot views without disabling downloads."""
 
 from archivebox.tests.conftest import set_machine_config
 from archivebox.tests import profile_stats
@@ -29,7 +29,7 @@ ASSISTANT_AGENTS = [
 
 
 @pytest.mark.django_db(transaction=True)
-def test_real_replay_crawler_hints_preserve_raw_outputs_and_zip_downloads(snapshot, live_server):
+def test_real_snapshot_crawler_hints_preserve_raw_outputs_and_zip_downloads(snapshot, live_server):
     set_machine_config(BASE_URL="http://archivebox.localhost", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.save(update_fields=["config"])
@@ -170,7 +170,7 @@ def test_real_replay_crawler_hints_preserve_raw_outputs_and_zip_downloads(snapsh
     ],
 )
 @pytest.mark.django_db
-def test_crawlers_are_refused_before_database_or_replay_work(client, user_agent):
+def test_crawlers_are_refused_before_database_or_snapshot_work(client, user_agent):
     import cProfile
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
@@ -185,7 +185,7 @@ def test_crawlers_are_refused_before_database_or_replay_work(client, user_agent)
     assert "User-Agent" in response["Vary"]
     assert len(queries) == 0, [query["sql"] for query in queries]
     calls = {name for (_filename, _line, name) in profile_stats(profile)}
-    assert calls.isdisjoint({"_build_snapshot_replay_response", "_resolve_archive_path", "resolve", "iter_visible_files"}), calls
+    assert calls.isdisjoint({"_build_snapshot_response", "_resolve_archive_path", "resolve", "iter_visible_files"}), calls
 
 
 @pytest.mark.django_db
@@ -330,7 +330,7 @@ def test_crawler_html_is_exact_saved_bytes_without_manifest_or_rewrite_work(
 )
 def test_manual_clients_keep_existing_derived_routes(client, user_agent):
     response = client.get("/missing/?download=zip", HTTP_HOST="snap-123456789abc.archivebox.localhost", HTTP_USER_AGENT=user_agent)
-    # Normal replay lookup still runs (missing snapshot); the crawler gate did not refuse it.
+    # Normal snapshot lookup still runs (missing snapshot); the crawler gate did not refuse it.
     assert response.status_code == 404
 
 

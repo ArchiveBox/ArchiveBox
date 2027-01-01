@@ -16,7 +16,7 @@ from archivebox.tests.conftest import resolve_abxpkg_binary_env, set_machine_con
 
 
 @pytest.fixture
-def replay_extension(browser_runtime, hermetic_lib_dir):
+def file_extension(browser_runtime, hermetic_lib_dir):
     resolve_abxpkg_binary_env(browser_runtime["lib_dir"], deps_from=Path(get_plugins_dir()) / "archivewebpage/config.json")
     source = next((browser_runtime["lib_dir"] / "chromewebstore/extensions").glob("*__archivewebpage"))
     # Copy the real installed vendor so a changed-asset request cannot modify
@@ -31,7 +31,7 @@ def replay_extension(browser_runtime, hermetic_lib_dir):
 @pytest.mark.parametrize("mode", ["safe-subdomains-fullreplay", "safe-onedomain-nojsreplay"])
 @pytest.mark.parametrize("permissions", ["public", "private"])
 @pytest.mark.parametrize("asset", ["sw.js", "sw-index.js", "ui.js"])
-def test_static_assets_revalidate_final_bytes_after_authorization(snapshot, admin_user, replay_extension, mode, permissions, asset):
+def test_static_assets_revalidate_final_bytes_after_authorization(snapshot, admin_user, file_extension, mode, permissions, asset):
     from abx_plugins.plugins.archivewebpage.staticfiles import serve_static_asset
 
     set_machine_config(SERVER_SECURITY_MODE=mode)
@@ -45,7 +45,7 @@ def test_static_assets_revalidate_final_bytes_after_authorization(snapshot, admi
         assert denied.status_code in (302, 403, 404)
         admin.force_login(admin_user)
         grant = admin.get(
-            f"/admin/core/snapshot/replay-auth/?snapshot={snapshot.pk}&next={route.path}",
+            f"/admin/core/snapshot/auth/?snapshot={snapshot.pk}&next={route.path}",
             HTTP_HOST=get_admin_host(),
         )
         assert grant.status_code == 302
@@ -60,7 +60,7 @@ def test_static_assets_revalidate_final_bytes_after_authorization(snapshot, admi
     if asset != "ui.js":
         original, _type, _headers = require(serve_static_asset(f"_static/{asset}", get_config()))
         assert hashlib.sha256(original).hexdigest() != hashlib.sha256(response.content).hexdigest()
-        # The shared origin must keep the worker within the snapshot replay directory.
+        # The shared origin must keep the worker within the snapshot viewing directory.
         assert response["Service-Worker-Allowed"] == ("./" if mode == "safe-onedomain-nojsreplay" else "/")
         assert "no-cache" in response["Cache-Control"]
     head = client.head(route.path, HTTP_HOST=route.netloc)
@@ -82,11 +82,11 @@ def test_static_assets_revalidate_final_bytes_after_authorization(snapshot, admi
         assert html.status_code == 200
         assert "ETag" not in html
         assert b"<replay-app-main>" in html.content
-        with (replay_extension / "ui.js").open("ab") as source:
-            source.write(b"\n// Updated installed replay UI.\n")
+        with (file_extension / "ui.js").open("ab") as source:
+            source.write(b"\n// Updated installed snapshot UI.\n")
         changed = client.get(route.path, HTTP_HOST=route.netloc, HTTP_IF_NONE_MATCH=etag)
         assert changed.status_code == 200
-        assert changed.content.endswith(b"// Updated installed replay UI.\n")
+        assert changed.content.endswith(b"// Updated installed snapshot UI.\n")
         assert changed["ETag"] == f'"{hashlib.sha256(changed.content).hexdigest()}"'
         assert changed["ETag"] != etag
 

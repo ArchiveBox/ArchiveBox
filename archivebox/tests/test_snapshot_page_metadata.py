@@ -1,4 +1,4 @@
-"""All served replay documents identify the source without changing saved files."""
+"""All served snapshot documents identify the source without changing saved files."""
 
 import hashlib
 import shutil
@@ -14,7 +14,7 @@ from archivebox.tests.conftest import WEB_TEST_HOST, set_machine_config
 
 
 @pytest.mark.django_db(transaction=True)
-def test_replay_documents_share_original_and_search_metadata(snapshot, client):
+def test_snapshot_documents_share_original_and_search_metadata(snapshot, client):
     set_machine_config(BASE_URL="http://archivebox.localhost", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.url = "https://example.com/article?a=1&b=%22yes%22"
     snapshot.permissions = "public"

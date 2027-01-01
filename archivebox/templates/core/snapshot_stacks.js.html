@@ -68,7 +68,7 @@ function initializeOutputStacks() {
     trayCards.addEventListener('pointerdown', restoreTrayThumbnails);
     trayCards.addEventListener('focusin', restoreTrayThumbnails);
     document.addEventListener('load', ({target}) => {
-        if (!(target instanceof HTMLIFrameElement) || !['main-frame', 'replay-preload'].includes(target.id)) return;
+        if (!(target instanceof HTMLIFrameElement) || !['main-frame', 'preview-preload'].includes(target.id)) return;
         const source = target.getAttribute('src');
         if (!source || source === 'about:blank') return;
         loadedViewers.add(target);

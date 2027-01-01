@@ -15,7 +15,7 @@ from .conftest import localhost_session
 
 
 @pytest.mark.django_db(transaction=True)
-def test_redirected_image_replays_in_article_card_and_full_view(snapshot, live_server, browser_runtime, tmp_path):
+def test_redirected_image_loads_in_article_card_and_full_view(snapshot, live_server, browser_runtime, tmp_path):
     from archivebox.core.models import ArchiveResult
 
     fixture = Path(__file__).parent / "fixtures/redirected-image"
@@ -103,7 +103,7 @@ def test_redirected_image_replays_in_article_card_and_full_view(snapshot, live_s
 
 
 @pytest.mark.django_db(transaction=True)
-def test_redirected_image_replays_with_empty_local_cache(snapshot, client, settings, tmp_path):
+def test_redirected_image_loads_with_empty_local_cache(snapshot, client, settings, tmp_path):
     from archivebox.config.constants import CONSTANTS
     from django.core.files.storage import storages
     from archivebox.core.routes_util import get_snapshot_host

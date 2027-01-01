@@ -278,7 +278,7 @@ def test_add_archivewebpage_installs_required_chrome_dependency(initialized_arch
                 "output_files",
             ),
         )
-        # Read the environment that replay sees, including shared values.
+        # Read the environment that snapshot sees, including shared values.
         process_rows = [
             (process.process_type, process.status, process.exit_code, process.cmd, process.env)
             for process in Process.objects.order_by("process_type", "created_at").only(

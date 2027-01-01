@@ -19,12 +19,11 @@ from django.templatetags.static import static
 from django.utils import timezone
 
 from archivebox.api.models import APIToken
-from archivebox.core.replay_admission import ReplayAdmission
+from archivebox.core.http_admission import HTTPAdmission
 from archivebox.core.routes_util import get_admin_base_url, get_api_base_url
 from archivebox.crawls.models import Crawl
 from archivebox.personas.models import Persona
-from archivebox.tests.test_replay_phase_timing import exchange, replay_scope
-from archivebox.workers.request_activity import request_stats
+from archivebox.tests.test_snapshot_timing import exchange, snapshot_scope
 from archivebox.workers.resource_admission import ResourceAdmission
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -49,10 +48,10 @@ def test_idle_http_requests_are_not_evidence_of_cpu_overload(snapshot, monkeypat
     monkeypatch.setattr(admission, "resource_pressure", lambda: None)
     monkeypatch.setattr(admission, "http_memory_headroom", lambda **_kwargs: 3 * 1024**3)
     monkeypatch.setattr(resources, "resource_admission", admission)
-    scope = replay_scope(snapshot)
+    scope = snapshot_scope(snapshot)
 
     async def run():
-        app = ReplayAdmission(ASGIHandler())
+        app = HTTPAdmission(ASGIHandler())
         assert require(app.resource_sample)["pressure"] is None, app.resource_sample
         assert app.max_active is None
         # These are real ASGI requests waiting for client bodies, not CPU work.
@@ -86,7 +85,7 @@ def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(sna
     from archivebox.core.asgi import ArchiveBoxASGIHandler
 
     scope = {
-        **replay_scope(snapshot),
+        **snapshot_scope(snapshot),
         "scheme": "http",
         "path": "/",
         "raw_path": b"/",
@@ -105,7 +104,7 @@ def test_buffered_redirect_releases_its_slot_before_the_client_can_follow_it(sna
             finally:
                 request_context.reset(token)
 
-        app = ReplayAdmission(with_request_context, max_active=2)
+        app = HTTPAdmission(with_request_context, max_active=2)
         app.max_active = initial_limit
         loop = asyncio.get_running_loop()
         entered_request = asyncio.Event()
@@ -174,7 +173,7 @@ def test_fixed_public_page_sends_last_chunk_after_releasing_its_slot(snapshot, i
 
     from archivebox.core.asgi import ArchiveBoxASGIHandler
     from archivebox.core.models import Snapshot
-    from archivebox.core.replay_admission import MAX_DEFERRED_RESPONSE_BYTES
+    from archivebox.core.http_admission import MAX_DEFERRED_RESPONSE_BYTES
 
     snapshot.url = "https://archivebox.io/screenshots/"
     snapshot.title = "ArchiveBox Screenshots"
@@ -192,7 +191,7 @@ def test_fixed_public_page_sends_last_chunk_after_releasing_its_slot(snapshot, i
         )
     path = "/public/"
     scope = {
-        **replay_scope(snapshot),
+        **snapshot_scope(snapshot),
         "path": path,
         "raw_path": path.encode(),
         "query_string": b"",
@@ -200,7 +199,7 @@ def test_fixed_public_page_sends_last_chunk_after_releasing_its_slot(snapshot, i
     }
 
     async def run():
-        app = ReplayAdmission(request_stats.observe(ArchiveBoxASGIHandler()), max_active=2)
+        app = HTTPAdmission(ArchiveBoxASGIHandler(), max_active=2)
         loop = asyncio.get_running_loop()
         cleanup = asyncio.Event()
         finish_cleanup = Event()
@@ -293,8 +292,8 @@ def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, i
             if message["type"] == "http.response.start":
                 app.max_active = 2
 
-        handler = _after_response_message(request_stats.observe(ArchiveBoxASGIHandler()), after_headers)
-        app = ReplayAdmission(handler, max_active=2)
+        handler = _after_response_message(ArchiveBoxASGIHandler(), after_headers)
+        app = HTTPAdmission(handler, max_active=2)
         app.max_active = initial_limit
         loop = asyncio.get_running_loop()
         entered_cleanup = asyncio.Event()
@@ -340,20 +339,20 @@ def test_search_results_stream_stays_open_until_its_slot_is_released(snapshot, i
         asyncio.run(run())
 
 
-def test_deferred_replay_headers_still_time_out_during_cleanup(snapshot, initialized_archive, monkeypatch):
+def test_deferred_snapshot_headers_still_time_out_during_cleanup(snapshot, initialized_archive, monkeypatch):
     from threading import Event
 
     from django.core.signals import request_finished
 
     from archivebox.core.asgi import ArchiveBoxASGIHandler
 
-    monkeypatch.setattr("archivebox.core.replay_admission._REPLAY_PREHEADER_TIMEOUT_SECONDS", 1.0)
-    scope = replay_scope(snapshot)
+    monkeypatch.setattr("archivebox.core.snapshot_timing._SNAPSHOT_PREHEADER_TIMEOUT_SECONDS", 1.0)
+    scope = snapshot_scope(snapshot)
     path = scope["path"].removesuffix("payload.txt") + "index.html"
     scope.update(path=path, raw_path=path.encode(), query_string=b"")
 
     async def run():
-        app = ReplayAdmission(request_stats.observe(ArchiveBoxASGIHandler()), max_active=2)
+        app = HTTPAdmission(ArchiveBoxASGIHandler(), max_active=2)
         loop = asyncio.get_running_loop()
         entered_cleanup = asyncio.Event()
         finish_cleanup = Event()
@@ -382,10 +381,10 @@ def test_deferred_replay_headers_still_time_out_during_cleanup(snapshot, initial
 
 
 def _outside_timeout_boundary(records):
-    messages = [record.getMessage() for record in records if record.getMessage().startswith("Replay preheader timeout")]
+    messages = [record.getMessage() for record in records if record.getMessage().startswith("Snapshot preheader timeout")]
     assert len(messages) == 1
     match = re.fullmatch(
-        r"Replay preheader timeout outside a measured operation: stage=([a-z_]+) admission_to_replay_ms=([0-9.]+) callback_late_ms=([0-9.]+) pid=([0-9]+)"
+        r"Snapshot preheader timeout outside a measured operation: stage=([a-z_]+) admission_to_snapshot_ms=([0-9.]+) callback_late_ms=([0-9.]+) pid=([0-9]+)"
         r" admit_to_schedule_ms=([0-9.]+) admit_to_arm_ms=([0-9.]+)",
         messages[0],
     )
@@ -394,8 +393,8 @@ def _outside_timeout_boundary(records):
     return match[1], float(match[2]), float(match[3]), float(match[6])
 
 
-@pytest.mark.parametrize("hold", ["replay_preheaders", "built_no_headers", "late_classification", "result_metadata"])
-def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized_archive, monkeypatch, hold):
+@pytest.mark.parametrize("hold", ["snapshot_preheaders", "built_no_headers", "late_classification", "result_metadata"])
+def test_preheader_timeout_reports_reached_snapshot_boundary(snapshot, initialized_archive, monkeypatch, hold):
     from threading import Event
 
     from django.core.signals import request_started
@@ -403,9 +402,9 @@ def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized
     from archivebox.core import views
     from archivebox.core.asgi import ArchiveBoxASGIHandler
 
-    monkeypatch.setattr("archivebox.core.replay_admission._REPLAY_PREHEADER_TIMEOUT_SECONDS", 1.0)
-    scope = replay_scope(snapshot)
-    original_build = views._build_snapshot_replay_response
+    monkeypatch.setattr("archivebox.core.snapshot_timing._SNAPSHOT_PREHEADER_TIMEOUT_SECONDS", 1.0)
+    scope = snapshot_scope(snapshot)
+    original_build = views._build_snapshot_response
     original_metadata = views._resolve_archiveresult_relpath
 
     async def run():
@@ -439,10 +438,10 @@ def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized
         if hold == "result_metadata":
             monkeypatch.setattr(views, "_resolve_archiveresult_relpath", hold_result_metadata)
         elif hold != "built_no_headers":
-            monkeypatch.setattr(views, "_build_snapshot_replay_response", hold_during_build)
+            monkeypatch.setattr(views, "_build_snapshot_response", hold_during_build)
         if hold == "late_classification":
             request_started.connect(hold_before_classification, sender=Handler)
-        app = ReplayAdmission(request_stats.observe(Handler()), max_active=2)
+        app = HTTPAdmission(Handler(), max_active=2)
         client = ApplicationCommunicator(app, scope)
         with TestCase().assertLogs("uvicorn.error", level=logging.INFO) as logs:
             try:
@@ -451,7 +450,7 @@ def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized
                     await asyncio.wait_for(classification_waiting.wait(), 5)
                     # The deadline clock is already running but not yet armed.
                     # Schedule one release after it has expired, with the actual
-                    # request still blocked before replay classification.
+                    # request still blocked before snapshot classification.
                     elapsed = asyncio.Event()
                     loop.call_later(1.05, elapsed.set)
                     await asyncio.wait_for(elapsed.wait(), 2)
@@ -468,13 +467,13 @@ def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized
                 request_started.disconnect(hold_before_classification, sender=Handler)
                 await client.wait(timeout=5)
         if hold == "result_metadata":
-            timeouts = [record.getMessage() for record in logs.records if record.getMessage().startswith("Replay preheader timeout")]
+            timeouts = [record.getMessage() for record in logs.records if record.getMessage().startswith("Snapshot preheader timeout")]
             assert len(timeouts) == 1
-            assert timeouts[0].startswith("Replay preheader timeout during replay_result_metadata after ")
+            assert timeouts[0].startswith("Snapshot preheader timeout during snapshot_result_metadata after ")
             assert not any("private-marker" in record.getMessage() for record in logs.records)
         else:
             stage, classification_ms, callback_late_ms, armed_ms = _outside_timeout_boundary(logs.records)
-            assert stage == ("built_no_headers" if hold == "built_no_headers" else "replay_preheaders")
+            assert stage == ("built_no_headers" if hold == "built_no_headers" else "snapshot_preheaders")
             assert (classification_ms >= 1000) == (hold == "late_classification")
             assert (armed_ms >= 1000) == (hold == "late_classification")
             assert callback_late_ms >= 0
@@ -483,11 +482,11 @@ def test_preheader_timeout_reports_reached_replay_boundary(snapshot, initialized
     asyncio.run(run())
 
 
-def test_replay_uses_every_unreserved_request_slot(snapshot):
-    scope = replay_scope(snapshot)
+def test_snapshot_uses_every_unreserved_request_slot(snapshot):
+    scope = snapshot_scope(snapshot)
 
     async def run():
-        app = ReplayAdmission(ASGIHandler(), max_active=5)
+        app = HTTPAdmission(ASGIHandler(), max_active=5)
         occupied = [ApplicationCommunicator(app, scope) for _ in range(3)]
         try:
             for client in occupied:
@@ -496,7 +495,7 @@ def test_replay_uses_every_unreserved_request_slot(snapshot):
             assert app.active == 3
             # Hold real requests awaiting their bodies, then repeatedly use the
             # remaining slot. A capacity budget must not randomly reject work
-            # while that slot is free, regardless of the replay URL's host.
+            # while that slot is free, regardless of the snapshot URL's host.
             for _ in range(32):
                 response = await exchange(app, scope)
                 assert response[0]["status"] == 200
@@ -509,13 +508,13 @@ def test_replay_uses_every_unreserved_request_slot(snapshot):
     asyncio.run(run())
 
 
-def test_cached_public_assets_remain_available_during_slow_replay(snapshot):
-    scope = replay_scope(snapshot)
+def test_cached_public_assets_remain_available_during_slow_snapshot(snapshot):
+    scope = snapshot_scope(snapshot)
     asset_path = static("admin.css")
     asset = {**scope, "path": asset_path, "raw_path": asset_path.encode(), "query_string": b""}
 
     async def run():
-        app = ReplayAdmission(ASGIHandler(), max_active=1)
+        app = HTTPAdmission(ASGIHandler(), max_active=1)
         original = await exchange(app, asset)
         assert original[0]["status"] == 200
         original_body = b"".join(message.get("body", b"") for message in original)
@@ -541,7 +540,7 @@ def test_cached_public_assets_remain_available_during_slow_replay(snapshot):
             assert gzip.decompress(b"".join(message.get("body", b"") for message in response)) == original_body
             bot = {**asset, "headers": [*asset["headers"], (b"user-agent", b"GPTBot/1.0")]}
             assert (await exchange(app, bot))[0]["status"] == 403
-            assert app.active == 1 and app.active_static == app.waiting_static == 0
+            assert app.active == 1 and app.application.active_static == app.application.waiting_static == 0
             # Query, range and archive output requests use ordinary
             # admission, not the installed UI asset lane.
             for changed in (
@@ -586,14 +585,14 @@ def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(
 
     admin_base = get_admin_base_url()
     session_cookie = admin_client.cookies[settings.SESSION_COOKIE_NAME].value
-    scope = replay_scope(snapshot)
+    scope = snapshot_scope(snapshot)
     css_path = static("admin/css/login.css")
     js_path = static("setup_wizard.js")
     css = {**scope, "path": css_path, "raw_path": css_path.encode(), "query_string": b""}
     script = {**css, "path": js_path, "raw_path": js_path.encode()}
 
     async def run():
-        app = ReplayAdmission(ASGIHandler(), max_active=2)
+        app = HTTPAdmission(ASGIHandler(), max_active=2)
         resources = ResourceAdmission()
         resources.http_limit(1, 0)
         app.resource_sample = {**require(resources.http_sample), "memory_headroom_bytes": 0, "pressure_percent": {}, "_io_stalled": False}
@@ -620,7 +619,7 @@ def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(
                 personas = await admin.get("/admin/personas/persona/")
                 assert personas.status_code == 200
                 assert "personas/persona/add/" in personas.text.lower()
-                assert app.active == 0 and app.active_static == 1
+                assert app.active == 0 and app.application.active_static == 1
                 js = await exchange(app, script)
                 assert js[0]["status"] == 200
                 assert b"archivebox-setup-wizard" in b"".join(response.get("body", b"") for response in js)
@@ -650,7 +649,7 @@ def test_cold_installed_assets_leave_the_ordinary_slot_free_at_the_ram_reserve(
             await asyncio.wait_for(delivering_stylesheet, 5)
 
         assert (await outgoing.get())["status"] == 200
-        assert app.active == app.active_static == app.waiting_static == 0
+        assert app.active == app.application.active_static == app.application.waiting_static == 0
         assert not app.application.responses
 
     with override_settings(CUSTOM_TEMPLATES_ENABLED=custom_templates, STATICFILES_DIRS=static_dirs):
@@ -695,7 +694,7 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
     monkeypatch.setattr(admission, "cgroup_paths", lambda: [leaf])
     monkeypatch.setattr(Path, "read_text", sample_file)
     monkeypatch.setattr(admission, "observe_http_cpu", lambda *_: None)
-    # Replay the same rolling pressure after either an idle interval or
+    # Snapshot the same rolling pressure after either an idle interval or
     # 12% full-stall time. Only the latter should keep cold assets gated.
     psi.write_text("full avg10=13.08 total=1000000\n")
     assert admission.http_limit(2, 0) == 2
@@ -727,10 +726,10 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
     session_name = settings.SESSION_COOKIE_NAME
     session_cookie = admin_client.cookies[session_name].value
     css_path = static("setup_wizard.css")
-    css = {**replay_scope(snapshot), "path": css_path, "raw_path": css_path.encode(), "query_string": b""}
+    css = {**snapshot_scope(snapshot), "path": css_path, "raw_path": css_path.encode(), "query_string": b""}
 
     async def run():
-        app = ReplayAdmission(ASGIHandler(), max_active=2)
+        app = HTTPAdmission(ASGIHandler(), max_active=2)
         app.resource_sample = admission.http_sample
         start, end = asyncio.Event(), asyncio.Event()
         requests = asyncio.Queue()
@@ -752,12 +751,12 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
             ) as admin:
                 page = await admin.get("/add/")
                 if current_io_stall_us:
-                    assert app.active == 1 and app.active_static == 0
+                    assert app.active == 1 and app.application.active_static == 0
                     assert page.status_code == 429
                 else:
                     assert page.status_code == 200
                     assert b"Upload" in page.content
-                    assert app.active == 0 and app.active_static == 1
+                    assert app.active == 0 and app.application.active_static == 1
         finally:
             end.set()
             await asyncio.wait_for(css_response, 5)
@@ -766,11 +765,11 @@ def test_static_admission_distinguishes_recovered_and_live_storage_stalls(
 
 
 @pytest.mark.parametrize("ending", ["disconnect", "cancel", "complete"])
-def test_replay_overload_rejects_at_capacity_and_releases_slots(snapshot, ending):
-    scope = replay_scope(snapshot)
+def test_snapshot_overload_rejects_at_capacity_and_releases_slots(snapshot, ending):
+    scope = snapshot_scope(snapshot)
 
     async def run():
-        app = ReplayAdmission(ASGIHandler(), max_active=1)
+        app = HTTPAdmission(ASGIHandler(), max_active=1)
         occupied = ApplicationCommunicator(app, scope)
         assert not occupied.future.done()
         await asyncio.sleep(0)
@@ -797,7 +796,7 @@ def test_replay_overload_rejects_at_capacity_and_releases_slots(snapshot, ending
         assert app.active == 0
         restored = await exchange(app, scope)
         assert restored[0]["status"] == 200
-        assert b"".join(message.get("body", b"") for message in restored) == b"real replay bytes"
+        assert b"".join(message.get("body", b"") for message in restored) == b"real output bytes"
         assert app.active == 0
         health_scope = {**scope, "path": "/health/", "raw_path": b"/health/", "query_string": b""}
         assert (await exchange(app, health_scope))[0]["status"] == 200
@@ -805,14 +804,14 @@ def test_replay_overload_rejects_at_capacity_and_releases_slots(snapshot, ending
     asyncio.run(run())
 
 
-def test_overload_reports_real_activity_and_cached_capacity_without_measurement(snapshot, caplog):
+def test_overload_reports_cached_capacity_without_measurement(snapshot, caplog):
     caplog.set_level(logging.INFO, logger="uvicorn.error")
-    scope = replay_scope(snapshot)
+    scope = snapshot_scope(snapshot)
     resources = ResourceAdmission()
     limit = resources.http_limit(1, 0)
 
     async def run():
-        app = ReplayAdmission(request_stats.observe(ASGIHandler()), max_active=4)
+        app = HTTPAdmission(ASGIHandler(), max_active=4)
         app.resource_sample = resources.http_sample
         occupied = [
             ApplicationCommunicator(app, {**scope, "path": path}) for path in ("/admin/core/snapshot/", "/api/v1/core/snapshots", "/add/")
@@ -838,8 +837,6 @@ def test_overload_reports_real_activity_and_cached_capacity_without_measurement(
             assert response[0]["status"] == 429
             assert data["active"] == 3 and data["limit"] == 4 and data["ordinary_limit"] == 3
             assert "reserved" in data["detail"]
-            assert data["active_requests"] == {"admin": 1, "api": 1, "other": 1}
-            assert data["request_stages"] == {"pending": 3}
             assert data["recent"]["received"] == 4 and data["recent"]["rejected"] == 1
             assert data["recent"]["rejected_percent"] == 25
             assert data["resources"]["limit"] == limit
@@ -881,11 +878,11 @@ def test_overload_reports_real_activity_and_cached_capacity_without_measurement(
         logger.propagate = propagates
 
 
-def test_replay_slot_stays_taken_until_the_real_file_stream_closes(snapshot):
-    scope = replay_scope(snapshot)
+def test_snapshot_slot_stays_taken_until_the_real_file_stream_closes(snapshot):
+    scope = snapshot_scope(snapshot)
 
     async def run():
-        app = ReplayAdmission(ASGIHandler(), max_active=1)
+        app = HTTPAdmission(ASGIHandler(), max_active=1)
         incoming = asyncio.Queue()
         sending, finish = asyncio.Event(), asyncio.Event()
 
@@ -915,18 +912,18 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
     from django.core.signals import request_finished
 
     from archivebox.core.asgi import ArchiveBoxASGIHandler
-    from archivebox.core.replay_admission import MAX_DEFERRED_RESPONSE_BYTES
+    from archivebox.core.http_admission import MAX_DEFERRED_RESPONSE_BYTES
 
     snapshot.url = "https://archivebox.io/screenshots/"
     snapshot.save(update_fields=["url"])
-    scope = replay_scope(snapshot)
+    scope = snapshot_scope(snapshot)
     size = 8 if bounded else MAX_DEFERRED_RESPONSE_BYTES + 1
-    data = b"real replay bytes" * (size // 17 + 2)
+    data = b"real output bytes" * (size // 17 + 2)
     (snapshot.output_dir / "payload.txt").write_bytes(data)
     scope["headers"].append((b"range", f"bytes=0-{size - 1}".encode()))
 
     async def run():
-        app = ReplayAdmission(request_stats.observe(ArchiveBoxASGIHandler()), max_active=occupied + 2)
+        app = HTTPAdmission(ArchiveBoxASGIHandler(), max_active=occupied + 2)
         # Reproduce a busy worker with a single remaining ordinary slot.
         siblings = [ApplicationCommunicator(app, scope) for _ in range(occupied)]
         for sibling in siblings:
@@ -978,7 +975,7 @@ def test_real_range_delivery_respects_the_response_completion_bound(snapshot, in
 @pytest.mark.parametrize("initial_limit", (2, None))
 @pytest.mark.parametrize(
     ("source", "blocks"),
-    [(source, blocks) for source in ("replay", "importer_log", "crawl_file") for blocks in (0, 2)]
+    [(source, blocks) for source in ("snapshot", "importer_log", "crawl_file") for blocks in (0, 2)]
     + [("importer_icon", 0), ("importer_guide", 0)],
 )
 def test_full_file_sends_last_chunk_after_releasing_its_slot(
@@ -995,11 +992,11 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(
     from django.core.signals import request_finished
 
     from archivebox.core.asgi import ArchiveBoxASGIHandler
-    from archivebox.core.replay_admission import MAX_DEFERRED_RESPONSE_BYTES
+    from archivebox.core.http_admission import MAX_DEFERRED_RESPONSE_BYTES
 
-    scope = replay_scope(snapshot)
+    scope = snapshot_scope(snapshot)
     prefix_bytes = blocks * MAX_DEFERRED_RESPONSE_BYTES
-    pattern = b"saved replay bytes"
+    pattern = b"saved snapshot bytes"
     size = prefix_bytes + len(pattern)
     data = (pattern * (size // len(pattern) + 1))[:size]
     if source == "importer_log":
@@ -1087,8 +1084,8 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(
                 if remaining_prefix == 0:
                     app.max_active = 2
 
-        handler = _after_response_message(request_stats.observe(ArchiveBoxASGIHandler()), after_prefix)
-        app = ReplayAdmission(handler, max_active=2)
+        handler = _after_response_message(ArchiveBoxASGIHandler(), after_prefix)
+        app = HTTPAdmission(handler, max_active=2)
         app.max_active = initial_limit
         loop = asyncio.get_running_loop()
         cleanup = asyncio.Event()
@@ -1137,11 +1134,10 @@ def test_full_file_sends_last_chunk_after_releasing_its_slot(
     asyncio.run(run())
 
 
-def test_private_fixed_replay_disconnects_during_deferred_delivery(snapshot, initialized_archive, admin_user, client):
+def test_private_fixed_snapshot_disconnects_during_deferred_delivery(snapshot, initialized_archive, admin_user, client):
     from archivebox.core.asgi import ArchiveBoxASGIHandler
-    from archivebox.workers.request_activity import request_stats
 
-    scope = replay_scope(snapshot)
+    scope = snapshot_scope(snapshot)
     snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
     snapshot.save(update_fields=["config"])
     data = (snapshot.output_dir / "payload.txt").read_bytes()
@@ -1150,7 +1146,7 @@ def test_private_fixed_replay_disconnects_during_deferred_delivery(snapshot, ini
     authenticated = {**scope, "headers": [*scope["headers"], (b"cookie", f"{settings.SESSION_COOKIE_NAME}={session}".encode())]}
 
     async def run():
-        app = ReplayAdmission(request_stats.observe(ArchiveBoxASGIHandler()), max_active=2)
+        app = HTTPAdmission(ArchiveBoxASGIHandler(), max_active=2)
         incoming = asyncio.Queue()
         sending, release = asyncio.Event(), asyncio.Event()
         messages = []
@@ -1167,7 +1163,7 @@ def test_private_fixed_replay_disconnects_during_deferred_delivery(snapshot, ini
             await asyncio.wait_for(sending.wait(), 5)
             assert messages[0]["status"] == 200
             assert {name.lower(): value for name, value in messages[0]["headers"]}[b"content-length"] == str(len(data)).encode()
-            assert app.active == sum(request_stats.counts().values()) == 0
+            assert app.active == 0 and not app.pending
 
             # The last bytes are already buffered. A stalled client must not
             # hold admission or make its authorized response reusable by others.
@@ -1183,21 +1179,21 @@ def test_private_fixed_replay_disconnects_during_deferred_delivery(snapshot, ini
                 await task
 
         assert [message["type"] for message in messages] == ["http.response.start"]
-        assert app.active == sum(request_stats.counts().values()) == 0
+        assert app.active == 0 and not app.pending
 
     asyncio.run(run())
 
 
-def test_authenticated_save_and_persona_lookup_are_admitted_during_replay_pressure(snapshot, admin_user, recursive_test_site):
+def test_authenticated_save_and_persona_lookup_are_admitted_during_snapshot_pressure(snapshot, admin_user, recursive_test_site):
     token = APIToken.objects.create(created_by=admin_user)
     wrong_token = APIToken.objects.create(created_by=admin_user, expires=timezone.now() - timedelta(seconds=1))
-    ordinary = replay_scope(snapshot)
+    ordinary = snapshot_scope(snapshot)
     api = urlsplit(get_api_base_url())
     url = recursive_test_site["root_url"]
     headers = {"Authorization": f"Bearer {token.token}"}
 
     async def run():
-        app = ReplayAdmission(ASGIHandler(), max_active=3)
+        app = HTTPAdmission(ASGIHandler(), max_active=3)
         occupied = [ApplicationCommunicator(app, ordinary) for _ in range(2)]
         try:
             for client in occupied:
@@ -1242,7 +1238,7 @@ def test_browser_save_reserve_preserves_csrf_and_stays_bounded(snapshot, admin_c
 
     Persona.get_or_create_default()
 
-    ordinary = replay_scope(snapshot)
+    ordinary = snapshot_scope(snapshot)
     admin_base = get_admin_base_url()
     api_base = get_api_base_url()
     session_cookie = admin_client.cookies[settings.SESSION_COOKIE_NAME].value
@@ -1250,7 +1246,7 @@ def test_browser_save_reserve_preserves_csrf_and_stays_bounded(snapshot, admin_c
     url = recursive_test_site["root_url"]
 
     async def run():
-        app = ReplayAdmission(ASGIHandler(), max_active=1)
+        app = HTTPAdmission(ASGIHandler(), max_active=1)
         occupied = ApplicationCommunicator(app, ordinary)
         assert not occupied.future.done()
         await asyncio.sleep(0)
@@ -1293,7 +1289,7 @@ def test_browser_save_reserve_preserves_csrf_and_stays_bounded(snapshot, admin_c
                     await asyncio.wait_for(reserved, 5)
                 assert app.active == 1
 
-                # The reserve is reusable, even with the original replay still
+                # The reserve is reusable, even with the original snapshot still
                 # holding its slot. Supply a real Django CSRF cookie and token.
                 admin.cookies.set(settings.CSRF_COOKIE_NAME, csrf)
                 saved = await admin.post("/add/", data={**_csrf_test_add_data(url), "csrfmiddlewaretoken": csrf})
@@ -1308,23 +1304,22 @@ def test_browser_save_reserve_preserves_csrf_and_stays_bounded(snapshot, admin_c
 
 
 @pytest.mark.parametrize("disconnect", [False, True])
-def test_overload_distinguishes_replay_disconnect_cleanup_from_streaming(snapshot, initialized_archive, caplog, disconnect):
+def test_overload_holds_request_slot_through_stream_and_disconnect_cleanup(snapshot, initialized_archive, caplog, disconnect):
     from threading import Event
 
     import psutil
     from django.core.signals import request_finished
 
     from archivebox.core.asgi import ArchiveBoxASGIHandler
-    from archivebox.workers.request_activity import request_stats
 
-    scope = replay_scope(snapshot)
-    payload = b"real replay bytes" * 8192
+    scope = snapshot_scope(snapshot)
+    payload = b"real output bytes" * 8192
     payload_file = (snapshot.output_dir / "payload.txt").resolve()
     payload_file.write_bytes(payload)
     wants_json = {**scope, "headers": [*scope["headers"], (b"accept", b"application/json")]}
 
     async def run():
-        app = ReplayAdmission(request_stats.observe(ArchiveBoxASGIHandler()), max_active=2)
+        app = HTTPAdmission(ArchiveBoxASGIHandler(), max_active=2)
         loop = asyncio.get_running_loop()
         sending, cleanup_entered, release_send = asyncio.Event(), asyncio.Event(), asyncio.Event()
         release_cleanup = Event()
@@ -1354,23 +1349,15 @@ def test_overload_distinguishes_replay_disconnect_cleanup_from_streaming(snapsho
                 await asyncio.wait_for(cleanup_entered.wait(), 5)
                 assert str(payload_file) not in {entry.path for entry in process.open_files()}
             assert app.active == 1
-            assert request_stats.counts()["snapshot_replay.body_started"] == 1
+            assert not app.pending
 
             rejected = await exchange(app, wants_json)
             assert rejected[0]["status"] == 429
             data = json.loads(rejected[-1]["body"])
-            assert data["request_stages"] == {"body_started": 1}
-            assert "replay_disconnect_cleanup" not in data
+            assert data["active"] == 1 and data["limit"] == 2
             records = [record for record in caplog.records if record.getMessage().startswith("HTTP request rejected:")]
             assert len(records) == 1
             assert "never-log" not in records[0].getMessage() and "payload.txt" not in records[0].getMessage()
-            assert "replay_disconnect_cleanup=" in records[0].getMessage()
-            observation = records[0].args[-2]
-            assert observation["count"] == int(disconnect)
-            if disconnect:
-                assert 0 <= observation["oldest_sample_ms"] <= 5000
-            else:
-                assert observation["oldest_sample_ms"] is None
         finally:
             release_send.set()
             release_cleanup.set()
@@ -1379,8 +1366,7 @@ def test_overload_distinguishes_replay_disconnect_cleanup_from_streaming(snapsho
             finally:
                 request_finished.disconnect(hold_response_cleanup, sender=ArchiveBoxASGIHandler)
 
-        assert app.active == 0
-        assert sum(request_stats.counts().values()) == 0
+        assert app.active == 0 and not app.pending
         assert b"".join(message.get("body", b"") for message in outputs) == (b"" if disconnect else payload)
         completed = await exchange(app, scope)
         assert completed[0]["status"] == 200
@@ -1400,94 +1386,17 @@ def test_overload_distinguishes_replay_disconnect_cleanup_from_streaming(snapsho
         logger.propagate = propagates
 
 
-@pytest.mark.parametrize("shape", ("raw_output", "detail", "domain_lookup"))
-def test_overload_logs_pending_replay_shape_and_age_before_headers(snapshot, initialized_archive, caplog, shape):
-    from threading import Event, getprofile, setprofile
-
-    from archivebox.core.asgi import ArchiveBoxASGIHandler
-    from archivebox.core.routes_util import get_web_base_url
-    from archivebox.core.views import SnapshotPathView, _resolve_archiveresult_relpath
-
-    caplog.set_level(logging.INFO, logger="uvicorn.error")
-    scope = replay_scope(snapshot)
-    blocked = _resolve_archiveresult_relpath
-    if shape in {"detail", "domain_lookup"}:
-        path = "/" + snapshot.url_path
-        if shape == "domain_lookup":
-            path = path.rsplit("/", 1)[0]
-        scope = {
-            **scope,
-            "path": path,
-            "raw_path": path.encode(),
-            "headers": [(b"host", urlsplit(get_web_base_url()).netloc.encode())],
-        }
-        blocked = SnapshotPathView.get
-    releases_view = Event()
-
-    async def run():
-        loop = asyncio.get_running_loop()
-        entered_view = asyncio.Event()
-
-        def hold_replay(frame, event, _arg):
-            if event == "call" and frame.f_code is blocked.__code__:
-                loop.call_soon_threadsafe(entered_view.set)
-                assert releases_view.wait(5)
-
-        profile = getprofile()
-        setprofile(hold_replay)
-        occupied = None
-        try:
-            app = ReplayAdmission(request_stats.observe(ArchiveBoxASGIHandler()), max_active=2)
-            occupied = ApplicationCommunicator(app, scope)
-            assert not occupied.future.done()
-            await occupied.send_input({"type": "http.request", "body": b"", "more_body": False})
-            await asyncio.wait_for(entered_view.wait(), 5)
-            assert occupied.output_queue.empty()
-            rejected = await exchange(app, {**scope, "headers": [*scope["headers"], (b"accept", b"application/json")]})
-            assert rejected[0]["status"] == 429
-            assert "pending_replays" not in json.loads(rejected[-1]["body"])
-            records = [record for record in caplog.records if record.getMessage().startswith("HTTP request rejected:")]
-            assert len(records) == 1
-            assert "never-log" not in records[0].getMessage()
-            assert "payload.txt" not in records[0].getMessage()
-            assert str(snapshot.pk) not in records[0].getMessage()
-            assert "pending_replays=" in records[0].getMessage()
-            rows = records[0].args[-1]
-            assert len(rows) == 1
-            assert rows[0]["shape"] == shape
-            assert 0 < rows[0]["elapsed_ms"] <= 5000
-            assert occupied.output_queue.empty()
-        finally:
-            releases_view.set()
-            setprofile(profile)
-            if occupied is not None:
-                await occupied.wait(timeout=5)
-        assert (await occupied.receive_output())["status"] == (302 if shape == "domain_lookup" else 200)
-        if shape == "raw_output":
-            assert (await occupied.receive_output())["body"] == b"real replay bytes"
-
-    logger = logging.getLogger("uvicorn.error")
-    propagates = logger.propagate
-    logger.propagate = False
-    logger.addHandler(caplog.handler)
-    try:
-        asyncio.run(run())
-    finally:
-        logger.removeHandler(caplog.handler)
-        logger.propagate = propagates
-
-
-def test_replay_callsite_distinguishes_live_legacy_snapshot_root_probes(snapshot, tmp_path):
+def test_snapshot_callsite_distinguishes_live_legacy_snapshot_root_probes(snapshot, tmp_path):
     from pathlib import Path
     from threading import get_ident
 
-    from archivebox.core.replay_timing import replay_io_callsite
-    from archivebox.misc.replay_open import select_output_root
+    from archivebox.core.snapshot_timing import snapshot_io_callsite
+    from archivebox.misc.file_lookup import select_output_root
 
     snapshot.fs_version = "0.9.0"
     *_, legacy = snapshot.storage_path_candidates()
     legacy.parent.mkdir(parents=True, exist_ok=True)
-    target = tmp_path / "legacy-replay-target"
+    target = tmp_path / "legacy-snapshot-target"
     target.mkdir()
     legacy.symlink_to(target, target_is_directory=True)
 
@@ -1496,7 +1405,7 @@ def test_replay_callsite_distinguishes_live_legacy_snapshot_root_probes(snapshot
 
     def observe(frame, event, _arg):
         if event == "call" and frame.f_code in methods and frame.f_back.f_code is select_output_root.__code__:
-            observed.append((methods[frame.f_code], frame.f_back.f_lineno, replay_io_callsite(get_ident())))
+            observed.append((methods[frame.f_code], frame.f_back.f_lineno, snapshot_io_callsite(get_ident())))
 
     profile = sys.getprofile()
     sys.setprofile(observe)
@@ -1514,10 +1423,10 @@ def test_replay_callsite_distinguishes_live_legacy_snapshot_root_probes(snapshot
     assert {line for name, line, _ in observed if name == "exists"} > {line for name, line, _ in symlink_probes if name == "exists"}
     for name, line, callsite in symlink_probes + observed:
         assert callsite == f"output_dir:{line}:{name}"
-    assert replay_io_callsite(get_ident()) == "not-in-storage-handler"
+    assert snapshot_io_callsite(get_ident()) == "not-in-storage-handler"
 
 
-def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_saving(
+def test_stalled_snapshot_deadline_keeps_slots_and_preserves_started_ranges_and_saving(
     snapshot,
     initialized_archive,
     admin_user,
@@ -1525,19 +1434,21 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
     caplog,
 ):
     from threading import Event, getprofile, setprofile
+    from time import monotonic
 
     from archivebox.core.asgi import ArchiveBoxASGIHandler
     from archivebox.misc.serve_static import _resolve_contained_path
+    from archivebox.workers.resource_admission import resource_admission
 
     token = APIToken.objects.create(created_by=admin_user)
     api = get_api_base_url()
     url = recursive_test_site["root_url"]
-    scope = replay_scope(snapshot)
+    scope = snapshot_scope(snapshot)
     range_scope = {**scope, "headers": [*scope["headers"], (b"range", b"bytes=0-3")]}
     release = Event()
 
     async def run():
-        app = ReplayAdmission(request_stats.observe(ArchiveBoxASGIHandler()), max_active=5)
+        app = HTTPAdmission(ArchiveBoxASGIHandler(), max_active=5)
         loop = asyncio.get_running_loop()
         entered = asyncio.Queue()
         range_input, range_output = asyncio.Queue(), asyncio.Queue()
@@ -1545,7 +1456,7 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
         disconnected_input, disconnected_timeout = asyncio.Queue(), asyncio.Event()
         initial = {"type": "http.request", "body": b"", "more_body": False}
 
-        def hold_replay(frame, event, _arg):
+        def hold_snapshot(frame, event, _arg):
             if event == "call" and frame.f_code is _resolve_contained_path.__code__:
                 loop.call_soon_threadsafe(entered.put_nowait, None)
                 assert release.wait(30)
@@ -1572,7 +1483,7 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
             assert {name.lower(): value for name, value in start["headers"]}[b"content-range"] == b"bytes 0-3/17"
             await asyncio.wait_for(range_body.wait(), 5)
 
-            setprofile(hold_replay)
+            setprofile(hold_snapshot)
             stalled = [ApplicationCommunicator(app, {**scope, "method": method}) for method in ("GET", "HEAD")]
             for client in stalled:
                 await client.send_input(initial)
@@ -1581,9 +1492,12 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
             for _ in range(3):
                 await asyncio.wait_for(entered.get(), 5)
             async with asyncio.timeout(5):
-                while not any(record.getMessage().startswith("Replay storage wait pending:") for record in caplog.records):
+                while not any(record.getMessage().startswith("Snapshot storage wait pending:") for record in caplog.records):
                     await asyncio.sleep(0.01)
             assert all(client.output_queue.empty() for client in stalled)
+            # The range already has headers. Only the three blocked reads count.
+            await asyncio.sleep(max(0, max(app.pending.values()) + 1 - monotonic()))
+            assert resource_admission.slow_pending_requests(monotonic()) == 3
             responses = await asyncio.wait_for(asyncio.gather(*(client.output_queue.get() for client in stalled)), 18)
             for start in responses:
                 assert start["status"] == 504
@@ -1596,11 +1510,11 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
 
             # The clients were answered but the original views still own
             # their threads. The already started range also keeps its slot.
-            assert app.active == 4
+            assert app.active == 4 and not app.pending
             assert all(not client.future.done() for client in stalled)
             assert not disconnected_task.done() and not range_task.done()
             assert range_output.empty()
-            sampled = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Replay preheader timeout")]
+            sampled = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Snapshot preheader timeout")]
             assert len(sampled) == 3
             assert all("during validate_output_target after" in message and "at _resolve_contained_path:" in message for message in sampled)
             assert (await exchange(app, scope))[0]["status"] == 429
@@ -1618,15 +1532,17 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
             await asyncio.wait_for(asyncio.gather(*tasks, *(client.wait(timeout=5) for client in stalled)), 5)
         assert app.active == 0
         assert all(client.output_queue.empty() for client in stalled)
-        waiting = {record.args[0]: record for record in caplog.records if record.getMessage().startswith("Replay storage wait pending:")}
-        returned = {record.args[0]: record for record in caplog.records if record.getMessage().startswith("Replay storage wait returned:")}
+        waiting = {record.args[0]: record for record in caplog.records if record.getMessage().startswith("Snapshot storage wait pending:")}
+        returned = {
+            record.args[0]: record for record in caplog.records if record.getMessage().startswith("Snapshot storage wait returned:")
+        }
         assert 1 <= len(waiting) <= 2
         timed_out = {}
         for record in caplog.records:
             message = record.getMessage()
-            if message.startswith("Replay preheader timeout during"):
+            if message.startswith("Snapshot preheader timeout during"):
                 timing = re.search(
-                    r" wait=(\d+:\d+) admission_to_replay_ms=([0-9.]+) callback_late_ms=[0-9.]+"
+                    r" wait=(\d+:\d+) admission_to_snapshot_ms=([0-9.]+) callback_late_ms=[0-9.]+"
                     r" pid=\d+ admit_to_schedule_ms=([0-9.]+) admit_to_arm_ms=([0-9.]+)$",
                     message,
                 )
@@ -1663,14 +1579,14 @@ def test_stalled_replay_deadline_keeps_slots_and_preserves_started_ranges_and_sa
     assert Crawl.objects.filter(urls=url, created_by=admin_user).exists()
 
 
-def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snapshot):
+def test_snapshot_slow_sample_groups_real_lexical_paths_without_logging_them(snapshot):
     from pathlib import Path
     from threading import get_ident
 
     from django.test import override_settings
 
-    from archivebox.core.replay_timing import replay_io_sample
-    from archivebox.misc.replay_open import select_output_root
+    from archivebox.core.snapshot_timing import snapshot_io_sample
+    from archivebox.misc.file_lookup import select_output_root
     from archivebox.misc.serve_static import _open_archive_path
 
     snapshot.fs_version = "0.9.0"
@@ -1679,15 +1595,15 @@ def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snaps
     peers.append(current / "different-capture-name" / "third.log")
     for path in peers:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("genuine local replay file")
+        path.write_text("genuine local snapshot file")
     candidate = Path.exists.__code__
     samples = []
 
     def collect(frame, event, _arg):
         if event == "call" and frame.f_code is candidate and frame.f_back.f_code is select_output_root.__code__:
-            samples.append(replay_io_sample(get_ident(), include_parent_groups=True))
+            samples.append(snapshot_io_sample(get_ident(), include_parent_groups=True))
         elif event == "return" and frame.f_code is unwrap(_open_archive_path).__code__ and _arg is not None:
-            samples.append(replay_io_sample(get_ident(), include_parent_groups=True))
+            samples.append(snapshot_io_sample(get_ident(), include_parent_groups=True))
 
     def run():
         previous = sys.getprofile()
@@ -1696,16 +1612,16 @@ def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snaps
             assert snapshot.output_dir == current
             for path in peers:
                 with _open_archive_path(current, path.relative_to(current).as_posix()) as opened:
-                    assert opened[4].st_size == len("genuine local replay file")
+                    assert opened[4].st_size == len("genuine local snapshot file")
         finally:
             sys.setprofile(previous)
 
-    with override_settings(REPLAY_PHASE_TIMING=False):
+    with override_settings(SNAPSHOT_PHASE_TIMING=False):
         run()
     assert len(samples) == 4 and all(not parents for _, parents in samples)
     samples.clear()
 
-    with override_settings(REPLAY_PHASE_TIMING=True):
+    with override_settings(SNAPSHOT_PHASE_TIMING=True):
         run()
     assert len(samples) == 4, samples
     (root_site, root), (first_site, first), (_, second), (_, third) = samples
@@ -1721,17 +1637,17 @@ def test_replay_slow_sample_groups_real_lexical_paths_without_logging_them(snaps
     assert not any(value in str(samples) for value in (str(current), str(snapshot.pk), "private-capture-name", "first.log"))
 
 
-def test_replay_slow_sample_distinguishes_directory_and_link_containment(tmp_path, settings):
+def test_snapshot_slow_sample_distinguishes_directory_and_link_containment(tmp_path, settings):
     from threading import get_ident
 
     from django.test import RequestFactory
 
-    from archivebox.core.replay_timing import replay_io_sample
+    from archivebox.core.snapshot_timing import snapshot_io_sample
     from archivebox.misc.serve_static import _render_directory_index, _resolve_contained_path, _resolve_existing_path
 
-    settings.REPLAY_PHASE_TIMING = True
+    settings.SNAPSHOT_PHASE_TIMING = True
     root = tmp_path.resolve()
-    directory = root / "replay-directory"
+    directory = root / "snapshot-directory"
     directory.mkdir()
     target = directory / "captured-output.txt"
     target.write_text("captured bytes")
@@ -1745,7 +1661,7 @@ def test_replay_slow_sample_distinguishes_directory_and_link_containment(tmp_pat
                 (
                     frame.f_lineno,
                     index.f_lineno if index.f_code is _render_directory_index.__code__ else None,
-                    replay_io_sample(get_ident(), include_parent_groups=True),
+                    snapshot_io_sample(get_ident(), include_parent_groups=True),
                 ),
             )
 
@@ -1778,12 +1694,12 @@ def test_pending_source_open_log_names_blocked_read_syscall(snapshot, initialize
     from archivebox.core.asgi import ArchiveBoxASGIHandler
 
     caplog.set_level(logging.INFO, logger="uvicorn.error")
-    scope = replay_scope(snapshot)
+    scope = snapshot_scope(snapshot)
     reader, writer = os.pipe()
     thread_ids = []
 
     async def run():
-        app = ReplayAdmission(request_stats.observe(ArchiveBoxASGIHandler()), max_active=5)
+        app = HTTPAdmission(ArchiveBoxASGIHandler(), max_active=5)
         loop = asyncio.get_running_loop()
         entered = asyncio.Event()
 
@@ -1800,14 +1716,14 @@ def test_pending_source_open_log_names_blocked_read_syscall(snapshot, initialize
         try:
             await asyncio.wait_for(entered.wait(), 5)
             async with asyncio.timeout(5):
-                while not any(record.getMessage().startswith("Replay storage wait pending:") for record in caplog.records):
+                while not any(record.getMessage().startswith("Snapshot storage wait pending:") for record in caplog.records):
                     await asyncio.sleep(0.01)
         finally:
             os.write(writer, b"x")
             threading.setprofile(previous)
             response = await asyncio.wait_for(task, 5)
         assert response[0]["status"] == 200
-        assert b"".join(message.get("body", b"") for message in response) == b"real replay bytes"
+        assert b"".join(message.get("body", b"") for message in response) == b"real output bytes"
 
     logger = logging.getLogger("uvicorn.error")
     propagates = logger.propagate
@@ -1821,9 +1737,9 @@ def test_pending_source_open_log_names_blocked_read_syscall(snapshot, initialize
         os.close(reader)
         os.close(writer)
 
-    pending = [record.getMessage() for record in caplog.records if record.getMessage().startswith("Replay storage wait pending:")]
+    pending = [record.getMessage() for record in caplog.records if record.getMessage().startswith("Snapshot storage wait pending:")]
     assert len(pending) == 1 and len(thread_ids) == 1
-    phase = rf"Replay storage wait pending: wait={thread_ids[0]}:\d+ pid={os.getpid()} tid={thread_ids[0]} phase=source_open elapsed_ms=\d+\.\d+ at open_source:\d+"
+    phase = rf"Snapshot storage wait pending: wait={thread_ids[0]}:\d+ pid={os.getpid()} tid={thread_ids[0]} phase=source_open elapsed_ms=\d+\.\d+ at open_source:\d+"
     if sys.platform == "linux":
         match = re.fullmatch(rf"{phase} syscall=(\d+) arch={re.escape(os.uname().machine)}", pending[0])
         assert match, pending
@@ -1833,31 +1749,31 @@ def test_pending_source_open_log_names_blocked_read_syscall(snapshot, initialize
         assert re.fullmatch(phase, pending[0]), pending
 
 
-def test_exited_native_thread_has_no_replay_syscall():
+def test_exited_native_thread_has_no_snapshot_syscall():
     from threading import Thread, get_native_id
 
-    from archivebox.core.replay_timing import replay_io_syscall
+    from archivebox.core.snapshot_timing import snapshot_io_syscall
 
     native_ids = []
     thread = Thread(target=lambda: native_ids.append(get_native_id()))
     thread.start()
     thread.join()
     assert len(native_ids) == 1
-    assert replay_io_syscall(native_ids[0]) is None
+    assert snapshot_io_syscall(native_ids[0]) is None
 
 
-def test_replay_kernel_wait_omits_running_or_exited_thread():
+def test_snapshot_kernel_wait_omits_running_or_exited_thread():
     from threading import Thread, get_native_id
 
-    from archivebox.core.replay_timing import replay_io_kernel_wait
+    from archivebox.core.snapshot_timing import snapshot_io_kernel_wait
 
     native_ids = []
     thread = Thread(target=lambda: native_ids.append(get_native_id()))
     thread.start()
     thread.join()
     assert len(native_ids) == 1
-    assert replay_io_kernel_wait(native_ids[0]) is None
-    assert replay_io_kernel_wait(get_native_id()) is None
+    assert snapshot_io_kernel_wait(native_ids[0]) is None
+    assert snapshot_io_kernel_wait(get_native_id()) is None
 
 
 @pytest.mark.parametrize(
@@ -1870,19 +1786,19 @@ def test_replay_kernel_wait_omits_running_or_exited_thread():
         (b"0\n", None),
     ],
 )
-def test_replay_kernel_wait_only_reports_allowlisted_labels(monkeypatch, wchan, expected):
+def test_snapshot_kernel_wait_only_reports_allowlisted_labels(monkeypatch, wchan, expected):
     from io import BytesIO
     from types import SimpleNamespace
 
-    from archivebox.core import replay_timing
+    from archivebox.core import snapshot_timing
 
     def read_wchan(path, mode, *, buffering):
         assert (path, mode, buffering) == ("/proc/self/task/123/wchan", "rb", 0)
         return BytesIO(wchan)
 
-    monkeypatch.setattr(replay_timing, "sys", SimpleNamespace(platform="linux"))
-    monkeypatch.setattr(replay_timing, "open", read_wchan, raising=False)
-    assert replay_timing.replay_io_kernel_wait(123) == expected
+    monkeypatch.setattr(snapshot_timing, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(snapshot_timing, "open", read_wchan, raising=False)
+    assert snapshot_timing.snapshot_io_kernel_wait(123) == expected
 
 
 def test_installed_static_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_auth(snapshot, initialized_archive, hermetic_lib_dir):
@@ -1894,7 +1810,7 @@ def test_installed_static_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
     from archivebox.core.asgi import ArchiveBoxASGIHandler
     from archivebox.plugins.discovery import get_plugin_catalog, prepare_installed_static_assets
 
-    scope = replay_scope(snapshot)
+    scope = snapshot_scope(snapshot)
     library = hermetic_lib_dir
     # Exercise the installed worker through the same provider discovery and
     # asset preparation as the runner, including its actual gzip validator.
@@ -1920,7 +1836,7 @@ def test_installed_static_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
     }
 
     async def check_visibility(expected):
-        app = ReplayAdmission(ArchiveBoxASGIHandler(), max_active=2)
+        app = HTTPAdmission(ArchiveBoxASGIHandler(), max_active=2)
         busy = ApplicationCommunicator(app, scope)
         assert not busy.future.done()
         await asyncio.sleep(0)
@@ -1928,7 +1844,7 @@ def test_installed_static_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
             assert app.active == 1
             result = await exchange(app, request)
             assert result[0]["status"] == expected
-            assert app.active == 1 and app.active_static == app.waiting_static == 0
+            assert app.active == 1 and app.application.active_static == app.application.waiting_static == 0
             if expected == 302:
                 assert b"service-worker-allowed" not in {name.lower() for name, _ in result[0]["headers"]}
                 return
@@ -1959,14 +1875,14 @@ def test_installed_static_asset_does_not_take_an_ordinary_slot_or_skip_snapshot_
     asyncio.run(check_visibility(302))
 
 
-def test_replay_slow_sample_distinguishes_cold_restore_stages(snapshot, settings, tmp_path, client):
+def test_snapshot_slow_sample_distinguishes_cold_restore_stages(snapshot, settings, tmp_path, client):
     from tempfile import NamedTemporaryFile
     from threading import Semaphore, get_ident
 
     from django.core.files.base import File
 
     from archivebox.config.constants import CONSTANTS
-    from archivebox.core.replay_timing import replay_io_sample
+    from archivebox.core.snapshot_timing import snapshot_io_sample
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.misc.db import wait_for_storage_upload
     from archivebox.storage.backends import read_remote
@@ -1982,7 +1898,7 @@ def test_replay_slow_sample_distinguishes_cold_restore_stages(snapshot, settings
     snapshot.config = {"PERMISSIONS": "public"}
     snapshot.save(update_fields=["config"])
     assert snapshot.seal()
-    original = b"genuine cold replay fixture"
+    original = b"genuine cold snapshot fixture"
     output = snapshot.output_dir / "private-test-output.txt"
     name = output.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
     StoredFile.objects.bulk_create([StoredFile(snapshot=snapshot, path=name, size=len(original))])
@@ -2000,7 +1916,7 @@ def test_replay_slow_sample_distinguishes_cold_restore_stages(snapshot, settings
 
     def collect(frame, event, _arg):
         if event == "call" and frame.f_code in stages:
-            callsite, _ = replay_io_sample(get_ident())
+            callsite, _ = snapshot_io_sample(get_ident())
             if callsite.startswith("open_source:"):
                 captured[stages[frame.f_code]] = callsite
 

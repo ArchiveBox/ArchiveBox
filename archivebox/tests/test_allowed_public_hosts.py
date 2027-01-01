@@ -156,7 +156,7 @@ def test_pinning_base_url_makes_previous_origin_read_only(client, admin_user, ba
 
 
 @pytest.mark.parametrize("mode", ["safe-subdomains-fullreplay", "auto"])
-def test_builtin_role_and_original_replay_hosts_keep_existing_routing(snapshot, client, mode):
+def test_builtin_role_and_original_domain_hosts_keep_existing_routing(snapshot, client, mode):
     configure_hosts(mode=mode)
     base = client.get("/public/?tag=example", HTTP_HOST="archivebox.localhost:5797")
     assert base.status_code == 302
@@ -165,9 +165,9 @@ def test_builtin_role_and_original_replay_hosts_keep_existing_routing(snapshot, 
     snapshot.save(update_fields=["permissions"])
     output = save_output(snapshot, "singlefile")
     suffix = str(snapshot.id).replace("-", "")[-12:]
-    replay = client.get(f"/singlefile/{output.output_str}", HTTP_HOST=f"snap-{suffix}.archivebox.localhost:5797")
-    assert replay.status_code == 200
-    body = b"".join(replay.streaming_content) if replay.streaming else replay.content
+    snapshot_response = client.get(f"/singlefile/{output.output_str}", HTTP_HOST=f"snap-{suffix}.archivebox.localhost:5797")
+    assert snapshot_response.status_code == 200
+    body = b"".join(snapshot_response.streaming_content) if snapshot_response.streaming else snapshot_response.content
     assert b"Reading a tide table" in body
     assert client.get("/admin/login/", HTTP_HOST="admin.archivebox.localhost:5797").status_code == 200
     api = client.get("/", HTTP_HOST="api.archivebox.localhost:5797")
@@ -334,7 +334,7 @@ def test_single_domain_saved_html_keeps_source_and_viewer_separate(snapshot, cli
     configure_hosts(mode=mode, base_url="http://archivebox.example.test:5797")
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
-    # Exercise new providers as they ship. The replay policy must also cover
+    # Exercise new providers as they ship. The snapshot security policy must also cover
     # arbitrary helper files and old collections without result manifests.
     providers = set(get_snapshot_role_names("html"))
     providers.update(p.name for p in get_plugin_catalog().values() if "text/html" in p.manifest.get("output_mimetypes", ()))
@@ -363,7 +363,7 @@ def test_single_domain_saved_html_keeps_source_and_viewer_separate(snapshot, cli
         frame = client.get(target.path, HTTP_HOST=target.netloc, HTTP_SEC_FETCH_DEST="iframe")
         assert frame.status_code == 200, path
         assert "sandbox;" in frame["Content-Security-Policy"]
-        # Resource URLs are scoped to this snapshot, even when replay,
+        # Resource URLs are scoped to this snapshot, even when snapshot,
         # the index and the control plane share a host.
         root = build_snapshot_url(str(snapshot.id)).rstrip("/") + "/"
         directives = {d.split()[0]: d.split()[1:] for d in frame["Content-Security-Policy"].split(";") if d.strip()}
@@ -454,7 +454,7 @@ def test_single_domain_installed_card_and_full_scripts(snapshot, client):
         assert scripts == "script-src 'self'", (provider, extension)
 
 
-def test_pdf_delivery_follows_replay_mode(snapshot, client, browser_runtime):
+def test_pdf_delivery_follows_snapshot_mode(snapshot, client, browser_runtime):
     from pathlib import Path
     from urllib.parse import urlsplit
     from playwright.sync_api import sync_playwright
@@ -522,7 +522,7 @@ def test_saved_document_policy_ignores_manifest_mime_and_parse_errors(snapshot, 
 
 
 @pytest.mark.parametrize("mode", ["safe-onedomain-nojsreplay", "auto", "safe-subdomains-fullreplay"])
-def test_saved_script_mime_tracks_replay_mode(snapshot, client, mode):
+def test_saved_script_mime_tracks_snapshot_mode(snapshot, client, mode):
     from pathlib import Path
     from urllib.parse import urlsplit
     from archivebox.core.routes_util import build_snapshot_url

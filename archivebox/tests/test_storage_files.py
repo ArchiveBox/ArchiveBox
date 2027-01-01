@@ -938,7 +938,7 @@ def test_read_after_capture_moves_to_another_machine(snapshot, client, settings,
 
 
 @pytest.mark.django_db(transaction=True)
-def test_cloud_replay_uses_catalog_for_range_head_and_directory(snapshot, client, settings, tmp_path):
+def test_cloud_snapshot_uses_catalog_for_range_head_and_directory(snapshot, client, settings, tmp_path):
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.storage.workers import reconcile
 
@@ -1277,7 +1277,7 @@ def test_reconcile_heals_previous_upload_after_target_eviction(snapshot, setting
     assert not body.exists()
 
 
-def test_uploaded_relative_links_replay_after_local_eviction(snapshot, settings, tmp_path, client):
+def test_uploaded_relative_links_open_after_local_eviction(snapshot, settings, tmp_path, client):
     import os
 
     from archivebox.core.routes_util import get_snapshot_host
@@ -1532,9 +1532,9 @@ def test_eviction_keeps_a_concurrent_replacement(tmp_path):
     assert list(tmp_path.iterdir()) == [output]
 
 
-def test_replay_reuses_catalog_for_fallbacks_and_directory(snapshot, settings, tmp_path, django_assert_num_queries):
+def test_snapshot_reuses_catalog_for_fallbacks_and_directory(snapshot, settings, tmp_path, django_assert_num_queries):
     from django.test import RequestFactory
-    from archivebox.storage.replay import directory_entries, recorded_output
+    from archivebox.storage.files import directory_entries, recorded_output
 
     settings.STORAGES = {
         **settings.STORAGES,
@@ -1564,7 +1564,7 @@ def test_replay_reuses_catalog_for_fallbacks_and_directory(snapshot, settings, t
     assert not (tmp_path / "bucket").exists()
 
 
-def test_cold_replay_folds_unicode_keys_for_ascii_requests(snapshot, settings, client, tmp_path):
+def test_cold_snapshot_folds_unicode_keys_for_ascii_requests(snapshot, settings, client, tmp_path):
     from archivebox.core.routes_util import get_snapshot_host
 
     settings.STORAGES = {
@@ -1838,9 +1838,9 @@ def test_full_walk_prunes_missing_outputs(snapshot, settings, tmp_path):
     assert "title/title.txt" not in read_checkpoint(checkpoint)
 
 
-def test_large_replay_keeps_exact_lookup_after_miss(snapshot, settings, tmp_path, django_assert_num_queries):
+def test_large_snapshot_keeps_exact_lookup_after_miss(snapshot, settings, tmp_path, django_assert_num_queries):
     from django.test import RequestFactory
-    from archivebox.storage.replay import recorded_output
+    from archivebox.storage.files import recorded_output
 
     settings.STORAGES = {
         **settings.STORAGES,
@@ -2005,7 +2005,9 @@ def test_cold_read_uses_a_published_file_while_other_outputs_upload(snapshot, se
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
-def test_cold_replay_checks_non_range_backend_before_sending_headers(snapshot, settings, tmp_path, client, async_client, monkeypatch, asgi):
+def test_cold_snapshot_checks_non_range_backend_before_sending_headers(
+    snapshot, settings, tmp_path, client, async_client, monkeypatch, asgi
+):
     from asgiref.sync import async_to_sync
     from django.core.files.storage import FileSystemStorage
 

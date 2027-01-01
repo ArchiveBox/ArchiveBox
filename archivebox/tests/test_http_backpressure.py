@@ -257,7 +257,7 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                 fill_worker()
                 blocked = client.get(admin_url, headers={"Host": admin_host}, timeout=2)
                 assert blocked.status_code == 429
-                # Liveness must distinguish a live process from saturated replay slots.
+                # Liveness must distinguish a live process from saturated snapshot slots.
                 health = client.get(f"http://127.0.0.1:{port}/health/", headers={"Host": admin_host}, timeout=2)
                 assert health.status_code == 200
 

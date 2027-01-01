@@ -481,7 +481,7 @@ discover_supplementary_views() {
     IFS=$'\t' read -r snapshot_id snapshot_view_url snapshot_view_path <<<"$snapshot_record"
     local discovery_report="$CAPTURE_ROOT/${capture_name}-output-discovery.json"
     # Files exposes the same output cards without starting the default web
-    # replay. Large WACZs can stall Chrome before it discovers the recipe.
+    # snapshot. Large WACZs can stall Chrome before it discovers the recipe.
     NODE_PATH="$ABXPKG_LIB_DIR/pnpm/packages/chrome/node_modules" \
         CHROME_BINARY="$SCREENSHOT_CHROME_BINARY" \
         SCREENSHOT_USER_DATA_DIR="$PERSONAS_DIR/$ACTIVE_PERSONA/chrome_profile" \
@@ -739,8 +739,8 @@ while [[ "$capture_index" -lt "${#VIEWS[@]}" ]]; do
     [[ "$capture_mode" != "folder-menu" ]] || export SCREENSHOT_LIBRARY_MENU=folder
     [[ "$capture_mode" != "import-menu" ]] || export SCREENSHOT_LIBRARY_MENU=import
     [[ "$capture_mode" != "export-notification" ]] || export SCREENSHOT_LIBRARY_MENU=export
-    export SCREENSHOT_REPLAY_URL=""
-    [[ "$capture_mode" != wait-replay-url:* ]] || export SCREENSHOT_REPLAY_URL="${capture_mode#wait-replay-url:}"
+    export SCREENSHOT_PREVIEW_URL=""
+    [[ "$capture_mode" != wait-preview-url:* ]] || export SCREENSHOT_PREVIEW_URL="${capture_mode#wait-preview-url:}"
     config_selector=""
     [[ "$capture_mode" != wait-selector:* ]] || config_selector="$wait_for_selector"
     [[ "$name" != "Rule scripts" ]] || config_selector="#actions"
@@ -976,7 +976,7 @@ PY
                 --directory "$CAPTURE_ROOT/site-exports"
         ) >"$CAPTURE_ROOT/site-export-server.log" 2>&1 &
         SITE_EXPORT_SERVER_PID=$!
-        for gallery_phase in prepare replay; do
+        for gallery_phase in prepare snapshot; do
             NODE_PATH="$ABXPKG_LIB_DIR/pnpm/packages/chrome/node_modules" \
                 CHROME_BINARY="$SCREENSHOT_CHROME_BINARY" \
                 SCREENSHOT_USER_DATA_DIR="$PERSONAS_DIR/$ACTIVE_PERSONA/chrome_profile" \
@@ -1126,7 +1126,7 @@ if missing and sys.argv[3] == "0" and not sys.argv[4]:
         raise SystemExit(f"required UI screenshot coverage is missing: {', '.join(missing)}")
     record_unavailable_views(plan, missing, Path(report))
 for output in outputs:
-    mode = "wait-replay:microbial ballistics" if urlsplit(output["previewUrl"]).path.endswith(".wacz") else ""
+    mode = "wait-preview:microbial ballistics" if urlsplit(output["previewUrl"]).path.endswith(".wacz") else ""
     print(output["plugin"], output["outputPath"], mode, sep="\t")
 PYOUTPUTS
         )"

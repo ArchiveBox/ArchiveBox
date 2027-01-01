@@ -913,7 +913,7 @@ archivebox manage createsuperuser
 
 ### Security Risks of Viewing Archived JS
 
-Archived JavaScript is untrusted content. The default <code>SERVER_SECURITY_MODE=auto</code> uses isolated subdomains with full replay on <code>*.localhost</code>, and a one-domain no-JS replay policy on ordinary public or LAN hostnames. Choose <code>safe-subdomains-fullreplay</code> only when wildcard DNS and TLS are configured. See the [Security Overview](https://github.com/ArchiveBox/ArchiveBox/wiki/Security-Overview) and [Issue #239](https://github.com/ArchiveBox/ArchiveBox/issues/239) for details.
+Archived JavaScript is untrusted content. The default <code>SERVER_SECURITY_MODE=auto</code> uses isolated subdomains with the full preview on <code>*.localhost</code>, and a single domain with archived scripts disabled on ordinary public or LAN hostnames. Choose <code>safe-subdomains-fullreplay</code> only when wildcard DNS and TLS are configured. See the [Security Overview](https://github.com/ArchiveBox/ArchiveBox/wiki/Security-Overview) and [Issue #239](https://github.com/ArchiveBox/ArchiveBox/issues/239) for details.
 
 
 <br/>
@@ -921,15 +921,15 @@ Archived JavaScript is untrusted content. The default <code>SERVER_SECURITY_MODE
 <summary><i>Expand to see risks and mitigations...</i></summary>
 
 
-<pre lang="bash"><code style="white-space: pre-line"># Explicit wildcard mode: full replay on isolated snapshot subdomains
+<pre lang="bash"><code style="white-space: pre-line"># Explicit wildcard mode: run archived JavaScript on isolated snapshot subdomains
 archivebox config --set SERVER_SECURITY_MODE=safe-subdomains-fullreplay
 
-# Alternative for deployments without wildcard subdomains: disable JS replay
+# Alternative for deployments without wildcard subdomains: disable archived JavaScript
 archivebox config --set SERVER_SECURITY_MODE=safe-onedomain-nojsreplay
 </code></pre>
 
 <blockquote>
-<p>Treat HTML from every extractor as untrusted. In <code>safe-onedomain-nojsreplay</code>, saved HTML previews block scripts and inline event handlers. Interactive WACZ replay can run captured JavaScript in a separate sandboxed frame with an opaque origin.</p>
+<p>Treat HTML from every extractor as untrusted. In <code>safe-onedomain-nojsreplay</code>, saved HTML previews block scripts and inline event handlers. The WACZ viewer can run captured JavaScript in a separate sandboxed frame with an opaque origin.</p>
 <p>For confidential collections, set <code>PERMISSIONS=private</code> for new snapshots and verify the permissions of existing snapshots. Hiding the public index alone still leaves public and unlisted snapshots accessible by direct link.</p>
 </blockquote>
 
@@ -1090,7 +1090,7 @@ Because ArchiveBox is designed to ingest a large volume of URLs with multiple co
 
 # Background & Motivation
 
-ArchiveBox aims to enable more of the internet to be saved from deterioration by empowering people to self-host their own archives. The intent is for all the web content you care about to be viewable with common software in 50 - 100 years without needing to run ArchiveBox or other specialized software to replay it.
+ArchiveBox aims to enable more of the internet to be saved from deterioration by empowering people to self-host their own archives. The intent is for all the web content you care about to be viewable with common software in 50 - 100 years without needing to run ArchiveBox or other specialized software to open it.
 
 
 <br/>

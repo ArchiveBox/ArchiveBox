@@ -153,7 +153,7 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
                 ).now()
             await bus.wait_until_idle()
 
-            # Replay a real exit while Django is busy. A cancelled handler must
+            # Snapshot a real exit while Django is busy. A cancelled handler must
             # wait for its write before cleanup can inspect the process row.
             from threading import Event
 
@@ -197,7 +197,7 @@ def test_real_hook_persists_exact_runtime_logs_across_completion(tmp_path, cache
         assert "IsADirectoryError" in "\n".join(process.tail_stderr())
         assert unrelated.read_text() not in "\n".join(process.tail_stderr())
 
-    # Replay both real start notifications, then deliver the older one late.
+    # Snapshot both real start notifications, then deliver the older one late.
     # One join should fetch both identities even on retry, without loading
     # snapshot config or issuing another query for the previous manifest.
     from django.db import connection

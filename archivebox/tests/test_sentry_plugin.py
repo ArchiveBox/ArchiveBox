@@ -346,12 +346,11 @@ from asgiref.testing import ApplicationCommunicator
 from archivebox.core.asgi import application
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
-from archivebox.workers.request_activity import request_stats
 from opentelemetry.trace import get_current_span
 
 url = 'https://news.ycombinator.com/'
 snapshot = Snapshot.objects.create(url=url, crawl=Crawl.objects.create(urls=url), config={'PERMISSIONS': 'public'})
-source = Path(os.environ['SENTRY_REPLAY_FIXTURE']).read_bytes()
+source = Path(os.environ['SENTRY_SNAPSHOT_FIXTURE']).read_bytes()
 output = snapshot.output_dir / 'chrome' / 'navigation.json'
 output.parent.mkdir(parents=True)
 output.write_bytes(source)
@@ -379,14 +378,14 @@ async def run():
         client = ApplicationCommunicator(application, dict(scope))
         assert not client.future.done()
         await asyncio.sleep(0)
-        assert sum(request_stats.counts().values()) == 1
+        assert application.active == 1
         if cancel:
             client.future.cancel()
         else:
             await client.send_input({'type': 'http.disconnect'})
         await client.wait(timeout=5)
         assert client.output_queue.empty()
-        assert sum(request_stats.counts().values()) == 0
+        assert application.active == 0
 
     spans = []
     for cancel in (False, True):
@@ -407,7 +406,7 @@ async def run():
             await asyncio.wait_for(entered.wait(), 5)
             assert spans[-1].is_recording()
             assert messages[0]['status'] == 200
-            assert sum(request_stats.counts().values()) == 1
+            assert application.active == 1
         finally:
             if cancel:
                 task.cancel()
@@ -421,7 +420,7 @@ async def run():
                 release.set()
                 await asyncio.wait_for(task, 5)
         assert not spans[-1].is_recording()
-        assert sum(request_stats.counts().values()) == 0
+        assert application.active == 0
         assert get_current_span().get_span_context() == caller_context
         if not cancel:
             body = b''.join(m.get('body', b'') for m in messages)
@@ -441,7 +440,7 @@ print(json.dumps(ids))
             "SENTRY_ENABLED": "true",
             "SENTRY_DSN": httpserver.url_for("/1").replace("http://", "http://public@"),
             "SENTRY_TRACES_SAMPLE_RATE": "1",
-            "SENTRY_REPLAY_FIXTURE": str(Path(__file__).parent / "fixtures/tlsnotary/hacker-news/navigation.json"),
+            "SENTRY_SNAPSHOT_FIXTURE": str(Path(__file__).parent / "fixtures/tlsnotary/hacker-news/navigation.json"),
         },
         check=False,
     )
@@ -472,7 +471,7 @@ print(json.dumps(ids))
     assert all(span.end_time_unix_nano > span.start_time_unix_nano for span in server_spans)
 
 
-def test_sentry_replay_phases_annotate_the_existing_http_span(initialized_archive, httpserver):
+def test_sentry_snapshot_phases_annotate_the_existing_http_span(initialized_archive, httpserver):
     httpserver.expect_request("/api/1/envelope/", method="POST").respond_with_json({})
     httpserver.expect_request("/api/1/integration/otlp/v1/traces/", method="POST").respond_with_data(
         b"",
@@ -493,14 +492,14 @@ from opentelemetry.trace import get_current_span
 
 from archivebox.core.asgi import application
 from archivebox.core.models import ArchiveResult, Snapshot
-from archivebox.core.replay_timing import REPLAY_PREHEADER_OPERATION, replay_io_callsite
-from archivebox.core.views import SnapshotReplayView, _plugin_full_preview_response
+from archivebox.core.snapshot_timing import SNAPSHOT_PREHEADER_OPERATION, snapshot_io_callsite
+from archivebox.core.views import SnapshotFileView, _plugin_full_preview_response
 from archivebox.crawls.models import Crawl
-from archivebox.misc.replay_open import scan_directory_entries
+from archivebox.misc.file_lookup import scan_directory_entries
 from archivebox.misc.serve_static import _open_archive_path, _render_directory_index, _resolve_contained_path
 
 url = 'https://news.ycombinator.com/'
-user = get_user_model().objects.create_user(username='sentry-replay')
+user = get_user_model().objects.create_user(username='sentry-snapshot')
 crawl = Crawl.objects.create(urls=url, created_by=user)
 snapshot = Snapshot.objects.create(url=url, crawl=crawl, config={'PERMISSIONS': 'public'})
 path = snapshot.output_dir / 'files' / 'captured.txt'
@@ -552,7 +551,7 @@ async def exchange(case):
 
     def observe_real_phase(frame, event, arg):
         nonlocal delayed
-        if event == 'call' and frame.f_code is SnapshotReplayView.get.__code__:
+        if event == 'call' and frame.f_code is SnapshotFileView.get.__code__:
             span = get_current_span()
             assert span.is_recording(), case
             span_ids[case] = f'{span.get_span_context().span_id:016x}'
@@ -574,10 +573,10 @@ async def exchange(case):
         cleanup = case == 'cleanup' and event == 'call' and frame.f_code is HttpResponseBase.close.__code__
         if preview_root or (case == 'preview_open' and lookup):
             request = frame.f_back.f_locals['request']
-            operation = request.scope[REPLAY_PREHEADER_OPERATION][0]
+            operation = request.scope[SNAPSHOT_PREHEADER_OPERATION][0]
             assert operation.phase == ('output_root_lookup' if preview_root else 'validate_output_target')
             callsite = '_plugin_full_preview_response:' if preview_root else '_resolve_contained_path:'
-            assert replay_io_callsite(operation.thread_id).startswith(callsite)
+            assert snapshot_io_callsite(operation.thread_id).startswith(callsite)
             assert operation.native_thread_id == threading.get_native_id()
         if lookup or preview_root or output_path_open or validate_path or directory or cleanup:
             delayed = True
@@ -614,7 +613,7 @@ async def exchange(case):
     assert headers_message['status'] == status, (case, headers_message)
     payload = b''.join(pieces)
     if timed_out:
-        assert delayed and payload == b'Archive replay timed out before the response started.\\n', case
+        assert delayed and payload == b'The snapshot request timed out before the response started.\\n', case
     elif case == 'preview_blocked':
         assert b'captured response bytes' not in payload
     elif is_preview:
@@ -652,7 +651,7 @@ print(json.dumps(span_ids))
                 for scope in resource.scope_spans:
                     for span in scope.spans:
                         spans.append((scope.scope.name, span))
-    prefix = "archivebox.replay."
+    prefix = "archivebox.snapshot."
     recorded = {}
     for case, span_id in expected.items():
         [server_span] = [span for name, span in spans if span.span_id.hex() == span_id and name == "opentelemetry.instrumentation.asgi"]
@@ -691,11 +690,11 @@ print(json.dumps(span_ids))
         assert "output_inode_stat_duration_ms" in attrs
         measured = attrs["output_root_lookup_duration_ms"] + attrs["validate_output_target_duration_ms"]
         assert measured - 2 <= attrs["output_lookup_duration_ms"]
-        assert attrs["output_lookup_duration_ms"] <= attrs["headers_ready_ms"] - attrs["replay_entry_ms"] + 2
+        assert attrs["output_lookup_duration_ms"] <= attrs["headers_ready_ms"] - attrs["snapshot_entry_ms"] + 2
     for case, phase in (("lookup", "output_lookup_duration_ms"), ("directory", "directory_scan_duration_ms")):
         attrs = recorded[case]
         assert attrs[phase] >= 1000
-        assert attrs["timezone_entry_ms"] <= attrs["replay_route_ms"] <= attrs["replay_entry_ms"] < attrs["headers_ready_ms"]
+        assert attrs["timezone_entry_ms"] <= attrs["snapshot_route_ms"] <= attrs["snapshot_entry_ms"] < attrs["headers_ready_ms"]
         assert attrs["headers_ready_ms"] <= attrs["headers_sent_ms"] <= attrs["body_ready_ms"] <= attrs["final_body_ready_ms"]
 
 
@@ -886,7 +885,7 @@ for enabled in [False, True]:
         check=True,
     )
     with sqlite3.connect(initialized_archive / "index.sqlite3") as database:
-        replay_snapshot_id, replay_crawl_id, replay_path = database.execute(
+        saved_snapshot_id, saved_crawl_id, output_path = database.execute(
             "SELECT s.id, s.crawl_id, a.output_str FROM core_snapshot s "
             "JOIN core_archiveresult a ON a.snapshot_id = s.id "
             "WHERE s.url = ? AND a.plugin = 'wget' AND a.status = 'succeeded'",
@@ -917,11 +916,11 @@ for enabled in [False, True]:
             assert browser_config["user"]["email"] == "apitestadmin@example.com"
             assert browser_config["release"] == "plugin-test@1"
             user_id = browser_config["user"]["id"]
-            replay_url = f"{origin}/snapshot/{replay_snapshot_id}/{replay_path}"
-            replay = session.get(replay_url, timeout=10)
-            assert replay.status_code == 200, replay.text
+            snapshot_url = f"{origin}/snapshot/{saved_snapshot_id}/{output_path}"
+            snapshot_response = session.get(snapshot_url, timeout=10)
+            assert snapshot_response.status_code == 200, snapshot_response.text
             # The installed viewer has its own title. Check the archived title in the saved response.
-            saved = session.get(replay_url, params={"raw": "1"}, timeout=10)
+            saved = session.get(snapshot_url, params={"raw": "1"}, timeout=10)
             assert saved.status_code == 200, saved.text
             assert "<title>Root</title>" in saved.text
         anonymous = requests.get(f"{origin}/admin/login/", timeout=10)
@@ -1084,11 +1083,11 @@ for enabled in [False, True]:
         assert process["exit_code"] == 0
         assert (UUID(attrs["process.parent_id"]).hex if attrs["process.parent_id"] else None) == process["parent_id"]
         assert process["ended_at"] is not None
-    replay_requests = [span for span in server_requests if span["attributes"].get("snapshot.id")]
-    assert replay_requests
-    assert all(UUID(span["attributes"]["snapshot.id"]).hex == replay_snapshot_id for span in replay_requests)
-    assert all(UUID(span["attributes"]["crawl.id"]).hex == replay_crawl_id for span in replay_requests)
-    assert all(span["attributes"]["snapshot.url"] == snapshot_urls[replay_snapshot_id] for span in replay_requests)
+    snapshot_requests = [span for span in server_requests if span["attributes"].get("snapshot.id")]
+    assert snapshot_requests
+    assert all(UUID(span["attributes"]["snapshot.id"]).hex == saved_snapshot_id for span in snapshot_requests)
+    assert all(UUID(span["attributes"]["crawl.id"]).hex == saved_crawl_id for span in snapshot_requests)
+    assert all(span["attributes"]["snapshot.url"] == snapshot_urls[saved_snapshot_id] for span in snapshot_requests)
     request_trace_ids = {item["trace_id"] for item in server_requests}
     sql_spans = [span for span in spans if span["attributes"].get("db.system") == "sqlite"]
     assert sql_spans

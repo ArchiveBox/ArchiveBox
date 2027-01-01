@@ -432,7 +432,7 @@ def _background_run():
             with plugin_operation("archivebox.importers.service._background_run", config, attributes=attributes):
                 # Opening a remote PostgreSQL session takes more round trips
                 # than the idle queue checks. Validate the thread's session
-                # before the next poll so we never have to replay a run.
+                # before the next poll so we never have to repeat a run.
                 if connection.vendor == "postgresql" and connection.connection is not None and not connection.is_usable():
                     connection.close()
                 recover_interrupted()

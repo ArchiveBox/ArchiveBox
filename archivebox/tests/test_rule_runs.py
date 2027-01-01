@@ -532,12 +532,12 @@ def test_periodic_and_manual_tag_batches(editor, captures, initialized_archive):
     assert not Snapshot.objects.filter(tags__name="review").exists()
     assert set(Snapshot.objects.filter(tags__name="research")) == papers
 
-    # The saved command is visible to an operator. Replaying it in a new
+    # The saved command is visible to an operator. Running it again in a new
     # interpreter must never take ownership of the original worker's row.
     job = runs().get(pk=process_id)
     assert job.parent and job.parent.pid != job.pid and job.parent.machine_id == job.machine_id
-    replay = subprocess.run(job.cmd, cwd=initialized_archive, capture_output=True, timeout=30)
-    assert replay.returncode == 1 and b"Process does not belong to this rule run" in replay.stderr, replay.stderr
+    result = subprocess.run(job.cmd, cwd=initialized_archive, capture_output=True, timeout=30)
+    assert result.returncode == 1 and b"Process does not belong to this rule run" in result.stderr, result.stderr
     job.refresh_from_db()
     assert job.status == "exited" and job.exit_code == 0 and job.ended_at and job.retry_at is None
     assert json.loads(job.stdout) == {key: value for key, value in done.items() if key != "id"}

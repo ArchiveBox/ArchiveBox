@@ -1782,7 +1782,7 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
 
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.storage.inventory import saved_hashes
-    from archivebox.tests.conftest import capture_replay_page, run_archivebox_cmd
+    from archivebox.tests.conftest import capture_snapshot_page, run_archivebox_cmd
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
     root = initialized_archive
@@ -1790,7 +1790,7 @@ def test_capture_and_reimport_files(initialized_archive, browser_runtime, httpse
     # screenshot.json is absent from stdout. It must be visible to later hooks
     # before the final scan, alongside the explicitly reported screenshot.
     with ThreadPoolExecutor(max_workers=1) as pool:
-        capture = pool.submit(capture_replay_page, root, httpserver, browser_runtime, depth=1, max_urls=2)
+        capture = pool.submit(capture_snapshot_page, root, httpserver, browser_runtime, depth=1, max_urls=2)
         with use_archivebox_db(root):
             live = ArchiveResult.objects.filter(
                 snapshot__url=httpserver.url_for("/"),

@@ -71,7 +71,7 @@ def test_expanded_header_and_preview_share_outer_scroll(snapshot, live_server, b
                 assert child.evaluate("document.documentElement.scrollHeight <= innerHeight + 1")
                 assert child is not None
                 assert child.evaluate("scrollY") == 0
-            if evidence := os.environ.get("REPLAY_VISUAL_DIR"):
+            if evidence := os.environ.get("PREVIEW_VISUAL_DIR"):
                 target = Path(evidence)
                 target.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(target / f"html-{viewport[0]}x{viewport[1]}-{expanded}.png"))

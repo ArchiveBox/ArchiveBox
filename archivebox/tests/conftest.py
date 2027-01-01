@@ -2447,12 +2447,12 @@ def all_capture_plugins() -> list[str]:
     return plugins
 
 
-def capture_replay_page(data_dir: Path, httpserver: HTTPServer, browser_runtime, *, depth=0, max_urls=1):
+def capture_snapshot_page(data_dir: Path, httpserver: HTTPServer, browser_runtime, *, depth=0, max_urls=1):
     """Capture one article with the complete set of plugins offered by Add."""
     url = httpserver.url_for("/")
-    # A separate script makes replay fetch a saved resource. Its button
-    # distinguishes interactive replay from a screenshot or a saved DOM.
-    # The public replay fixture has a different URL than this local capture.
+    # A separate script makes snapshot fetch a saved resource. Its button
+    # distinguishes the interactive preview from a screenshot or a saved DOM.
+    # The public snapshots fixture has a different URL than this local capture.
     # Preserve the article's original base for relative stylesheets and images.
     article = f"""<!doctype html>
 <html lang="en">
@@ -2523,11 +2523,11 @@ def captured_page() -> Path:
     """Reuse the original HTTP response bytes across file and layout tests."""
     # Run the real CLI once per pytest process. Consumers copy the file before
     # changing it, so a cache refresh in one test cannot affect another.
-    data_dir = Path(tempfile.mkdtemp(dir=SESSION_DATA_DIR, prefix="replay-"))
+    data_dir = Path(tempfile.mkdtemp(dir=SESSION_DATA_DIR, prefix="snapshot-"))
     init_archive(data_dir)
     lib_dir = Path(os.environ.get("ABXPKG_LIB_DIR") or SESSION_DATA_DIR / "lib")
     with HTTPServer(host="127.0.0.1", port=0) as server:
-        capture_replay_page(data_dir, server, resolve_browser_runtime(lib_dir))
+        capture_snapshot_page(data_dir, server, resolve_browser_runtime(lib_dir))
     (page,) = (data_dir / "archive").glob("**/responses/all/*.html")
     assert b"<h1>Reading a tide table</h1>" in page.read_bytes()
     return page

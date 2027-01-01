@@ -1,5 +1,5 @@
 # ci-environment: provider-capture
-"""Explicit live replay acceptance requiring an authorized browser persona.
+"""Explicit live snapshot acceptance requiring an authorized browser persona.
 
 Run this file by path with AUTH_STORAGE_FILE set to the existing persona's
 storage-state JSON. These tests capture real public documents through the CLI;
@@ -16,18 +16,18 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from .conftest import cli_env, run_archivebox_cmd
-from .test_provider_plugin_replay import capture_and_replay, check_document_browser, check_pdf_viewer
+from .test_provider_plugin_preview import capture_and_preview, check_document_browser, check_pdf_viewer
 
 
 @pytest.mark.parametrize("plugin", ["figma", "miro", "canva"])
-def test_authenticated_public_provider_capture_and_replay(plugin, initialized_archive, browser_runtime):
+def test_authenticated_public_provider_capture_and_preview(plugin, initialized_archive, browser_runtime):
     auth = os.environ.get("AUTH_STORAGE_FILE")
     assert auth and Path(auth).is_file(), "Set AUTH_STORAGE_FILE to an authorized provider persona"
     # Match the signed-in interactive browser used by these provider export
     # flows. Figma and Canva reject headless Chromium even with valid cookies.
-    manifest = capture_and_replay(plugin, initialized_archive, browser_runtime, headless=False)
+    manifest = capture_and_preview(plugin, initialized_archive, browser_runtime, headless=False)
 
-    # Use the same capture after the replay server stops. A local file must
+    # Use the same capture after the ArchiveBox server stops. A local file must
     # work without the provider session, a warm browser cache or a network.
     destination = initialized_archive / "export"
     exported = run_archivebox_cmd(

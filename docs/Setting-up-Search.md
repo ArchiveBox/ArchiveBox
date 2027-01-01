@@ -18,7 +18,7 @@ Sonic is enabled by default. An empty index, a timeout or a connection failure d
 
 A missing index entry, unreadable file or exhausted budget can leave membership unknown, including under negation. Editing the query or leaving the page cancels the stream. REST search and metadata export responses carry `X-ArchiveBox-Search-Partial: 1` when coverage is incomplete. The CLI reports partial coverage on stderr. A partial search can display confirmed matches, but `update` and `remove` stop if the selection is incomplete. Use `-f exact` to select known URLs without consulting the content index.
 
-Smart Folders accept database-backed search expressions and the Advanced rule builder. Their saved sort and limit apply to the combined membership. Persistent membership must be decidable from database rows because moves and webhooks use it during writes. Full-text, file and link searches are available in the ordinary search field. Copied export URLs replay the expression and filters against current, authorized rows.
+Smart Folders accept database-backed search expressions and the Advanced rule builder. Their saved sort and limit apply to the combined membership. Persistent membership must be decidable from database rows because moves and webhooks use it during writes. Full-text, file and link searches are available in the ordinary search field. Copied export URLs apply the expression and filters against current, authorized rows.
 
 ## ArchiveBox Search Backends
 

@@ -9,7 +9,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 
 from archivebox.tests.conftest import ADMIN_TEST_HOST
-from archivebox.tests.test_original_domain_replay import saved_site  # noqa: F401
+from archivebox.tests.test_original_domain import saved_site  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -91,7 +91,7 @@ def test_site_export_ui_requires_absolute_server_path(admin_client, saved_site):
     assert page.json() == {"format": "html_zip", "query": "domain=example.com", "count": 0, "jobs": []}
 
 
-def test_replay_setting_uses_machine_config(admin_client, saved_site):
+def test_snapshot_setting_uses_machine_config(admin_client, saved_site):
     from archivebox.config.collection import _load_file_config_dict
     from archivebox.config.common import get_config
     from archivebox.machine.models import Machine
@@ -99,7 +99,7 @@ def test_replay_setting_uses_machine_config(admin_client, saved_site):
     crawl = saved_site[0][0].crawl
     crawl.tags_str = "site-clone"
     crawl.save(update_fields=["tags_str"])
-    endpoint = f"/admin/domains/{crawl.pk}/replay-settings/"
+    endpoint = f"/admin/domains/{crawl.pk}/link-settings/"
     before = dict(require(Machine.current().config))
     for enabled in (True, False):
         response = admin_client.post(endpoint, {"rewrite_archived_links": "on"} if enabled else {}, HTTP_HOST=ADMIN_TEST_HOST)
@@ -440,7 +440,7 @@ def test_query_export_combines_native_filters_and_public_visibility(saved_site, 
 
 
 @pytest.fixture
-def export_replay_bundle(cached_abxpkg_lib_dir):
+def export_viewer_bundle(cached_abxpkg_lib_dir):
     import os
     from pathlib import Path
 
@@ -451,12 +451,12 @@ def export_replay_bundle(cached_abxpkg_lib_dir):
     install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=dict(os.environ))
 
 
-def test_archive_job_api_exports_selected_files_and_revokes_public_download(export_replay_bundle, initialized_archive):
+def test_archive_job_api_exports_selected_files_and_revokes_public_download(export_viewer_bundle, initialized_archive):
     from pathlib import Path
 
     from archivebox.tests.conftest import run_python_cwd
 
-    fixture = Path(__file__).parent / "fixtures/original-domain-replay"
+    fixture = Path(__file__).parent / "fixtures/original-domain"
     script = """
 import os
 from pathlib import Path
@@ -847,7 +847,7 @@ def test_native_static_export_accepts_snapshot_without_html(snapshot, tmp_path):
     assert json.loads((destination / "pages.json").read_text()) == []
 
 
-def test_removed_replay_export_is_rejected_across_entry_points(admin_client, saved_site, tmp_path):
+def test_removed_export_format_is_rejected_across_entry_points(admin_client, saved_site, tmp_path):
     from archivebox.domains.export_service import launch_export
     from archivebox.machine.models import Process
 
@@ -891,7 +891,7 @@ def test_snapshot_export_formats_share_query_and_sort(admin_client, saved_site, 
 
 
 @pytest.mark.parametrize("format", ["html_zip", "wacz"])
-def test_archive_parts_preserve_selection_and_finished_downloads(export_replay_bundle, saved_site, tmp_path, format):
+def test_archive_parts_preserve_selection_and_finished_downloads(export_viewer_bundle, saved_site, tmp_path, format):
     import zipfile
     from pathlib import Path
     from archivebox.core.models import ArchiveResult, Snapshot
@@ -914,7 +914,7 @@ def test_archive_parts_preserve_selection_and_finished_downloads(export_replay_b
     export_snapshot_part(queryset.filter(pk=require(queryset.first()).pk), destination=single, format=format, max_bytes=1024**3)
     limit = (single / ("site.wacz" if format == "wacz" else "site.zip")).stat().st_size * 2 + 1024
     if format == "html_zip":
-        # The static writer budgets uncompressed files, including replay copies.
+        # The static writer budgets uncompressed files, including HTML copies.
         from archivebox.domains.exports import export_snapshots_to_directory
 
         sizes = []

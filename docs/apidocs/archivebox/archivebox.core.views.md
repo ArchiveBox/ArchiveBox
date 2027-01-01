@@ -15,8 +15,8 @@
 :class: autosummary longtable
 :align: left
 
-* - {py:obj}`SnapshotReplayAuthView <archivebox.core.views.SnapshotReplayAuthView>`
-  - ```{autodoc2-docstring} archivebox.core.views.SnapshotReplayAuthView
+* - {py:obj}`SnapshotAuthView <archivebox.core.views.SnapshotAuthView>`
+  - ```{autodoc2-docstring} archivebox.core.views.SnapshotAuthView
     :summary:
     ```
 * - {py:obj}`HomepageView <archivebox.core.views.HomepageView>`
@@ -35,16 +35,16 @@
   - ```{autodoc2-docstring} archivebox.core.views.SnapshotHostView
     :summary:
     ```
-* - {py:obj}`SnapshotReplayView <archivebox.core.views.SnapshotReplayView>`
-  - ```{autodoc2-docstring} archivebox.core.views.SnapshotReplayView
+* - {py:obj}`SnapshotFileView <archivebox.core.views.SnapshotFileView>`
+  - ```{autodoc2-docstring} archivebox.core.views.SnapshotFileView
     :summary:
     ```
 * - {py:obj}`OriginalDomainHostView <archivebox.core.views.OriginalDomainHostView>`
   - ```{autodoc2-docstring} archivebox.core.views.OriginalDomainHostView
     :summary:
     ```
-* - {py:obj}`OriginalDomainReplayView <archivebox.core.views.OriginalDomainReplayView>`
-  - ```{autodoc2-docstring} archivebox.core.views.OriginalDomainReplayView
+* - {py:obj}`OriginalDomainView <archivebox.core.views.OriginalDomainView>`
+  - ```{autodoc2-docstring} archivebox.core.views.OriginalDomainView
     :summary:
     ```
 * - {py:obj}`PublicIndexView <archivebox.core.views.PublicIndexView>`
@@ -83,28 +83,28 @@
   - ```{autodoc2-docstring} archivebox.core.views._admin_login_redirect_or_forbidden
     :summary:
     ```
-* - {py:obj}`_replay_cookie_name <archivebox.core.views._replay_cookie_name>`
-  - ```{autodoc2-docstring} archivebox.core.views._replay_cookie_name
+* - {py:obj}`_snapshot_cookie_name <archivebox.core.views._snapshot_cookie_name>`
+  - ```{autodoc2-docstring} archivebox.core.views._snapshot_cookie_name
     :summary:
     ```
-* - {py:obj}`_clean_replay_next <archivebox.core.views._clean_replay_next>`
-  - ```{autodoc2-docstring} archivebox.core.views._clean_replay_next
+* - {py:obj}`_clean_snapshot_next <archivebox.core.views._clean_snapshot_next>`
+  - ```{autodoc2-docstring} archivebox.core.views._clean_snapshot_next
     :summary:
     ```
-* - {py:obj}`_replay_payload_is_valid <archivebox.core.views._replay_payload_is_valid>`
-  - ```{autodoc2-docstring} archivebox.core.views._replay_payload_is_valid
+* - {py:obj}`_snapshot_payload_is_valid <archivebox.core.views._snapshot_payload_is_valid>`
+  - ```{autodoc2-docstring} archivebox.core.views._snapshot_payload_is_valid
     :summary:
     ```
-* - {py:obj}`_has_replay_cookie <archivebox.core.views._has_replay_cookie>`
-  - ```{autodoc2-docstring} archivebox.core.views._has_replay_cookie
+* - {py:obj}`_has_snapshot_cookie <archivebox.core.views._has_snapshot_cookie>`
+  - ```{autodoc2-docstring} archivebox.core.views._has_snapshot_cookie
     :summary:
     ```
 * - {py:obj}`_private_snapshot_auth_redirect <archivebox.core.views._private_snapshot_auth_redirect>`
   - ```{autodoc2-docstring} archivebox.core.views._private_snapshot_auth_redirect
     :summary:
     ```
-* - {py:obj}`_replay_auth_response <archivebox.core.views._replay_auth_response>`
-  - ```{autodoc2-docstring} archivebox.core.views._replay_auth_response
+* - {py:obj}`_snapshot_auth_response <archivebox.core.views._snapshot_auth_response>`
+  - ```{autodoc2-docstring} archivebox.core.views._snapshot_auth_response
     :summary:
     ```
 * - {py:obj}`_safe_archive_relpath <archivebox.core.views._safe_archive_relpath>`
@@ -127,40 +127,40 @@
   - ```{autodoc2-docstring} archivebox.core.views._plugin_card_document_response
     :summary:
     ```
-* - {py:obj}`_has_original_domain_replay_cookie <archivebox.core.views._has_original_domain_replay_cookie>`
-  - ```{autodoc2-docstring} archivebox.core.views._has_original_domain_replay_cookie
+* - {py:obj}`_has_original_domain_cookie <archivebox.core.views._has_original_domain_cookie>`
+  - ```{autodoc2-docstring} archivebox.core.views._has_original_domain_cookie
     :summary:
     ```
-* - {py:obj}`_visible_replay_snapshots_for_domain <archivebox.core.views._visible_replay_snapshots_for_domain>`
-  - ```{autodoc2-docstring} archivebox.core.views._visible_replay_snapshots_for_domain
+* - {py:obj}`_visible_snapshots_for_domain <archivebox.core.views._visible_snapshots_for_domain>`
+  - ```{autodoc2-docstring} archivebox.core.views._visible_snapshots_for_domain
     :summary:
     ```
-* - {py:obj}`_latest_replay_match <archivebox.core.views._latest_replay_match>`
-  - ```{autodoc2-docstring} archivebox.core.views._latest_replay_match
+* - {py:obj}`_latest_file_match <archivebox.core.views._latest_file_match>`
+  - ```{autodoc2-docstring} archivebox.core.views._latest_file_match
     :summary:
     ```
-* - {py:obj}`_latest_replay_root <archivebox.core.views._latest_replay_root>`
-  - ```{autodoc2-docstring} archivebox.core.views._latest_replay_root
+* - {py:obj}`_latest_output_root <archivebox.core.views._latest_output_root>`
+  - ```{autodoc2-docstring} archivebox.core.views._latest_output_root
     :summary:
     ```
 * - {py:obj}`_original_request_url <archivebox.core.views._original_request_url>`
   - ```{autodoc2-docstring} archivebox.core.views._original_request_url
     :summary:
     ```
-* - {py:obj}`_serve_replay_path <archivebox.core.views._serve_replay_path>`
-  - ```{autodoc2-docstring} archivebox.core.views._serve_replay_path
+* - {py:obj}`_serve_output_path <archivebox.core.views._serve_output_path>`
+  - ```{autodoc2-docstring} archivebox.core.views._serve_output_path
     :summary:
     ```
-* - {py:obj}`_build_snapshot_replay_response <archivebox.core.views._build_snapshot_replay_response>`
-  - ```{autodoc2-docstring} archivebox.core.views._build_snapshot_replay_response
+* - {py:obj}`_build_snapshot_response <archivebox.core.views._build_snapshot_response>`
+  - ```{autodoc2-docstring} archivebox.core.views._build_snapshot_response
     :summary:
     ```
-* - {py:obj}`_serve_snapshot_replay <archivebox.core.views._serve_snapshot_replay>`
-  - ```{autodoc2-docstring} archivebox.core.views._serve_snapshot_replay
+* - {py:obj}`_serve_snapshot <archivebox.core.views._serve_snapshot>`
+  - ```{autodoc2-docstring} archivebox.core.views._serve_snapshot
     :summary:
     ```
-* - {py:obj}`_serve_original_domain_replay <archivebox.core.views._serve_original_domain_replay>`
-  - ```{autodoc2-docstring} archivebox.core.views._serve_original_domain_replay
+* - {py:obj}`_serve_original_domain <archivebox.core.views._serve_original_domain>`
+  - ```{autodoc2-docstring} archivebox.core.views._serve_original_domain
     :summary:
     ```
 * - {py:obj}`live_config_list_view <archivebox.core.views.live_config_list_view>`
@@ -187,20 +187,20 @@
   - ```{autodoc2-docstring} archivebox.core.views._SNAPSHOT_SUFFIX_PKS_MAX
     :summary:
     ```
-* - {py:obj}`REPLAY_AUTH_SALT <archivebox.core.views.REPLAY_AUTH_SALT>`
-  - ```{autodoc2-docstring} archivebox.core.views.REPLAY_AUTH_SALT
+* - {py:obj}`SNAPSHOT_AUTH_SALT <archivebox.core.views.SNAPSHOT_AUTH_SALT>`
+  - ```{autodoc2-docstring} archivebox.core.views.SNAPSHOT_AUTH_SALT
     :summary:
     ```
-* - {py:obj}`REPLAY_GRANT_SALT <archivebox.core.views.REPLAY_GRANT_SALT>`
-  - ```{autodoc2-docstring} archivebox.core.views.REPLAY_GRANT_SALT
+* - {py:obj}`SNAPSHOT_GRANT_SALT <archivebox.core.views.SNAPSHOT_GRANT_SALT>`
+  - ```{autodoc2-docstring} archivebox.core.views.SNAPSHOT_GRANT_SALT
     :summary:
     ```
-* - {py:obj}`REPLAY_COOKIE_PREFIX <archivebox.core.views.REPLAY_COOKIE_PREFIX>`
-  - ```{autodoc2-docstring} archivebox.core.views.REPLAY_COOKIE_PREFIX
+* - {py:obj}`SNAPSHOT_COOKIE_PREFIX <archivebox.core.views.SNAPSHOT_COOKIE_PREFIX>`
+  - ```{autodoc2-docstring} archivebox.core.views.SNAPSHOT_COOKIE_PREFIX
     :summary:
     ```
-* - {py:obj}`REPLAY_GRANT_MAX_AGE <archivebox.core.views.REPLAY_GRANT_MAX_AGE>`
-  - ```{autodoc2-docstring} archivebox.core.views.REPLAY_GRANT_MAX_AGE
+* - {py:obj}`SNAPSHOT_GRANT_MAX_AGE <archivebox.core.views.SNAPSHOT_GRANT_MAX_AGE>`
+  - ```{autodoc2-docstring} archivebox.core.views.SNAPSHOT_GRANT_MAX_AGE
     :summary:
     ```
 ````
@@ -249,71 +249,71 @@
 ```
 ````
 
-````{py:data} REPLAY_AUTH_SALT
-:canonical: archivebox.core.views.REPLAY_AUTH_SALT
+````{py:data} SNAPSHOT_AUTH_SALT
+:canonical: archivebox.core.views.SNAPSHOT_AUTH_SALT
 :value: >
    'archivebox.private-snapshot-replay.v2'
 
-```{autodoc2-docstring} archivebox.core.views.REPLAY_AUTH_SALT
+```{autodoc2-docstring} archivebox.core.views.SNAPSHOT_AUTH_SALT
 ```
 
 ````
 
-````{py:data} REPLAY_GRANT_SALT
-:canonical: archivebox.core.views.REPLAY_GRANT_SALT
+````{py:data} SNAPSHOT_GRANT_SALT
+:canonical: archivebox.core.views.SNAPSHOT_GRANT_SALT
 :value: >
    'archivebox.private-snapshot-replay-grant.v1'
 
-```{autodoc2-docstring} archivebox.core.views.REPLAY_GRANT_SALT
+```{autodoc2-docstring} archivebox.core.views.SNAPSHOT_GRANT_SALT
 ```
 
 ````
 
-````{py:data} REPLAY_COOKIE_PREFIX
-:canonical: archivebox.core.views.REPLAY_COOKIE_PREFIX
+````{py:data} SNAPSHOT_COOKIE_PREFIX
+:canonical: archivebox.core.views.SNAPSHOT_COOKIE_PREFIX
 :value: >
    None
 
-```{autodoc2-docstring} archivebox.core.views.REPLAY_COOKIE_PREFIX
+```{autodoc2-docstring} archivebox.core.views.SNAPSHOT_COOKIE_PREFIX
 ```
 
 ````
 
-````{py:data} REPLAY_GRANT_MAX_AGE
-:canonical: archivebox.core.views.REPLAY_GRANT_MAX_AGE
+````{py:data} SNAPSHOT_GRANT_MAX_AGE
+:canonical: archivebox.core.views.SNAPSHOT_GRANT_MAX_AGE
 :value: >
    60
 
-```{autodoc2-docstring} archivebox.core.views.REPLAY_GRANT_MAX_AGE
+```{autodoc2-docstring} archivebox.core.views.SNAPSHOT_GRANT_MAX_AGE
 ```
 
 ````
 
-````{py:function} _replay_cookie_name(snapshot: archivebox.core.models.Snapshot) -> str
-:canonical: archivebox.core.views._replay_cookie_name
+````{py:function} _snapshot_cookie_name(snapshot: archivebox.core.models.Snapshot) -> str
+:canonical: archivebox.core.views._snapshot_cookie_name
 
-```{autodoc2-docstring} archivebox.core.views._replay_cookie_name
+```{autodoc2-docstring} archivebox.core.views._snapshot_cookie_name
 ```
 ````
 
-````{py:function} _clean_replay_next(path: str | None) -> str
-:canonical: archivebox.core.views._clean_replay_next
+````{py:function} _clean_snapshot_next(path: str | None) -> str
+:canonical: archivebox.core.views._clean_snapshot_next
 
-```{autodoc2-docstring} archivebox.core.views._clean_replay_next
+```{autodoc2-docstring} archivebox.core.views._clean_snapshot_next
 ```
 ````
 
-````{py:function} _replay_payload_is_valid(payload: dict, snapshot: archivebox.core.models.Snapshot) -> bool
-:canonical: archivebox.core.views._replay_payload_is_valid
+````{py:function} _snapshot_payload_is_valid(payload: dict, snapshot: archivebox.core.models.Snapshot) -> bool
+:canonical: archivebox.core.views._snapshot_payload_is_valid
 
-```{autodoc2-docstring} archivebox.core.views._replay_payload_is_valid
+```{autodoc2-docstring} archivebox.core.views._snapshot_payload_is_valid
 ```
 ````
 
-````{py:function} _has_replay_cookie(request: django.http.HttpRequest, snapshot: archivebox.core.models.Snapshot) -> bool
-:canonical: archivebox.core.views._has_replay_cookie
+````{py:function} _has_snapshot_cookie(request: django.http.HttpRequest, snapshot: archivebox.core.models.Snapshot) -> bool
+:canonical: archivebox.core.views._has_snapshot_cookie
 
-```{autodoc2-docstring} archivebox.core.views._has_replay_cookie
+```{autodoc2-docstring} archivebox.core.views._has_snapshot_cookie
 ```
 ````
 
@@ -324,25 +324,25 @@
 ```
 ````
 
-````{py:function} _replay_auth_response(request: django.http.HttpRequest, snapshot: archivebox.core.models.Snapshot)
-:canonical: archivebox.core.views._replay_auth_response
+````{py:function} _snapshot_auth_response(request: django.http.HttpRequest, snapshot: archivebox.core.models.Snapshot)
+:canonical: archivebox.core.views._snapshot_auth_response
 
-```{autodoc2-docstring} archivebox.core.views._replay_auth_response
+```{autodoc2-docstring} archivebox.core.views._snapshot_auth_response
 ```
 ````
 
-`````{py:class} SnapshotReplayAuthView
-:canonical: archivebox.core.views.SnapshotReplayAuthView
+`````{py:class} SnapshotAuthView
+:canonical: archivebox.core.views.SnapshotAuthView
 
 Bases: {py:obj}`django.views.View`
 
-```{autodoc2-docstring} archivebox.core.views.SnapshotReplayAuthView
+```{autodoc2-docstring} archivebox.core.views.SnapshotAuthView
 ```
 
 ````{py:method} get(request: django.http.HttpRequest)
-:canonical: archivebox.core.views.SnapshotReplayAuthView.get
+:canonical: archivebox.core.views.SnapshotAuthView.get
 
-```{autodoc2-docstring} archivebox.core.views.SnapshotReplayAuthView.get
+```{autodoc2-docstring} archivebox.core.views.SnapshotAuthView.get
 ```
 
 ````
@@ -465,31 +465,31 @@ Bases: {py:obj}`django.views.View`
 ```
 ````
 
-````{py:function} _has_original_domain_replay_cookie(request: django.http.HttpRequest, domain: str) -> bool
-:canonical: archivebox.core.views._has_original_domain_replay_cookie
+````{py:function} _has_original_domain_cookie(request: django.http.HttpRequest, domain: str) -> bool
+:canonical: archivebox.core.views._has_original_domain_cookie
 
-```{autodoc2-docstring} archivebox.core.views._has_original_domain_replay_cookie
+```{autodoc2-docstring} archivebox.core.views._has_original_domain_cookie
 ```
 ````
 
-````{py:function} _visible_replay_snapshots_for_domain(request: django.http.HttpRequest, domain: str) -> list[archivebox.core.models.Snapshot]
-:canonical: archivebox.core.views._visible_replay_snapshots_for_domain
+````{py:function} _visible_snapshots_for_domain(request: django.http.HttpRequest, domain: str) -> list[archivebox.core.models.Snapshot]
+:canonical: archivebox.core.views._visible_snapshots_for_domain
 
-```{autodoc2-docstring} archivebox.core.views._visible_replay_snapshots_for_domain
+```{autodoc2-docstring} archivebox.core.views._visible_snapshots_for_domain
 ```
 ````
 
-````{py:function} _latest_replay_match(snapshots: list[archivebox.core.models.Snapshot], domain: str, rel_path: str) -> tuple[archivebox.core.models.Snapshot, pathlib.Path, pathlib.Path] | None
-:canonical: archivebox.core.views._latest_replay_match
+````{py:function} _latest_file_match(snapshots: list[archivebox.core.models.Snapshot], domain: str, rel_path: str) -> tuple[archivebox.core.models.Snapshot, pathlib.Path, pathlib.Path] | None
+:canonical: archivebox.core.views._latest_file_match
 
-```{autodoc2-docstring} archivebox.core.views._latest_replay_match
+```{autodoc2-docstring} archivebox.core.views._latest_file_match
 ```
 ````
 
-````{py:function} _latest_replay_root(snapshots: list[archivebox.core.models.Snapshot], domain: str) -> tuple[archivebox.core.models.Snapshot, pathlib.Path] | None
-:canonical: archivebox.core.views._latest_replay_root
+````{py:function} _latest_output_root(snapshots: list[archivebox.core.models.Snapshot], domain: str) -> tuple[archivebox.core.models.Snapshot, pathlib.Path] | None
+:canonical: archivebox.core.views._latest_output_root
 
-```{autodoc2-docstring} archivebox.core.views._latest_replay_root
+```{autodoc2-docstring} archivebox.core.views._latest_output_root
 ```
 ````
 
@@ -500,31 +500,31 @@ Bases: {py:obj}`django.views.View`
 ```
 ````
 
-````{py:function} _serve_replay_path(request, snapshot_root: pathlib.Path, replay_root: pathlib.Path, rel_path: str, show_indexes: bool)
-:canonical: archivebox.core.views._serve_replay_path
+````{py:function} _serve_output_path(request, snapshot_root: pathlib.Path, output_root: pathlib.Path, rel_path: str, show_indexes: bool)
+:canonical: archivebox.core.views._serve_output_path
 
-```{autodoc2-docstring} archivebox.core.views._serve_replay_path
+```{autodoc2-docstring} archivebox.core.views._serve_output_path
 ```
 ````
 
-````{py:function} _build_snapshot_replay_response(request: django.http.HttpRequest, snapshot: archivebox.core.models.Snapshot, path: str = '')
-:canonical: archivebox.core.views._build_snapshot_replay_response
+````{py:function} _build_snapshot_response(request: django.http.HttpRequest, snapshot: archivebox.core.models.Snapshot, path: str = '')
+:canonical: archivebox.core.views._build_snapshot_response
 
-```{autodoc2-docstring} archivebox.core.views._build_snapshot_replay_response
+```{autodoc2-docstring} archivebox.core.views._build_snapshot_response
 ```
 ````
 
-````{py:function} _serve_snapshot_replay(request: django.http.HttpRequest, snapshot: archivebox.core.models.Snapshot, path: str = '')
-:canonical: archivebox.core.views._serve_snapshot_replay
+````{py:function} _serve_snapshot(request: django.http.HttpRequest, snapshot: archivebox.core.models.Snapshot, path: str = '')
+:canonical: archivebox.core.views._serve_snapshot
 
-```{autodoc2-docstring} archivebox.core.views._serve_snapshot_replay
+```{autodoc2-docstring} archivebox.core.views._serve_snapshot
 ```
 ````
 
-````{py:function} _serve_original_domain_replay(request: django.http.HttpRequest, domain: str, path: str = '')
-:canonical: archivebox.core.views._serve_original_domain_replay
+````{py:function} _serve_original_domain(request: django.http.HttpRequest, domain: str, path: str = '')
+:canonical: archivebox.core.views._serve_original_domain
 
-```{autodoc2-docstring} archivebox.core.views._serve_original_domain_replay
+```{autodoc2-docstring} archivebox.core.views._serve_original_domain
 ```
 ````
 
@@ -546,18 +546,18 @@ Bases: {py:obj}`django.views.View`
 
 `````
 
-`````{py:class} SnapshotReplayView
-:canonical: archivebox.core.views.SnapshotReplayView
+`````{py:class} SnapshotFileView
+:canonical: archivebox.core.views.SnapshotFileView
 
 Bases: {py:obj}`django.views.View`
 
-```{autodoc2-docstring} archivebox.core.views.SnapshotReplayView
+```{autodoc2-docstring} archivebox.core.views.SnapshotFileView
 ```
 
 ````{py:method} get(request, snapshot_id: str, path: str = '')
-:canonical: archivebox.core.views.SnapshotReplayView.get
+:canonical: archivebox.core.views.SnapshotFileView.get
 
-```{autodoc2-docstring} archivebox.core.views.SnapshotReplayView.get
+```{autodoc2-docstring} archivebox.core.views.SnapshotFileView.get
 ```
 
 ````
@@ -582,18 +582,18 @@ Bases: {py:obj}`django.views.View`
 
 `````
 
-`````{py:class} OriginalDomainReplayView
-:canonical: archivebox.core.views.OriginalDomainReplayView
+`````{py:class} OriginalDomainView
+:canonical: archivebox.core.views.OriginalDomainView
 
 Bases: {py:obj}`django.views.View`
 
-```{autodoc2-docstring} archivebox.core.views.OriginalDomainReplayView
+```{autodoc2-docstring} archivebox.core.views.OriginalDomainView
 ```
 
 ````{py:method} get(request, domain: str, path: str = '')
-:canonical: archivebox.core.views.OriginalDomainReplayView.get
+:canonical: archivebox.core.views.OriginalDomainView.get
 
-```{autodoc2-docstring} archivebox.core.views.OriginalDomainReplayView.get
+```{autodoc2-docstring} archivebox.core.views.OriginalDomainView.get
 ```
 
 ````

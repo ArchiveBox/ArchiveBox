@@ -999,11 +999,11 @@ Bases: {py:obj}`archivebox.config.configset.BaseConfigSet`
 
 ````
 
-````{py:property} ENABLES_FULL_JS_REPLAY
-:canonical: archivebox.config.common.ServerConfig.ENABLES_FULL_JS_REPLAY
+````{py:property} ENABLES_ARCHIVED_JS
+:canonical: archivebox.config.common.ServerConfig.ENABLES_ARCHIVED_JS
 :type: bool
 
-```{autodoc2-docstring} archivebox.config.common.ServerConfig.ENABLES_FULL_JS_REPLAY
+```{autodoc2-docstring} archivebox.config.common.ServerConfig.ENABLES_ARCHIVED_JS
 ```
 
 ````

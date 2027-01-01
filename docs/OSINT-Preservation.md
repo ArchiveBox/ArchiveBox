@@ -17,13 +17,13 @@ For Docker, prefix these commands with `docker compose run --rm archivebox`. If 
 
 Legacy `PUBLIC_INDEX` and `PUBLIC_SNAPSHOTS` are translated when `PERMISSIONS` is absent. Prefer an explicit `PERMISSIONS` setting for new deployments. It supplies the default for new captures; audit existing snapshots separately.
 
-For a single hostname behind a reverse proxy, configure the public URL and replay mode:
+For a single hostname behind a reverse proxy, configure the public URL and security mode:
 
 ```console
 archivebox config --set BASE_URL=https://archive.example.org SERVER_SECURITY_MODE=safe-onedomain-nojsreplay
 ```
 
-Host and CSRF settings are derived from these inputs. Old `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` values may help infer the URL during migration, but do not act as direct Django overrides. Single-domain safe mode disables archived JavaScript. Full JavaScript replay needs the separate origins, DNS, and TLS described in [Security Overview](Security-Overview).
+Host and CSRF settings are derived from these inputs. Old `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` values may help infer the URL during migration, but do not act as direct Django overrides. Single-domain safe mode disables archived JavaScript. Running archived JavaScript needs the separate origins, DNS, and TLS described in [Security Overview](Security-Overview).
 
 ## Administrator login
 
@@ -81,4 +81,4 @@ Install the upstream client with `uv tool install opentimestamps-client`. Verifi
 
 Create a dedicated browser identity, sign in to the source, sync it with the ArchiveBox extension into a named persona, then choose that persona for the crawl or API `persona` field. Test one document and inspect its saved content before enabling recurring captures. Session expiry, access restrictions, or authentication challenges can yield a login page instead of the intended document. Persona cookies are credentials; keep the collection and backups private. See [browser persona setup](Chromium-Install).
 
-Keep SQLite and active runtime state on a local filesystem. Use [Admin → Machine → Storage setup](Setting-up-Storage) to upload sealed captures. Leave the local cache limit at `0` to retain the originals. Verify snapshot contents, proof files and replay from a restored copy before changing storage paths.
+Keep SQLite and active runtime state on a local filesystem. Use [Admin → Machine → Storage setup](Setting-up-Storage) to upload sealed captures. Leave the local cache limit at `0` to retain the originals. Verify snapshot contents, proof files and saved pages from a restored copy before changing storage paths.

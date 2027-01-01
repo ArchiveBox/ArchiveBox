@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from archivebox.core.replay_timing import ReplayIOOperation
-from archivebox.misc.replay_open import ReplayOpenCancelled, ReplayOpenWorkers, casefold_archive_path, is_fuse_path, select_output_root
+from archivebox.core.snapshot_timing import FileOperation
+from archivebox.misc.file_lookup import FileLookupCancelled, FileLookupWorkers, casefold_archive_path, is_fuse_path, select_output_root
 
 
 def test_archive_casefold_preserves_resolved_relative_path(tmp_path):
@@ -27,10 +27,10 @@ def test_archive_casefold_preserves_resolved_relative_path(tmp_path):
     if sys.platform != "linux":
         return
 
-    workers = ReplayOpenWorkers()
+    workers = FileLookupWorkers()
 
     def operation():
-        return ReplayIOOperation("casefold_lookup", time.perf_counter(), threading.get_ident(), threading.get_native_id())
+        return FileOperation("casefold_lookup", time.perf_counter(), threading.get_ident(), threading.get_native_id())
 
     flags = os.O_PATH | os.O_CLOEXEC
 
@@ -64,7 +64,7 @@ def test_archive_casefold_preserves_resolved_relative_path(tmp_path):
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux O_PATH lookup")
 def test_exact_casefold_open_does_not_list_parent(tmp_path, monkeypatch):
-    from archivebox.misc import replay_open
+    from archivebox.misc import file_lookup
 
     parent = tmp_path / "outputs"
     parent.mkdir()
@@ -74,28 +74,28 @@ def test_exact_casefold_open_does_not_list_parent(tmp_path, monkeypatch):
         pytest.fail("the exact filename does not require a directory listing")
 
     with monkeypatch.context() as patch:
-        patch.setattr(replay_open.os, "scandir", unexpected_scan)
+        patch.setattr(file_lookup.os, "scandir", unexpected_scan)
         stage = bytearray(1)
-        relative, fd = replay_open._open_casefold_archive_path(tmp_path, "outputs/Note.txt", os.O_PATH | os.O_CLOEXEC, stage)
+        relative, fd = file_lookup._open_casefold_archive_path(tmp_path, "outputs/Note.txt", os.O_PATH | os.O_CLOEXEC, stage)
     try:
         assert relative == "outputs/Note.txt"
-        assert replay_open.LOOKUP_STAGES[stage[0]] == "exact_leaf"
+        assert file_lookup.LOOKUP_STAGES[stage[0]] == "exact_leaf"
         assert Path(f"/proc/self/fd/{fd}").read_bytes() == b"output"
     finally:
         os.close(fd)
 
 
-def test_owned_replay_file_worker_reuses_and_cancels_one_lookup(tmp_path):
+def test_owned_snapshot_file_worker_reuses_and_cancels_one_lookup(tmp_path):
     target = tmp_path / "archived.txt"
     target.write_bytes(b"owned archive data")
     assert not is_fuse_path(target)
     if sys.platform != "linux":
         return
 
-    workers = ReplayOpenWorkers()
+    workers = FileLookupWorkers()
 
     def new_operation():
-        return ReplayIOOperation("output_path_open", time.perf_counter(), threading.get_ident(), threading.get_native_id())
+        return FileOperation("output_path_open", time.perf_counter(), threading.get_ident(), threading.get_native_id())
 
     def read():
         fd = workers.open(target, os.O_CLOEXEC | os.O_PATH, new_operation())
@@ -145,7 +145,7 @@ def test_owned_replay_file_worker_reuses_and_cancels_one_lookup(tmp_path):
                 assert sibling != pid
             finally:
                 blocked.cancel()
-            with pytest.raises(ReplayOpenCancelled):
+            with pytest.raises(FileLookupCancelled):
                 wait.result(timeout=2)
         assert blocked.process_id is None
         if stage is not None:
@@ -156,7 +156,7 @@ def test_owned_replay_file_worker_reuses_and_cancels_one_lookup(tmp_path):
         workers.close()
 
 
-def test_parallel_replay_opens_reuse_processes_between_bursts(tmp_path):
+def test_parallel_file_lookups_reuse_processes_between_bursts(tmp_path):
     if sys.platform != "linux":
         return
 
@@ -165,13 +165,13 @@ def test_parallel_replay_opens_reuse_processes_between_bursts(tmp_path):
     paths = [tmp_path / str(index) for index in range(4)]
     for path in paths:
         os.mkfifo(path)
-    workers = ReplayOpenWorkers(web_workers=os.process_cpu_count() or 1)
+    workers = FileLookupWorkers(web_workers=os.process_cpu_count() or 1)
     try:
         with ThreadPoolExecutor(len(paths)) as executor:
             previous = None
             for _ in range(2):
                 operations = [
-                    ReplayIOOperation("output_path_open", time.perf_counter(), threading.get_ident(), threading.get_native_id())
+                    FileOperation("output_path_open", time.perf_counter(), threading.get_ident(), threading.get_native_id())
                     for path in paths
                 ]
                 opens = [executor.submit(workers.open, path, os.O_RDONLY | os.O_CLOEXEC, op) for path, op in zip(paths, operations)]
@@ -205,10 +205,10 @@ def test_owned_directory_scan_uses_pinned_directory_and_reuses_worker(tmp_path):
     (path / "alias").symlink_to("file.txt")
     (path / ".hidden").touch()
     pinned_fd = os.open(path, os.O_PATH | os.O_DIRECTORY)
-    workers = ReplayOpenWorkers()
+    workers = FileLookupWorkers()
 
     def operation():
-        return ReplayIOOperation("directory_scan", time.perf_counter(), threading.get_ident(), threading.get_native_id())
+        return FileOperation("directory_scan", time.perf_counter(), threading.get_ident(), threading.get_native_id())
 
     try:
         path.rename(tmp_path / "original")

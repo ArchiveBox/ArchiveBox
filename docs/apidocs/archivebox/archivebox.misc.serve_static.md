@@ -95,8 +95,8 @@
   - ```{autodoc2-docstring} archivebox.misc.serve_static._passive_html_thumbnail
     :summary:
     ```
-* - {py:obj}`_rewrite_replay_document_for_request <archivebox.misc.serve_static._rewrite_replay_document_for_request>`
-  - ```{autodoc2-docstring} archivebox.misc.serve_static._rewrite_replay_document_for_request
+* - {py:obj}`_rewrite_snapshot_document_for_request <archivebox.misc.serve_static._rewrite_snapshot_document_for_request>`
+  - ```{autodoc2-docstring} archivebox.misc.serve_static._rewrite_snapshot_document_for_request
     :summary:
     ```
 * - {py:obj}`_apply_transformed_html_preview_style <archivebox.misc.serve_static._apply_transformed_html_preview_style>`
@@ -115,12 +115,12 @@
   - ```{autodoc2-docstring} archivebox.misc.serve_static._content_type_base
     :summary:
     ```
-* - {py:obj}`_is_risky_replay_document <archivebox.misc.serve_static._is_risky_replay_document>`
-  - ```{autodoc2-docstring} archivebox.misc.serve_static._is_risky_replay_document
+* - {py:obj}`_is_risky_snapshot_document <archivebox.misc.serve_static._is_risky_snapshot_document>`
+  - ```{autodoc2-docstring} archivebox.misc.serve_static._is_risky_snapshot_document
     :summary:
     ```
-* - {py:obj}`_apply_archive_replay_headers <archivebox.misc.serve_static._apply_archive_replay_headers>`
-  - ```{autodoc2-docstring} archivebox.misc.serve_static._apply_archive_replay_headers
+* - {py:obj}`_apply_snapshot_headers <archivebox.misc.serve_static._apply_snapshot_headers>`
+  - ```{autodoc2-docstring} archivebox.misc.serve_static._apply_snapshot_headers
     :summary:
     ```
 * - {py:obj}`serve_static_with_byterange_support <archivebox.misc.serve_static.serve_static_with_byterange_support>`
@@ -175,16 +175,16 @@
   - ```{autodoc2-docstring} archivebox.misc.serve_static.HTML_DOCUMENT_RE
     :summary:
     ```
-* - {py:obj}`RISKY_REPLAY_MIMETYPES <archivebox.misc.serve_static.RISKY_REPLAY_MIMETYPES>`
-  - ```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_REPLAY_MIMETYPES
+* - {py:obj}`RISKY_SNAPSHOT_MIMETYPES <archivebox.misc.serve_static.RISKY_SNAPSHOT_MIMETYPES>`
+  - ```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_SNAPSHOT_MIMETYPES
     :summary:
     ```
-* - {py:obj}`RISKY_REPLAY_EXTENSIONS <archivebox.misc.serve_static.RISKY_REPLAY_EXTENSIONS>`
-  - ```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_REPLAY_EXTENSIONS
+* - {py:obj}`RISKY_SNAPSHOT_EXTENSIONS <archivebox.misc.serve_static.RISKY_SNAPSHOT_EXTENSIONS>`
+  - ```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_SNAPSHOT_EXTENSIONS
     :summary:
     ```
-* - {py:obj}`RISKY_REPLAY_MARKERS <archivebox.misc.serve_static.RISKY_REPLAY_MARKERS>`
-  - ```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_REPLAY_MARKERS
+* - {py:obj}`RISKY_SNAPSHOT_MARKERS <archivebox.misc.serve_static.RISKY_SNAPSHOT_MARKERS>`
+  - ```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_SNAPSHOT_MARKERS
     :summary:
     ```
 ````
@@ -338,7 +338,7 @@
 ```
 ````
 
-````{py:function} _build_directory_zip_response(fullpath: pathlib.Path, path: str, *, is_archive_replay: bool, use_async_stream: bool, config=None) -> django.http.StreamingHttpResponse
+````{py:function} _build_directory_zip_response(fullpath: pathlib.Path, path: str, *, is_snapshot_file: bool, use_async_stream: bool, config=None) -> django.http.StreamingHttpResponse
 :canonical: archivebox.misc.serve_static._build_directory_zip_response
 
 ```{autodoc2-docstring} archivebox.misc.serve_static._build_directory_zip_response
@@ -402,32 +402,32 @@
 
 ````
 
-````{py:data} RISKY_REPLAY_MIMETYPES
-:canonical: archivebox.misc.serve_static.RISKY_REPLAY_MIMETYPES
+````{py:data} RISKY_SNAPSHOT_MIMETYPES
+:canonical: archivebox.misc.serve_static.RISKY_SNAPSHOT_MIMETYPES
 :value: >
    None
 
-```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_REPLAY_MIMETYPES
+```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_SNAPSHOT_MIMETYPES
 ```
 
 ````
 
-````{py:data} RISKY_REPLAY_EXTENSIONS
-:canonical: archivebox.misc.serve_static.RISKY_REPLAY_EXTENSIONS
+````{py:data} RISKY_SNAPSHOT_EXTENSIONS
+:canonical: archivebox.misc.serve_static.RISKY_SNAPSHOT_EXTENSIONS
 :value: >
    None
 
-```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_REPLAY_EXTENSIONS
+```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_SNAPSHOT_EXTENSIONS
 ```
 
 ````
 
-````{py:data} RISKY_REPLAY_MARKERS
-:canonical: archivebox.misc.serve_static.RISKY_REPLAY_MARKERS
+````{py:data} RISKY_SNAPSHOT_MARKERS
+:canonical: archivebox.misc.serve_static.RISKY_SNAPSHOT_MARKERS
 :value: >
    ('<!doctype html', '<html', '<svg')
 
-```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_REPLAY_MARKERS
+```{autodoc2-docstring} archivebox.misc.serve_static.RISKY_SNAPSHOT_MARKERS
 ```
 
 ````
@@ -481,10 +481,10 @@
 ```
 ````
 
-````{py:function} _rewrite_replay_document_for_request(request, html_text: str, document_root: pathlib.Path | None, html_rel_path: str, source_html: str | None = None) -> tuple[str, int]
-:canonical: archivebox.misc.serve_static._rewrite_replay_document_for_request
+````{py:function} _rewrite_snapshot_document_for_request(request, html_text: str, document_root: pathlib.Path | None, html_rel_path: str, source_html: str | None = None) -> tuple[str, int]
+:canonical: archivebox.misc.serve_static._rewrite_snapshot_document_for_request
 
-```{autodoc2-docstring} archivebox.misc.serve_static._rewrite_replay_document_for_request
+```{autodoc2-docstring} archivebox.misc.serve_static._rewrite_snapshot_document_for_request
 ```
 ````
 
@@ -516,21 +516,21 @@
 ```
 ````
 
-````{py:function} _is_risky_replay_document(fullpath: pathlib.Path, content_type: str) -> bool
-:canonical: archivebox.misc.serve_static._is_risky_replay_document
+````{py:function} _is_risky_snapshot_document(fullpath: pathlib.Path, content_type: str) -> bool
+:canonical: archivebox.misc.serve_static._is_risky_snapshot_document
 
-```{autodoc2-docstring} archivebox.misc.serve_static._is_risky_replay_document
+```{autodoc2-docstring} archivebox.misc.serve_static._is_risky_snapshot_document
 ```
 ````
 
-````{py:function} _apply_archive_replay_headers(response: django.http.HttpResponse, *, fullpath: pathlib.Path, content_type: str, is_archive_replay: bool, config=None, **config_kwargs) -> django.http.HttpResponse
-:canonical: archivebox.misc.serve_static._apply_archive_replay_headers
+````{py:function} _apply_snapshot_headers(response: django.http.HttpResponse, *, fullpath: pathlib.Path, content_type: str, is_snapshot_file: bool, config=None, **config_kwargs) -> django.http.HttpResponse
+:canonical: archivebox.misc.serve_static._apply_snapshot_headers
 
-```{autodoc2-docstring} archivebox.misc.serve_static._apply_archive_replay_headers
+```{autodoc2-docstring} archivebox.misc.serve_static._apply_snapshot_headers
 ```
 ````
 
-````{py:function} serve_static_with_byterange_support(request, path, document_root=None, show_indexes=False, is_archive_replay: bool = False)
+````{py:function} serve_static_with_byterange_support(request, path, document_root=None, show_indexes=False, is_snapshot_file: bool = False)
 :canonical: archivebox.misc.serve_static.serve_static_with_byterange_support
 
 ```{autodoc2-docstring} archivebox.misc.serve_static.serve_static_with_byterange_support

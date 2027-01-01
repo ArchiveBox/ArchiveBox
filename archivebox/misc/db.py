@@ -927,7 +927,7 @@ def apply_migrations(
             return recorded
 
         output = stdout if stdout is not None else StringIO()
-        # Do not replay a whole migration run on an arbitrary lock error.
+        # Do not rerun a whole migration run on an arbitrary lock error.
         # Django records completed migrations; the next explicit run resumes.
 
         call_command("migrate", interactive=False, database="default", stdout=output, stderr=stderr, verbosity=verbosity)

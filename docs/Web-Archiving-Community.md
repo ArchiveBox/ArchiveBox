@@ -135,9 +135,9 @@ Indexes of archiving institutions and software maintained by other people.  If t
 | [Timelinize](https://github.com/timelinize/timelinize) Collect and browse personal data locally on a timeline; successor to the archived [Timeliner](https://github.com/mholt/timeliner). | 🆓 | 🏠 | — | 🧩 | files, accounts |
 | https://github.com/karlicoss/grasp capture webpages from Firefox and Chrome into Org-mode documents | 🆓 | 🏠 | — | — | browser |
 | **[SingleFile](https://github.com/gildas-lormeau/SingleFile/) Web Extension / CLI util for Firefox and Chrome to save a web page as a single HTML file** | 🆓 | 🏠 | 🚀 | — | URLs, browser |
-| [Hoardy-Web](https://github.com/Own-Data-Privateer/hoardy-web) Browser extension and local tools that capture HTTP requests/responses for offline replay, mirroring and indexing, including POST traffic. | 🆓 | 🏠 | 🚀 | — | browser |
+| [Hoardy-Web](https://github.com/Own-Data-Privateer/hoardy-web) Browser extension and local tools that capture HTTP requests/responses for offline viewing, mirroring and indexing, including POST traffic. | 🆓 | 🏠 | 🚀 | — | browser |
 | [WebScrapBook](https://github.com/danny0838/webscrapbook) Browser extension for saving, organizing, annotating and editing page captures locally or with a backend server. | 🆓 | 🏠 | 🚀 | — | browser |
-| [Packrat](https://github.com/operating-function/packrat) Chromium extension for archiving browsing history using ArchiveWeb.page capture and ReplayWeb.page replay. | 🆓 | 🏠 | 🚀 | 🇼 | browser |
+| [Packrat](https://github.com/operating-function/packrat) Chromium extension for archiving browsing history using ArchiveWeb.page capture and ReplayWeb.page viewing. | 🆓 | 🏠 | 🚀 | 🇼 | browser |
 | [Diskernet](https://github.com/dosyago/DiskerNet) Archiving tool that uses the Chrome debugger protocol to save each page as-loaded in the browser (formerly 22120 by c0fe or i5ik) | 🆓 💰 | 🏠 | 🚀 | — | browser |
 | [Monolith of Web](https://github.com/rhysd/monolith-of-web) Chrome extension using Monolith compiled to WebAssembly to save a static page as one HTML file. | 🆓 | 🏠 | 🚀 | — | browser |
 | https://github.com/vrtdev/save-page-state A Chrome extension for saving the state of a page in multiple formats | 🆓 | 🏠 | 🚀 | — | browser |
@@ -150,7 +150,7 @@ Indexes of archiving institutions and software maintained by other people.  If t
 | [Slack Dumper](https://github.com/rusq/slackdump) Exports Slack messages, threads, files, channels and users to local storage. | 🆓 | 🏠 | ? | 🧩 | accounts |
 | [tdl](https://github.com/iyear/tdl) Telegram toolkit with file downloads and JSON export of messages and member/subscriber lists. | 🆓 | 🏠 | ? | 🧩 | accounts |
 | [forum-dl](https://github.com/mikwielgus/forum-dl) Alpha-stage forum and mailing-list archiver exporting threads/boards to JSONL, mailbox formats or WARC. | 🆓 | 🏠 | ? | 🇼 🧩 | URLs |
-| [TwitchDownloader](https://github.com/lay295/TwitchDownloader) Downloads Twitch VODs, clips and chat, with chat replay rendering. | 🆓 | 🏠 | ? | 🎥 🧩 | URLs, IDs |
+| [TwitchDownloader](https://github.com/lay295/TwitchDownloader) Downloads Twitch VODs, clips and chat, with synchronized chat. | 🆓 | 🏠 | ? | 🎥 🧩 | URLs, IDs |
 | [cobalt](https://github.com/imputnet/cobalt) Self-hostable multi-site media downloader with a web UI and API. | 🆓 | 🏠 [☁️](https://cobalt.tools/) | ? | 🎥 🧩 | URLs |
 | https://archiveofourown.org/ | — | — | — | — | works |
 | https://github.com/HelloZeroNet/ZeroNet (super cool project) | 🆓 | 🏠 | — | — | sites, files |
@@ -349,8 +349,8 @@ A collection of blog posts and articles about internet archiving, contact me / o
 - **2026-08-18 (updated) · English:** [Data Rescue Activist Tools](https://subjectguides.library.american.edu/data_rescue/tools) — American University Library; government-information preservation resources, including ArchiveBox's local capture use cases.
 - **2025-05-19:** [Building a personal archive of the web](https://alexwlchan.net/2025/personal-archive-of-the-web/) — Alex Chan on manually saving and verifying a personal web archive.
 - **2024-04 · English:** [Sprinter: Speeding Up High-Fidelity Crawling of the Modern Web](https://www.usenix.org/conference/nsdi24/presentation/goel) — USENIX; authors at University of Michigan, Princeton and USC; research on combining browser-based and browserless crawling while preserving fetched resources; compares ArchiveBox, Browsertrix and Brozzler when constructing its baseline.
-- **2024-01-17 · English:** [Web Archiving](https://me.micahrl.com/blog/web-archiving/) — Micah R. Ledbetter; practical WARC/WACZ capture and embedded replay, with ArchiveBox among the alternative capture tools.
-- **2022-07 · English:** [Jawa: Web Archival in the Era of JavaScript](https://www.usenix.org/conference/osdi22/presentation/goel) — USENIX; authors at University of Michigan and Princeton; research on JavaScript replay fidelity and archive storage; uses ArchiveBox as a measured crawling baseline.
+- **2024-01-17 · English:** [Web Archiving](https://me.micahrl.com/blog/web-archiving/) — Micah R. Ledbetter; practical WARC/WACZ capture and embedded file previews, with ArchiveBox among the alternative capture tools.
+- **2022-07 · English:** [Jawa: Web Archival in the Era of JavaScript](https://www.usenix.org/conference/osdi22/presentation/goel) — USENIX; authors at University of Michigan and Princeton; research on the fidelity of archived JavaScript and archive storage; uses ArchiveBox as a measured crawling baseline.
 
 - https://items.ssrc.org/parameters/on-the-importance-of-web-archiving/
 - https://theconversation.com/your-internet-data-is-rotting-115891

@@ -13,7 +13,7 @@ dependencies beyond ArchiveBox and Django.
   `application/link-format` TimeMap. It includes all eligible captures of that
   exact original URL. Anonymous discovery includes public captures only;
   authenticated staff can discover all captures. Existing direct-access
-  permissions still govern the canonical page and replay files.
+  permissions still govern the canonical page and snapshot files.
 - Completed Snapshot pages and primary saved plugin outputs carry
   `Memento-Datetime` and `original`, `timegate`, and `timemap` links. Logs,
   directory listings, missing files, and application assets are not Mementos.
@@ -76,7 +76,7 @@ can keep the existing routes instead of introducing another API surface.
 
 The TimeGate uses [RFC 7089 pattern 2.1](https://www.rfc-editor.org/rfc/rfc7089.html#section-4.2.1):
 a redirect selects an existing canonical capture while preserving ArchiveBox's
-replay-origin isolation. The redirect itself must not claim to be archived;
+snapshot-origin isolation. The redirect itself must not claim to be archived;
 `Memento-Datetime` belongs on the selected representation. `Vary: Accept-Datetime`
 advertises the negotiation dimension even though these redirects are not cached.
 

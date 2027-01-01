@@ -1,4 +1,4 @@
-"""Public snapshot rows request replay media only as it enters the viewport."""
+"""Public snapshot rows request snapshot media only as it enters the viewport."""
 
 from archivebox.tests.conftest import set_machine_config
 from playwright.sync_api import ViewportSize

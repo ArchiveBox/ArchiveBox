@@ -35,7 +35,7 @@ def write_site_wacz(
 
     The caller selects recordings from the authorized snapshots. Only existing,
     finalized WACZ files are accepted; a missing recording is never synthesized
-    from HTML. Sources are streamed into stored ZIP members so replay can use
+    from HTML. Sources are streamed into stored ZIP members so the viewer can use
     byte ranges, with memory bounded independently of archive size.
     """
     paths = []
@@ -178,7 +178,7 @@ def write_site_wacz(
                 with bundle.open(info, "w") as member:
                     while chunk := source.read(1024 * 1024):
                         # A changing source would invalidate both the reserved
-                        # ZIP budget and replay offsets; never truncate it.
+                        # ZIP budget and record offsets; never truncate it.
                         if size + len(chunk) > info.file_size:
                             raise ValueError(f"WACZ recording changed during export: {path.name}")
                         member.write(chunk)

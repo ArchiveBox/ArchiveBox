@@ -149,7 +149,7 @@ def write_static_site(destination, snapshots, *, title, progress, max_bytes=0, p
     sources = []
 
     def remember_sources():
-        # Replay selection needs prefetched results only for the current batch.
+        # Snapshot selection needs prefetched results only for the current batch.
         # Retain paths, not ORM rows and their output manifests, for later passes.
         discovered_bytes = 0
         reported_at = 0.0
@@ -541,7 +541,7 @@ def export_snapshot_part(
         except ExportLimitExceeded:
             if len(selected) <= 1:
                 raise
-            # A static page includes rewritten replay copies and player assets.
+            # A static page includes rewritten HTML copies and player assets.
             # If those push a part over budget, halve this candidate prefix and
             # defer the rest. Only the exact size-limit exception permits this;
             # unreadable or corrupt saved files must still fail the export.

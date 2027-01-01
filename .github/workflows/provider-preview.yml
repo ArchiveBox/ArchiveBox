@@ -1,15 +1,15 @@
-name: Live provider replay
+name: Live provider previews
 
 # External sessions are monitored independently, never a release prerequisite.
 on:
   push:
     branches: [dev]
     paths:
-      - '.github/workflows/provider-replay.yml'
+      - '.github/workflows/provider-preview.yml'
       - '.github/scripts/discover_test_matrix.py'
-      - 'archivebox/tests/test_authenticated_provider_replay.py'
-      - 'archivebox/tests/test_iwork_live_replay.py'
-      - 'archivebox/tests/test_provider_plugin_replay.py'
+      - 'archivebox/tests/test_authenticated_provider_preview.py'
+      - 'archivebox/tests/test_iwork_live_preview.py'
+      - 'archivebox/tests/test_provider_plugin_preview.py'
   schedule:
     - cron: '17 6,18 * * *'
   workflow_dispatch:
@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: live-provider-replay
+  group: live-provider-preview
   cancel-in-progress: false
 
 env:
@@ -68,13 +68,13 @@ jobs:
     uses: ./.github/workflows/django-packages.yml
 
   provider-capture:
-    name: Authenticated provider replay
+    name: Authenticated provider previews
     needs: [discover-tests, django-packages]
     if: needs.discover-tests.outputs.provider-tests != '[]' && github.repository == 'ArchiveBox/ArchiveBox'
     runs-on: ubuntu-26.04
     environment: provider-capture
     # Keep live Canva, Figma and Miro failures visible without gating other checks.
-    continue-on-error: ${{ matrix.test.paths_arg == 'archivebox/tests/test_authenticated_provider_replay.py' }}
+    continue-on-error: ${{ matrix.test.paths_arg == 'archivebox/tests/test_authenticated_provider_preview.py' }}
     permissions:
       contents: read
     timeout-minutes: 30
@@ -203,7 +203,7 @@ jobs:
             echo "DATA_DIR=$RUNNER_TEMP/provider-test-data"
             echo "PERSONAS_DIR=$RUNNER_TEMP/provider-personas"
           } >> "$GITHUB_ENV"
-      - name: Run real authenticated CLI and replay acceptance
+      - name: Run real authenticated CLI and preview checks
         env:
           PYTHONPATH: ${{ github.workspace }}/.provider-ci-helper/.github
           TEST_PATH: ${{ matrix.test.paths_arg }}
@@ -223,8 +223,8 @@ jobs:
             "$RUNNER_TEMP/provider-test-data" "$RUNNER_TEMP/provider-runtime" \
             "$RUNNER_TEMP/provider-pytest-cache"
 
-  public-replay:
-    name: Public iCloud replay
+  public-preview:
+    name: Public iCloud previews
     needs: [discover-tests, django-packages]
     if: needs.discover-tests.outputs.public-tests != '[]' && github.repository == 'ArchiveBox/ArchiveBox'
     runs-on: ubuntu-26.04
@@ -291,10 +291,10 @@ jobs:
           uv run --no-cache --no-sync --no-sources python .provider-ci-helper/.github/ci_chrome_sandbox.py --install
           # Match plugin CI: keep software 2D rendering; emulating the whole GPU
           # can stall document exports on CPU-limited runners.
-          # Preserve the proxy and local replay bypass set by Set up archivebox-proxy.
+          # Preserve the proxy and local snapshot bypass set by Set up archivebox-proxy.
           chrome_args="$(jq -ce '. + ["--use-gl=angle","--use-angle=swiftshader-webgl","--enable-unsafe-swiftshader"]' <<<"${CHROME_ARGS_EXTRA:-[]}")"
           printf 'CHROME_ARGS_EXTRA=%s\n' "$chrome_args" >> "$GITHUB_ENV"
-      - name: Prepare isolated public replay paths
+      - name: Prepare isolated public preview paths
         run: |
           {
             echo 'AUTH_STORAGE_FILE='
@@ -302,7 +302,7 @@ jobs:
             echo "DATA_DIR=$RUNNER_TEMP/provider-test-data"
             echo "PERSONAS_DIR=$RUNNER_TEMP/provider-personas"
           } >> "$GITHUB_ENV"
-      - name: Run real public CLI and replay acceptance
+      - name: Run real public CLI and preview checks
         env:
           TEST_PATH: ${{ matrix.test.paths_arg }}
           CHROME_HEADLESS: "true"

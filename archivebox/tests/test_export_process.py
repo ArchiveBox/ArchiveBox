@@ -15,7 +15,7 @@ def test_failed_export_wait_preserves_child_exit_status(initialized_archive):
 
     from archivebox.tests.conftest import run_python_cwd
 
-    fixture = Path(__file__).parent / "fixtures/original-domain-replay/front.html.gz"
+    fixture = Path(__file__).parent / "fixtures/original-domain/front.html.gz"
     script = """
 import os, sys, gzip, psutil
 from pathlib import Path

@@ -11,7 +11,7 @@ import pytest
 from archivebox.domains.wacz import write_site_wacz
 
 
-def test_site_wacz_preserves_recordings_and_replay_offsets(tmp_path):
+def test_site_wacz_preserves_recordings_and_snapshot_offsets(tmp_path):
     fixtures = Path(__file__).parent / "fixtures"
     sources = [fixtures / "memento/iframetest.wacz", fixtures / "responsive-images/google-drive.wacz"]
     before = [path.read_bytes() for path in sources]

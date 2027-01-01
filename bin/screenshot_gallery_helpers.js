@@ -11,7 +11,7 @@ function usage() {
   console.log(`
 Usage:
   node bin/screenshot_gallery_helpers.js [url] [output.png]
-  node bin/screenshot_gallery_helpers.js setup ADMIN_BASE_URL USERNAME prepare|replay
+  node bin/screenshot_gallery_helpers.js setup ADMIN_BASE_URL USERNAME prepare|snapshot
 
 Environment:
   SESSIONID                  Django session cookie value for admin.archivebox.localhost
@@ -173,14 +173,14 @@ async function waitForVisibleCardPreviews(page, timeout = 45000) {
       && Boolean(document.querySelector('.directory-list'));
   }, {timeout}, await previewHandle.evaluate((iframe) => iframe.src));
   if (await preview.$('replay-web-page')) {
-    // The WACZ wrapper finishes loading before its nested replay has rendered.
+    // The WACZ wrapper finishes loading before its nested snapshot has rendered.
     // Wait for content, without coupling screenshots to the captured site's UI.
-    const replay = await page.waitForFrame(frame => {
+    const viewer = await page.waitForFrame(frame => {
       let ancestor = frame.parentFrame();
       while (ancestor && ancestor !== preview) ancestor = ancestor.parentFrame();
-      return ancestor === preview && /\/replay\/w\//.test(frame.url());
+      return ancestor === preview && /\/w\/https?:\/\//.test(frame.url());
     }, {timeout});
-    await replay.waitForFunction(() => Boolean(document.body?.innerText.trim()), {timeout});
+    await viewer.waitForFunction(() => Boolean(document.body?.innerText.trim()), {timeout});
   }
   for (const pdfHandle of await preview.$$('iframe', {isolate: false})) {
     const visiblePdf = await pdfHandle.evaluate((iframe) => {
@@ -509,11 +509,11 @@ async function takeScreenshot() {
         }
       }
     }
-    if (process.env.SCREENSHOT_REPLAY_URL) {
-      const original = process.env.SCREENSHOT_REPLAY_URL;
-      const replay = await page.waitForFrame(frame => frame.url().split('#')[0].endsWith('/' + original), {timeout: 45000});
-      await replay.waitForFunction(() => document.readyState === 'complete' && (document.body?.innerText.length || 0) > 80, {timeout: 45000});
-      if (await replay.evaluate(() => document.body.innerText.includes('Archived Page Not Found'))) {
+    if (process.env.SCREENSHOT_PREVIEW_URL) {
+      const original = process.env.SCREENSHOT_PREVIEW_URL;
+      const viewer = await page.waitForFrame(frame => frame.url().split('#')[0].endsWith('/' + original), {timeout: 45000});
+      await viewer.waitForFunction(() => document.readyState === 'complete' && (document.body?.innerText.length || 0) > 80, {timeout: 45000});
+      if (await viewer.evaluate(() => document.body.innerText.includes('Archived Page Not Found'))) {
         throw new Error(`Exported WACZ does not contain ${original}`);
       }
     }
@@ -1284,11 +1284,11 @@ async function prepareDomain(page, adminBaseUrl, homeUrl) {
   if (await page.$eval('#id_url_filters_allowlist', input => input.value) !== allowlist) {
     throw new Error('Site clone allowlist was not synchronized with the regex editor.');
   }
-  for (const tag of ['replay-contract', 'site-clone', 'screenshot-gallery']) {
+  for (const tag of ['preview-contract', 'site-clone', 'screenshot-gallery']) {
     await page.type('#id_tags_input', tag);
     await page.keyboard.press('Enter');
   }
-  if (await page.$eval('#id_tags', input => input.value.split(',').sort().join(',')) !== 'replay-contract,screenshot-gallery,site-clone') {
+  if (await page.$eval('#id_tags', input => input.value.split(',').sort().join(',')) !== 'preview-contract,screenshot-gallery,site-clone') {
     throw new Error('Native tag editor did not preserve the selected tags.');
   }
   // A backlink must not capture the same page twice.
@@ -1327,7 +1327,7 @@ async function findDomainRow(page, adminUrl, originalUrl) {
   return row;
 }
 
-async function replayAuthUrl(page, snapshotsUrl, originalUrl) {
+async function snapshotAuthUrl(page, snapshotsUrl, originalUrl) {
   await page.goto(snapshotsUrl, {waitUntil: 'domcontentloaded'});
   const snapshot = await page.$$eval('#result_list tbody tr', (rows, url) => {
     const original = new URL(url);
@@ -1338,27 +1338,27 @@ async function replayAuthUrl(page, snapshotsUrl, originalUrl) {
     });
     return matched?.querySelector('input.action-select')?.value;
   }, originalUrl);
-  if (!snapshot) throw new Error('The selected domain has no matching capture to replay.');
+  if (!snapshot) throw new Error('The selected domain has no matching snapshot to open.');
   const original = new URL(originalUrl);
-  const auth = new URL('/admin/core/snapshot/replay-auth/', snapshotsUrl);
+  const auth = new URL('/admin/core/snapshot/auth/', snapshotsUrl);
   auth.search = new URLSearchParams({snapshot, original_domain: original.hostname, next: original.pathname + original.search});
   return auth;
 }
 
-async function replayViews(page, clone) {
+async function siteViews(page, clone) {
   const row = await findDomainRow(page, clone.url, clone.homeUrl);
   const snapshotsUrl = await row.$eval('.field-count a', link => link.href);
-  const homeAuth = await replayAuthUrl(page, snapshotsUrl, clone.homeUrl);
+  const homeAuth = await snapshotAuthUrl(page, snapshotsUrl, clone.homeUrl);
   const response = await page.goto(homeAuth.href, {waitUntil: 'domcontentloaded'});
   if (!response || response.status() !== 200 || !new URL(page.url()).hostname.startsWith(new URL(clone.homeUrl).hostname + '.')) {
-    throw new Error('Saved site did not load on its original-domain replay host.');
+    throw new Error('Saved site did not load on its original-domain host.');
   }
   await assertCapturedPage(page, 'Field Notes');
   const next = await page.$eval('#chapter-link', link => link.href);
   if (!next || new URL(next).origin !== new URL(page.url()).origin) {
     const current = new URL(page.url());
     const link = next ? new URL(next) : null;
-    throw new Error(`The saved chapter is not available for internal replay: ${JSON.stringify({
+    throw new Error(`The saved chapter is not available for viewing in the archive: ${JSON.stringify({
       page: current.origin + current.pathname,
       title: (await page.title()).slice(0, 160),
       next: link ? link.origin + link.pathname : null,
@@ -1374,12 +1374,12 @@ async function replayViews(page, clone) {
   const nextAuth = new URL(homeAuth);
   nextAuth.searchParams.set('next', new URL(next).pathname + new URL(next).search);
   return [
-    {name: 'Saved site replay', url: homeAuth.href, path: new URL(clone.homeUrl).pathname, source: 'archivebox/core/views.py'},
-    {name: 'Captured internal link replay', url: nextAuth.href, path: new URL(clone.nextUrl).pathname, source: 'archivebox/core/views.py'},
+    {name: 'Saved site preview', url: homeAuth.href, path: new URL(clone.homeUrl).pathname, source: 'archivebox/core/views.py'},
+    {name: 'Captured internal link snapshot', url: nextAuth.href, path: new URL(clone.nextUrl).pathname, source: 'archivebox/core/views.py'},
   ];
 }
 
-// Assert captured text and subresources, not merely the replay frame's URL.
+// Assert captured text and subresources, not merely the preview frame's URL.
 async function assertCapturedPage(frame, title) {
   await frame.waitForFunction(expected => {
     const image = document.querySelector('#notebook');
@@ -1393,7 +1393,7 @@ async function assertCapturedPage(frame, title) {
 }
 
 // Exports stay on the server filesystem. Exercise the selected-domains export,
-// then open its actual output directly: the static export needs no replay server.
+// then open its actual output directly: the static export needs no ArchiveBox server.
 async function domainExportViews(page, clone, directory, baseUrl) {
 
   if (!baseUrl) throw new Error('The static gallery requires its localhost export server.');
@@ -1456,16 +1456,16 @@ async function domainExportViews(page, clone, directory, baseUrl) {
 }
 
 // Gallery failure metadata only: never retain page text, credentials or URL queries.
-function safeReplayUrl(value) {
+function safeViewerUrl(value) {
   const url = URL.parse(value);
   if (!url || !['http:', 'https:'].includes(url.protocol)) return null;
-  // Replay paths embed the original URL, including possible userinfo.
+  // Snapshot paths embed the original URL, including possible userinfo.
   const embedded = url.pathname.search(/https?:\/\//);
-  const pathname = embedded < 0 ? url.pathname : url.pathname.slice(0, embedded) + (safeReplayUrl(url.pathname.slice(embedded)) || '[invalid]');
+  const pathname = embedded < 0 ? url.pathname : url.pathname.slice(0, embedded) + (safeViewerUrl(url.pathname.slice(embedded)) || '[invalid]');
   return (url.origin + pathname).slice(0, 1024);
 }
 
-async function replayFailureDetails(frame, storyUrl, replayUrl, failures) {
+async function previewFailureDetails(frame, storyUrl, viewerUrl, failures) {
   let timer;
   let state = {unavailable: true};
   if (frame) {
@@ -1475,22 +1475,22 @@ async function replayFailureDetails(frame, storyUrl, replayUrl, failures) {
         new Promise(resolve => { timer = setTimeout(() => resolve({unavailable: true}), 1000); }),
       ]);
     } catch {
-      // A detached/crashed frame must not hide the original replay assertion.
+      // A detached/crashed frame must not hide the original snapshot assertion.
     } finally {
       clearTimeout(timer);
     }
   }
-  return {story: safeReplayUrl(storyUrl), replay: safeReplayUrl(replayUrl), frame: frame ? safeReplayUrl(frame.url()) : null, ...state, failures};
+  return {story: safeViewerUrl(storyUrl), snapshot: safeViewerUrl(viewerUrl), frame: frame ? safeViewerUrl(frame.url()) : null, ...state, failures};
 }
 
 // Use the real inline export controls, then browse unchanged recordings using the
 // installed ReplayWeb.page player in a shared localhost gallery harness.
-function matchesReplayUrl(frameUrl, playerUrl, originalUrl) {
-  const replay = URL.parse(frameUrl);
-  const prefix = new URL('replay/w/', playerUrl);
-  if (!replay || replay.origin !== prefix.origin || !replay.pathname.startsWith(prefix.pathname)) return false;
-  const embedded = replay.pathname.match(/\/(https?:\/\/.*)$/)?.[1];
-  return Boolean(embedded) && URL.parse(embedded + replay.search + replay.hash)?.href === new URL(originalUrl).href;
+function matchesViewerUrl(frameUrl, playerUrl, originalUrl) {
+  const viewer = URL.parse(frameUrl);
+  const prefix = new URL('viewer/w/', playerUrl);
+  if (!viewer || viewer.origin !== prefix.origin || !viewer.pathname.startsWith(prefix.pathname)) return false;
+  const embedded = viewer.pathname.match(/\/(https?:\/\/.*)$/)?.[1];
+  return Boolean(embedded) && URL.parse(embedded + viewer.search + viewer.hash)?.href === new URL(originalUrl).href;
 }
 
 async function downloadExport(page, directory, trigger) {
@@ -1530,35 +1530,35 @@ async function downloadExport(page, directory, trigger) {
   return {file, downloadUrl};
 }
 
-async function replayHarness(page, exportedWacz, directory, baseUrl, adminUrl, originalUrl, snapshotsUrl) {
+async function waczViewer(page, exportedWacz, directory, baseUrl, adminUrl, originalUrl, snapshotsUrl) {
 
   if (!baseUrl) throw new Error('The WACZ gallery requires its localhost static server.');
   const playerDirectory = fs.mkdtempSync(path.join(directory, 'wacz-player-'));
-  fs.mkdirSync(path.join(playerDirectory, 'replay'));
+  fs.mkdirSync(path.join(playerDirectory, 'viewer'));
   if (!snapshotsUrl) {
     const row = await findDomainRow(page, adminUrl, originalUrl);
     snapshotsUrl = await row.$eval('.field-count a', link => link.href);
   }
   // Reuse the installed plugin's real assets through its existing isolated
   // snapshot route. This harness is gallery infrastructure, not an export mode.
-  const auth = await replayAuthUrl(page, snapshotsUrl, originalUrl);
+  const auth = await snapshotAuthUrl(page, snapshotsUrl, originalUrl);
   auth.searchParams.delete('original_domain');
   auth.searchParams.set('next', '/_static/ui.js');
   const first = await page.goto(auth.href, {waitUntil: 'domcontentloaded'});
   if (!first || first.status() !== 200 || !new URL(first.url()).pathname.endsWith('/_static/ui.js')) throw new Error('Installed ReplayWeb.page assets are unavailable.');
-  fs.writeFileSync(path.join(playerDirectory, 'replay/ui.js'), await first.buffer());
+  fs.writeFileSync(path.join(playerDirectory, 'viewer/ui.js'), await first.buffer());
   for (const name of ['sw.js', 'sw-index.js', 'replay.html']) {
     const response = await page.goto(new URL(name, first.url()).href, {waitUntil: 'domcontentloaded'});
     if (!response || response.status() !== 200) throw new Error(`Installed ReplayWeb.page asset is unavailable: ${name}`);
-    fs.writeFileSync(path.join(playerDirectory, 'replay', name), await response.buffer());
+    fs.writeFileSync(path.join(playerDirectory, 'viewer', name), await response.buffer());
   }
   fs.copyFileSync(exportedWacz, path.join(playerDirectory, 'site.wacz'));
   const escape = value => value.replace(/[&<>"']/g, character => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[character]));
   fs.writeFileSync(path.join(playerDirectory, 'index.html'),
     '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
-    '<title>ReplayWeb.page</title><script src="replay/ui.js"></script>' +
+    '<title>ReplayWeb.page</title><script src="viewer/ui.js"></script>' +
     '<style>html,body{margin:0;height:100%}replay-web-page{display:block;height:100%}</style></head><body>' +
-    `<replay-web-page source="./site.wacz" replaybase="./replay/" embed="default" deepLink url="${escape(originalUrl)}"></replay-web-page></body></html>`);
+    `<replay-web-page source="./site.wacz" replaybase="./viewer/" embed="default" deepLink url="${escape(originalUrl)}"></replay-web-page></body></html>`);
   const relative = path.relative(directory, playerDirectory);
   return {directory: playerDirectory, url: new URL(`${relative.split(path.sep).map(encodeURIComponent).join('/')}/index.html`, baseUrl).href};
 }
@@ -1570,48 +1570,48 @@ async function exportPlayer(page, siteUrl, directory, baseUrl, originalUrl) {
   await identity.hover();
   await (await identity.$('.folder-menu-toggle')).click();
   const {file} = await downloadExport(page, directory, () => page.click('#library-entry-menu:popover-open [data-export-format="wacz"]'));
-  return replayHarness(page, file, directory, baseUrl, siteUrl, originalUrl, snapshotsUrl);
+  return waczViewer(page, file, directory, baseUrl, siteUrl, originalUrl, snapshotsUrl);
 }
 
 async function waczExportViews(page, clone, directory, baseUrl) {
   const {url} = await exportPlayer(page, clone.url, directory, baseUrl, clone.homeUrl);
   await page.goto(url, {waitUntil: 'domcontentloaded'});
-  const frame = await page.waitForFrame(frame => matchesReplayUrl(frame.url(), url, clone.homeUrl), {timeout: 45000});
+  const frame = await page.waitForFrame(frame => matchesViewerUrl(frame.url(), url, clone.homeUrl), {timeout: 45000});
   await assertCapturedPage(frame, 'Field Notes');
   await frame.click('#chapter-link');
-  const next = await page.waitForFrame(frame => matchesReplayUrl(frame.url(), url, clone.nextUrl), {timeout: 45000});
+  const next = await page.waitForFrame(frame => matchesViewerUrl(frame.url(), url, clone.nextUrl), {timeout: 45000});
   await assertCapturedPage(next, 'A Walk by the River');
   await page.waitForFunction(target => new URLSearchParams(location.hash.slice(1)).get('url') === target, {}, clone.nextUrl);
   const nextPlayerUrl = page.url();
   await page.evaluate(() => history.back());
-  await assertCapturedPage(await page.waitForFrame(frame => matchesReplayUrl(frame.url(), url, clone.homeUrl)), 'Field Notes');
+  await assertCapturedPage(await page.waitForFrame(frame => matchesViewerUrl(frame.url(), url, clone.homeUrl)), 'Field Notes');
   await page.evaluate(() => history.forward());
-  await assertCapturedPage(await page.waitForFrame(frame => matchesReplayUrl(frame.url(), url, clone.nextUrl)), 'A Walk by the River');
+  await assertCapturedPage(await page.waitForFrame(frame => matchesViewerUrl(frame.url(), url, clone.nextUrl)), 'A Walk by the River');
   return [
-    {name: 'WACZ site export', url, path: new URL(url).pathname, source: 'archivebox/domains/wacz.py', mode: `wait-replay-url:${clone.homeUrl}`},
-    {name: 'WACZ export internal navigation', url: nextPlayerUrl, path: new URL(url).pathname, source: 'archivebox/domains/exports.py', mode: `wait-replay-url:${clone.nextUrl}`},
+    {name: 'WACZ site export', url, path: new URL(url).pathname, source: 'archivebox/domains/wacz.py', mode: `wait-preview-url:${clone.homeUrl}`},
+    {name: 'WACZ export internal navigation', url: nextPlayerUrl, path: new URL(url).pathname, source: 'archivebox/domains/exports.py', mode: `wait-preview-url:${clone.nextUrl}`},
   ];
 }
 
-async function storyView(page, adminBaseUrl, storyUrl, directory, baseUrl, replayUrl = storyUrl) {
+async function storyView(page, adminBaseUrl, storyUrl, directory, baseUrl, viewerUrl = storyUrl) {
   const {url} = await exportPlayer(page, adminBaseUrl, directory, baseUrl, storyUrl);
   const story = `${url}#${new URLSearchParams({url: storyUrl})}`;
   await page.goto(story, {waitUntil: 'domcontentloaded'});
-  const frame = await page.waitForFrame(frame => matchesReplayUrl(frame.url(), url, replayUrl), {timeout: 45000}).catch(cause => {
+  const frame = await page.waitForFrame(frame => matchesViewerUrl(frame.url(), url, viewerUrl), {timeout: 45000}).catch(cause => {
     throw new Error(`WACZ story export did not open the recorded frame for ${new URL(storyUrl).hostname}.`, {cause});
   });
   await frame.waitForFunction(() => document.readyState === 'complete' && (document.body?.innerText.length || 0) > 80, {timeout: 45000}).catch(async cause => {
-    console.error('Story WACZ replay failure:', JSON.stringify(await replayFailureDetails(frame, storyUrl, replayUrl, [])));
+    console.error('Story WACZ snapshot failure:', JSON.stringify(await previewFailureDetails(frame, storyUrl, viewerUrl, [])));
     throw cause;
   });
   if (await frame.evaluate(() => document.body.innerText.includes('Archived Page Not Found'))) throw new Error('The archived story is missing from the WACZ export.');
-  await page.waitForFunction(story => new URLSearchParams(location.hash.slice(1)).get('url') === story, {}, replayUrl);
-  return {name: 'WACZ archived story', url: story, path: new URL(url).pathname, source: 'archivebox/domains/exports.py', mode: `wait-replay-url:${replayUrl}`};
+  await page.waitForFunction(story => new URLSearchParams(location.hash.slice(1)).get('url') === story, {}, viewerUrl);
+  return {name: 'WACZ archived story', url: story, path: new URL(url).pathname, source: 'archivebox/domains/exports.py', mode: `wait-preview-url:${viewerUrl}`};
 }
 
 async function folderViews(page, libraryUrl, source, directory, baseUrl) {
-  const {homepage: originHomepage, stories, replay_urls: replayUrls, homepage_selector: homepageSelector} = source;
-  const replayHomepage = replayUrls[originHomepage] || originHomepage;
+  const {homepage: originHomepage, stories, preview_urls: viewerUrls, homepage_selector: homepageSelector} = source;
+  const viewerHomepage = viewerUrls[originHomepage] || originHomepage;
 
   const {createHash} = require('crypto');
   const digest = async file => {
@@ -1629,13 +1629,13 @@ async function folderViews(page, libraryUrl, source, directory, baseUrl) {
   }
   const {file: exportedWacz, downloadUrl} = await downloadExport(page, directory, () => page.click(link));
   const sourceDigest = await digest(exportedWacz);
-  const {url, directory: playerDirectory} = await replayHarness(page, exportedWacz, directory, baseUrl, libraryUrl, originHomepage);
+  const {url, directory: playerDirectory} = await waczViewer(page, exportedWacz, directory, baseUrl, libraryUrl, originHomepage);
   const playerWacz = path.join(playerDirectory, 'site.wacz');
   if (await digest(playerWacz) !== sourceDigest) throw new Error('The player must use the exact standalone folder WACZ bytes.');
 
   const homepage = `${url}#${new URLSearchParams({url: originHomepage})}`;
   await page.goto(homepage, {waitUntil: 'domcontentloaded'});
-  const frame = await page.waitForFrame(frame => matchesReplayUrl(frame.url(), url, replayHomepage), {timeout: 45000}).catch(cause => {
+  const frame = await page.waitForFrame(frame => matchesViewerUrl(frame.url(), url, viewerHomepage), {timeout: 45000}).catch(cause => {
     throw new Error('Folder WACZ export did not open its recorded homepage frame.', {cause});
   });
   await frame.waitForSelector(homepageSelector, {timeout: 45000});
@@ -1646,14 +1646,14 @@ async function folderViews(page, libraryUrl, source, directory, baseUrl) {
     if (story) { storyLink = anchor; storyUrl = story; break; }
   }
   if (!storyLink) throw new Error('The folder WACZ has no homepage link to a story in the selected recording.');
-  const replayUrl = replayUrls[storyUrl] || storyUrl;
+  const viewerUrl = viewerUrls[storyUrl] || storyUrl;
   const failures = [];
   const recordFailure = (request, status) => {
     if (failures.length >= 10) return;
     const requestUrl = URL.parse(request.url());
-    const prefix = new URL('replay/w/', url);
+    const prefix = new URL('viewer/w/', url);
     if (requestUrl?.origin === prefix.origin && requestUrl.pathname.startsWith(prefix.pathname)) {
-      failures.push({url: safeReplayUrl(request.url()), status});
+      failures.push({url: safeViewerUrl(request.url()), status});
     }
   };
   const onFailed = request => recordFailure(request, 'requestfailed');
@@ -1663,13 +1663,13 @@ async function folderViews(page, libraryUrl, source, directory, baseUrl) {
   let next;
   try {
     await storyLink.click();
-    next = await page.waitForFrame(frame => matchesReplayUrl(frame.url(), url, replayUrl), {timeout: 45000}).catch(cause => {
+    next = await page.waitForFrame(frame => matchesViewerUrl(frame.url(), url, viewerUrl), {timeout: 45000}).catch(cause => {
       throw new Error(`Folder WACZ export did not follow its recorded story link to ${new URL(storyUrl).hostname}.`, {cause});
     });
     await next.waitForFunction(() => document.readyState === 'complete' && (document.body?.innerText.length || 0) > 80, {timeout: 45000});
   } catch (cause) {
     try {
-      console.error('Folder WACZ linked-story failure:', JSON.stringify(await replayFailureDetails(next, storyUrl, replayUrl, failures)));
+      console.error('Folder WACZ linked-story failure:', JSON.stringify(await previewFailureDetails(next, storyUrl, viewerUrl, failures)));
     } catch {
       console.error('Folder WACZ linked-story diagnostics unavailable.');
     }
@@ -1680,19 +1680,19 @@ async function folderViews(page, libraryUrl, source, directory, baseUrl) {
   }
   const text = await next.evaluate(() => document.body.innerText);
   if (text.includes('Archived Page Not Found')) throw new Error('The linked story is missing from the selected folder WACZ.');
-  await page.waitForFunction(story => new URLSearchParams(location.hash.slice(1)).get('url') === story, {}, replayUrl);
+  await page.waitForFunction(story => new URLSearchParams(location.hash.slice(1)).get('url') === story, {}, viewerUrl);
   if (await digest(exportedWacz) !== sourceDigest || await digest(playerWacz) !== sourceDigest) {
     throw new Error('Browsing changed the exported folder WACZ bytes.');
   }
   fs.writeFileSync(path.join(playerDirectory, 'folder-wacz-proof.json'), JSON.stringify({
     selection: libraryUrl, exportUrl, downloadUrl, source: exportedWacz, player: playerWacz,
     sha256: sourceDigest, bytes: fs.statSync(exportedWacz).size,
-    from: originHomepage, to: storyUrl, replayUrl, frame: next.url(),
+    from: originHomepage, to: storyUrl, viewerUrl, frame: next.url(),
   }, null, 2) + '\n');
   return [
     {name: 'Export notification', url: libraryUrl, path: new URL(libraryUrl).pathname, source: 'archivebox/templates/static/exports.js', mode: 'export-notification'},
-    {name: 'Folder WACZ homepage', url: homepage, path: new URL(url).pathname, source: 'archivebox/domains/wacz.py', mode: `wait-replay-url:${replayHomepage}`},
-    {name: 'Folder WACZ story navigation', url: page.url(), path: new URL(url).pathname, source: 'archivebox/domains/wacz.py', mode: `wait-replay-url:${replayUrl}`},
+    {name: 'Folder WACZ homepage', url: homepage, path: new URL(url).pathname, source: 'archivebox/domains/wacz.py', mode: `wait-preview-url:${viewerHomepage}`},
+    {name: 'Folder WACZ story navigation', url: page.url(), path: new URL(url).pathname, source: 'archivebox/domains/wacz.py', mode: `wait-preview-url:${viewerUrl}`},
   ];
 }
 
@@ -1735,9 +1735,9 @@ async function collapseAdminFilters(page, adminBaseUrl) {
 }
 
 async function setupGallery(adminBaseUrl, username, phase) {
-  if (!['prepare', 'replay'].includes(phase)) throw new Error('Gallery requires prepare or replay phase');
+  if (!['prepare', 'snapshot'].includes(phase)) throw new Error('Gallery requires prepare or snapshot phase');
   if (!adminBaseUrl || !username || !process.env.SCREENSHOT_USER_DATA_DIR) {
-    throw new Error('usage: screenshot_gallery_helpers.js setup ADMIN_BASE_URL USERNAME prepare|replay (with SCREENSHOT_USER_DATA_DIR)');
+    throw new Error('usage: screenshot_gallery_helpers.js setup ADMIN_BASE_URL USERNAME prepare|snapshot (with SCREENSHOT_USER_DATA_DIR)');
   }
   const launchOptions = {
     headless: true,
@@ -1772,7 +1772,7 @@ async function setupGallery(adminBaseUrl, username, phase) {
     }
     const source = JSON.parse(fs.readFileSync(path.join(path.dirname(viewsFile), 'gallery-library-source.json'), 'utf8'));
     if (source.crawl_id !== process.env.UI_LIBRARY_CRAWL_ID || !source.homepage || !source.homepage_selector || !source.title || !Array.isArray(source.stories) || source.stories.length !== 3) {
-      throw new Error('Gallery library replay metadata does not match the prepared crawl.');
+      throw new Error('Gallery library snapshot metadata does not match the prepared crawl.');
     }
     const runWorker = (args, fixtureEnv = {}) => {
       const result = spawnSync('uv', ['run', '--no-sync', '--project', repoDir, 'archivebox', ...args], {
@@ -1797,7 +1797,7 @@ async function setupGallery(adminBaseUrl, username, phase) {
       featureViews.push({name: 'Add snapshots to a folder', url: library.addUrl, path: '/add/', source: 'archivebox/templates/core/add.html'});
       featureViews.push({name: 'Nested folders in grid view', url: library.url.replace('/snapshot/?', '/snapshot/grid/?'), path: '/admin/core/snapshot/grid/', source: 'archivebox/templates/admin/core/snapshot/change_list.html'});
       featureViews.push(...await prepareExports(page, adminBaseUrl, library.url, source.homepage));
-      // Mandatory same-origin replay navigation uses an owned two-page site.
+      // Mandatory same-origin archived link rewriting uses an owned two-page site.
       // The selected folder has its own independently verified recordings.
       const siteDirectory = path.join(path.dirname(viewsFile), 'site-exports', 'site-navigation');
       fs.cpSync(path.join(repoDir, 'archivebox/tests/fixtures/site-navigation'), siteDirectory, {recursive: true});
@@ -1812,30 +1812,30 @@ async function setupGallery(adminBaseUrl, username, phase) {
       featureViews.push({name: 'Domain capture options', url: clone.moreOptionsUrl, path: '/add/', source: 'archivebox/templates/core/add.html'});
       featureViews.push({name: 'Domains', url: `${adminBaseUrl}/admin/domains/`, path: '/admin/domains/', source: 'archivebox/domains/views.py'}, {name: 'Add domain', url: `${adminBaseUrl}/admin/domains/?add=1`, path: '/admin/domains/?add=1', source: 'archivebox/domains/templates/domains/index.html'}, clone);
       // The folder export and its linked-story navigation use owned recordings.
-      // Keep the native HN captures and standalone story replay independent.
-      const folderReplayFile = `${viewsFile}.folder-replay.json`;
+      // Keep the native HN captures and standalone story snapshot independent.
+      const folderPreviewFile = `${viewsFile}.folder-preview.json`;
       runWorker(['manage', 'shell', '--no-imports', '-c',
-        'import json, os; from pathlib import Path; from screenshot_gallery_helpers import prepare_folder; Path(os.environ["UI_GALLERY_FOLDER_REPLAY"]).write_text(json.dumps(prepare_folder()))',
-      ], {UI_GALLERY_FOLDER_REPLAY: folderReplayFile});
-      const folderReplay = JSON.parse(fs.readFileSync(folderReplayFile, 'utf8'));
-      fs.writeFileSync(checkpoint, JSON.stringify({adminBaseUrl, crawlId: process.env.UI_LIBRARY_CRAWL_ID, profile: path.resolve(process.env.SCREENSHOT_USER_DATA_DIR), featureViews, clone, folderReplay}));
+        'import json, os; from pathlib import Path; from screenshot_gallery_helpers import prepare_folder; Path(os.environ["UI_GALLERY_FOLDER_PREVIEW"]).write_text(json.dumps(prepare_folder()))',
+      ], {UI_GALLERY_FOLDER_PREVIEW: folderPreviewFile});
+      const folderPreview = JSON.parse(fs.readFileSync(folderPreviewFile, 'utf8'));
+      fs.writeFileSync(checkpoint, JSON.stringify({adminBaseUrl, crawlId: process.env.UI_LIBRARY_CRAWL_ID, profile: path.resolve(process.env.SCREENSHOT_USER_DATA_DIR), featureViews, clone, folderPreview}));
       return;
     }
     // Reopen the same authenticated persona after the fixture owner starts a
-    // fresh server. Never retry a stale page or weaken actual replay/export checks.
+    // fresh server. Never retry a stale page or weaken actual snapshot/export checks.
     const prepared = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
     if (prepared.adminBaseUrl !== adminBaseUrl || prepared.crawlId !== process.env.UI_LIBRARY_CRAWL_ID || prepared.profile !== path.resolve(process.env.SCREENSHOT_USER_DATA_DIR)) {
       throw new Error('Gallery preparation belongs to a different server, crawl, or persona');
     }
-    const {featureViews, clone, folderReplay} = prepared;
-    featureViews.push(...await replayViews(page, clone));
+    const {featureViews, clone, folderPreview} = prepared;
+    featureViews.push(...await siteViews(page, clone));
     featureViews.push(...await domainExportViews(page, clone, path.join(path.dirname(viewsFile), 'site-exports'), process.env.UI_SITE_EXPORT_BASE_URL));
     featureViews.push(...await waczExportViews(page, clone, path.join(path.dirname(viewsFile), 'site-exports'), process.env.UI_SITE_EXPORT_BASE_URL));
     const exportDirectory = path.join(path.dirname(viewsFile), 'site-exports');
-    const folderReplayUrl = `${adminBaseUrl}/admin/core/snapshot/?${new URLSearchParams({folder: folderReplay.folder_id})}`;
-    featureViews.push(...await folderViews(page, folderReplayUrl, folderReplay, exportDirectory, process.env.UI_SITE_EXPORT_BASE_URL));
+    const folderPreviewUrl = `${adminBaseUrl}/admin/core/snapshot/?${new URLSearchParams({folder: folderPreview.folder_id})}`;
+    featureViews.push(...await folderViews(page, folderPreviewUrl, folderPreview, exportDirectory, process.env.UI_SITE_EXPORT_BASE_URL));
     const story = source.stories[0];
-    featureViews.push(await storyView(page, adminBaseUrl, story, exportDirectory, process.env.UI_SITE_EXPORT_BASE_URL, source.replay_urls[story]));
+    featureViews.push(await storyView(page, adminBaseUrl, story, exportDirectory, process.env.UI_SITE_EXPORT_BASE_URL, source.preview_urls[story]));
     fs.writeFileSync(viewsFile, featureViews.map(view => [view.name, view.url, view.path, view.source, view.mode || ''].join('|')).join('\n') + '\n');
     await collapseAdminFilters(page, adminBaseUrl);
   } finally {
@@ -1853,5 +1853,5 @@ if (require.main === module) {
 
 module.exports = {
   waitForVisibleCardPreviews, modelPreviewState, prepareLibrary, prepareSmartFolder,
-  prepareDomain, replayAuthUrl, replayViews, domainExportViews, waczExportViews, safeReplayUrl, replayFailureDetails,
+  prepareDomain, snapshotAuthUrl, siteViews, domainExportViews, waczExportViews, safeViewerUrl, previewFailureDetails,
 };

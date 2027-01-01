@@ -518,9 +518,9 @@ for base_url in configured_base_urls(CONFIG.BASE_URL):
     if base_hostname := urlsplit(base_url).hostname:
         ALLOWED_HOSTS.append(f"[{base_hostname}]" if ":" in base_hostname else base_hostname)
 if (CONFIG.SERVER_SECURITY_MODE == "auto" or CONFIG.USES_SUBDOMAIN_ROUTING) and "*" not in ALLOWED_HOSTS:
-    # Built-in replay subdomains are dynamic, and Machine config can change
+    # Built-in snapshot subdomains are dynamic, and Machine config can change
     # without restarting Django. HostRoutingMiddleware enforces the
-    # current public allowlist without changing built-in role/replay routing.
+    # current public allowlist without changing built-in role/snapshot routing.
     # Django has to admit the Host header first for that existing boundary to run.
     ALLOWED_HOSTS.append("*")
 CSRF_TRUSTED_ORIGINS = list({origin.strip() for origin in CONFIG.CSRF_TRUSTED_ORIGINS.split(",") if origin.strip()})
@@ -812,5 +812,5 @@ if DEBUG_REQUESTS_TRACKER:
         ),
     }
 
-# Opt-in numeric replay phases; slow records are limited to one/minute/worker.
-REPLAY_PHASE_TIMING = os.environ.get("ARCHIVEBOX_REPLAY_PHASE_TIMING") == "1"
+# Opt-in numeric snapshot phases; slow records are limited to one/minute/worker.
+SNAPSHOT_PHASE_TIMING = os.environ.get("ARCHIVEBOX_SNAPSHOT_PHASE_TIMING") == "1"

@@ -38,7 +38,7 @@
 {% if output_path or markdown %}<script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-marked">{% include "static/marked.umd.min.js" %}</script>{% endif %}
 {% if saved_images %}{{ saved_images|json_script:"saved-images" }}{% endif %}
 {% if document_header %}{{ document_header|json_script:"document-header" }}{% endif %}
-{% if replay_html %}{{ replay_html|json_script:"replay-html" }}{% endif %}
+{% if preview_html %}{{ preview_html|json_script:"preview-html" }}{% endif %}
 <script{% if request.archivebox_viewer_nonce %} nonce="{{ request.archivebox_viewer_nonce }}"{% endif %} id="archivebox-preview-mode">
   // Both file URLs and ZIP members select a view without changing the download.
   const documentPreviewers = [{% for name in documents %}"{{ name|escapejs }}",{% endfor %}];
@@ -123,8 +123,8 @@
     frame.referrerPolicy = "no-referrer";
     const markdown = /\.(md|markdown)$/i.test(name);
     const text = pre.textContent;
-    const replay = document.getElementById("replay-html");
-    let body = replay ? JSON.parse(replay.textContent) : markdown ? marked.parse(text) : text;
+    const previewHtml = document.getElementById("preview-html");
+    let body = previewHtml ? JSON.parse(previewHtml.textContent) : markdown ? marked.parse(text) : text;
     // Parse in an inert template. Attaching captured markup to the viewer
     // would start requests before we could resolve the archived images.
     const header = document.getElementById("document-header");
@@ -149,7 +149,7 @@
           else image.remove();
         }
         // Some Markdown exports already start with the publisher's title.
-        // A replayed Markdown document can start with head elements.
+        // A saved Markdown document can start with head elements.
         const first = template.content.querySelector(":not(meta,link,style,title,base,script)");
         const title = fragment.content.querySelector("h2");
         if (first?.matches("h1") && first.textContent.trim() === title?.textContent.trim()) first.remove();
@@ -194,7 +194,7 @@
       const images = JSON.parse(document.getElementById("saved-images").textContent);
       let remaining = 16 * 1024 * 1024;
       let count = 0;
-      // Replay may have found only responsive variants. Pick one saved body
+      // ArchiveBox may have found only responsive variants. Pick one saved body
       // before discarding srcset, and fetch only paths from the inventory.
       const saved = new Map(Object.values(images).map(path => [new URL(path, location.href).pathname, path]));
       for (const img of template.content.querySelectorAll("img")) {

@@ -1743,7 +1743,7 @@ class TestAdminSnapshotListView:
         assert response.status_code == 200
         assert b"example.com" in response.content
 
-    def test_list_view_renders_snapshot_replay_link(self, client, admin_user, snapshot):
+    def test_list_view_renders_snapshot_link(self, client, admin_user, snapshot):
         client.force_login(admin_user)
         url = reverse("admin:core_snapshot_changelist")
         response = client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
@@ -2436,7 +2436,7 @@ def test_snapshot_thumbnail_selection_uses_plugin_declarations(snapshot):
     assert selected.plugin == "screenshot"
 
 
-def test_archivewebpage_recording_metadata_is_text_not_replay(client, snapshot):
+def test_archivewebpage_recording_metadata_is_text_not_snapshot(client, snapshot):
     from archivebox.core.routes_util import get_snapshot_host
 
     snapshot.permissions = "public"

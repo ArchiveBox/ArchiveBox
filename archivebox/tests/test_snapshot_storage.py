@@ -1,4 +1,4 @@
-"""Replay Storage keeps working when archived pages harden Object.prototype."""
+"""Snapshot Storage keeps working when archived pages harden Object.prototype."""
 
 import os
 import shutil
@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 
 
 @pytest.mark.django_db(transaction=True)
-def test_replay_storage_survives_removed_proto_accessor(snapshot, live_server, browser_runtime):
+def test_snapshot_storage_survives_removed_proto_accessor(snapshot, live_server, browser_runtime):
     from abx_plugins import get_plugins_dir
     from abx_plugins.plugins.base.testing import install_required_binary_from_config
     from archivebox.core.routes_util import get_snapshot_host
@@ -35,7 +35,7 @@ def test_replay_storage_survives_removed_proto_accessor(snapshot, live_server, b
         page.wait_for_function("window.archiveboxReplayReady")
         frame = next(frame for frame in page.frames if "/https://drive.google.com/drive/folders/" in frame.url)
         # Removing this legacy accessor is standards-compliant page hardening;
-        # it must not remove the replayer's real Storage methods or saved data.
+        # it must not remove the viewer's real Storage methods or saved data.
         result = frame.evaluate("""() => {
             for (const storage of [localStorage, sessionStorage]) {
                 storage.clear();

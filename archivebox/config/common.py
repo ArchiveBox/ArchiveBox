@@ -806,7 +806,7 @@ def get_request_config(request: Any, *, resolve_plugins: bool = False) -> archiv
             request._archivebox_config_machine = machine
         machine = request._archivebox_config_machine
         # Every card still reads the committed Machine row. Avoid revalidating
-        # the same settings hundreds of times during a replay, without sharing
+        # the same settings hundreds of times during a snapshot, without sharing
         # mutable lists or host-specific policy between requests. Plugin
         # resolution has additional inputs and must run independently.
         # Bootstrap settings contain file values that may since have been
@@ -829,7 +829,7 @@ def get_request_config(request: Any, *, resolve_plugins: bool = False) -> archiv
                 mutable = {k: v for k, v in vars(template).items() if type(v) not in (str, int, bool, float, type(None))}
                 _last_request_config = (key, template, mutable)
         # First-run host checks still need the configured mode after the host
-        # below resolves "auto" into its effective replay policy.
+        # below resolves "auto" into its effective security mode.
         request._archivebox_config_security_mode = request_config.SERVER_SECURITY_MODE
         request._archivebox_config_resolves_plugins = resolve_plugins
     if request_config.SERVER_SECURITY_MODE == "auto":

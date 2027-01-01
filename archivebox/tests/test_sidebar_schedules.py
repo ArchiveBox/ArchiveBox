@@ -99,7 +99,7 @@ def test_schedule_sidebar_keysets_roots_and_runs_independently(admin_user):
     assert runs[0]["actions"] == [{"label": "Edit", "url": reverse("admin:crawls_crawl_change", args=[runs[0]["id"]])}]
 
 
-def test_schedule_sidebar_reveals_selected_run_without_replaying_prior_pages(admin_user):
+def test_schedule_sidebar_reveals_selected_run_without_loading_prior_pages(admin_user):
     newest_root = _schedule(admin_user, label="New schedule", tick=TICK + timedelta(days=2))
     older_root = _schedule(admin_user, label="Older schedule", tick=TICK + timedelta(days=1))
     selected_root = _schedule(admin_user, label="Selected schedule")

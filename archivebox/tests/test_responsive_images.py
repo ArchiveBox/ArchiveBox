@@ -1,4 +1,4 @@
-"""Replay actual recorded HTML at a different DPR, without a live-site fallback."""
+"""Snapshot actual recorded HTML at a different DPR, without a live-site fallback."""
 
 import os
 import gzip

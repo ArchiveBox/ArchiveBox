@@ -30,14 +30,14 @@ from markdown import markdown
 
 from archivebox.config.common import get_config
 from archivebox.core.context_processors import get_static_cache_key
-from archivebox.core.replay_timing import REPLAY_PREHEADER_CANCELLED, measure_replay_io, measure_replay_phase
+from archivebox.core.snapshot_timing import SNAPSHOT_PREHEADER_CANCELLED, measure_snapshot_io, measure_snapshot_phase
 from archivebox.misc.logging_util import printable_filesize
-from archivebox.misc.replay_open import (
-    REPLAY_CASEFOLD_PATH,
-    REPLAY_OPEN_FILES,
-    REPLAY_SCAN_DIRECTORY,
+from archivebox.misc.file_lookup import (
+    CASEFOLD_PATH,
+    OPEN_FILES,
+    SCAN_DIRECTORY,
     DirectoryEntryStat,
-    ReplayOpenCancelled,
+    FileLookupCancelled,
     casefold_archive_path,
     is_fuse_path,
     scan_directory_entries,
@@ -123,10 +123,10 @@ def _resolve_existing_path(path: Path, *, request=None, operation=None, strict: 
     isolated = False
     try:
         flags = os.O_PATH | os.O_CLOEXEC
-        isolated = _use_replay_open_process(request, operation, path)
+        isolated = _use_file_lookup_process(request, operation, path)
         if isolated:
             assert request is not None
-            fd = request.scope[REPLAY_OPEN_FILES](path, flags, operation)
+            fd = request.scope[OPEN_FILES](path, flags, operation)
         else:
             fd = os.open(path, flags)
     except (FileNotFoundError, NotADirectoryError):
@@ -150,14 +150,14 @@ def _authorize_shared_file(request):
 
     def authorize(source):
         # A grant on the requested host only covers its own snapshot.
-        # Background directory walks have no private replay authority.
+        # Background directory walks have no private snapshot authority.
         if get_snapshot_permissions(source) != PERMISSIONS_PRIVATE:
             return True
         if request is None:
             return False
-        from archivebox.core.views import _has_replay_cookie
+        from archivebox.core.views import _has_snapshot_cookie
 
-        return (hasattr(request, "user") and can_view_snapshot(request, source)) or _has_replay_cookie(request, source)
+        return (hasattr(request, "user") and can_view_snapshot(request, source)) or _has_snapshot_cookie(request, source)
 
     return authorize
 
@@ -181,7 +181,7 @@ def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = N
                 resolved = path
                 # The caller already resolved the root. Walk only the remaining
                 # components: resolving the whole path again repeats every ancestor
-                # lstat and GIL handoff for each replay range. Never cache this check:
+                # lstat and GIL handoff for each file range. Never cache this check:
                 # a capture can replace an ordinary file or directory with a link.
                 current = root
                 for part in parts:
@@ -212,11 +212,11 @@ def _resolve_contained_path(root: Path, path: Path, *, resolved: Path | None = N
     return resolved
 
 
-def _use_replay_open_process(request, operation, fullpath):
-    if operation is None or not getattr(request, "archivebox_replay_preheader_deadline", False):
+def _use_file_lookup_process(request, operation, fullpath):
+    if operation is None or not getattr(request, "archivebox_snapshot_preheader_deadline", False):
         return False
-    if request.scope[REPLAY_PREHEADER_CANCELLED]():
-        raise ReplayOpenCancelled
+    if request.scope[SNAPSHOT_PREHEADER_CANCELLED]():
+        raise FileLookupCancelled
     return is_fuse_path(fullpath)
 
 
@@ -266,7 +266,7 @@ def _open_archive_path(
             storage = archive_storage()
             storage.restore(fullpath.relative_to(storage.location).as_posix(), recorded=False, authorize=_authorize_shared_file(request))
         if not fullpath.exists():
-            from archivebox.storage.replay import recorded_output
+            from archivebox.storage.files import recorded_output
 
             match = recorded_output(request, snapshot, root, rel_path, case_sensitive=case_sensitive)
             if match is not None:
@@ -301,15 +301,15 @@ def _open_archive_path(
                         authorize=_authorize_shared_file(request),
                     )
     with ExitStack() as handles:
-        with measure_replay_phase(request if measure_output_lookup else None, "output_lookup"):
+        with measure_snapshot_phase(request if measure_output_lookup else None, "output_lookup"):
             if hasattr(os, "O_PATH"):
                 flags = os.O_PATH | os.O_CLOEXEC
-                with measure_replay_io(request, "output_path_open") as operation:
-                    isolated = _use_replay_open_process(request, operation, fullpath)
+                with measure_snapshot_io(request, "output_path_open") as operation:
+                    isolated = _use_file_lookup_process(request, operation, fullpath)
                     if isolated and request is not None and not case_sensitive and rel_path:
-                        fullpath, rel_path, fd = request.scope[REPLAY_CASEFOLD_PATH](root, rel_path, flags, operation)
+                        fullpath, rel_path, fd = request.scope[CASEFOLD_PATH](root, rel_path, flags, operation)
                     elif isolated and request is not None:
-                        fd = request.scope[REPLAY_OPEN_FILES](fullpath, flags, operation)
+                        fd = request.scope[OPEN_FILES](fullpath, flags, operation)
                     else:
                         try:
                             fd = os.open(fullpath, flags)
@@ -318,13 +318,13 @@ def _open_archive_path(
                                 raise
                             fd = None
                 if fd is None:
-                    with measure_replay_io(request, "casefold_lookup"):
+                    with measure_snapshot_io(request, "casefold_lookup"):
                         fullpath, rel_path = casefold_archive_path(root, rel_path)
-                    with measure_replay_io(request, "output_path_open"):
+                    with measure_snapshot_io(request, "output_path_open"):
                         fd = os.open(fullpath, flags)
                 handles.callback(os.close, fd)
                 pinned = Path(f"/proc/self/fd/{fd}")
-                with measure_replay_io(request, "validate_output_target") as operation:
+                with measure_snapshot_io(request, "validate_output_target") as operation:
                     resolved = Path(os.readlink(pinned))
                     original_root = root
                     if not rel_path:
@@ -335,27 +335,27 @@ def _open_archive_path(
                         root = cast(Path, _resolve_existing_path(root, request=request, operation=operation, strict=True))
                     _validate_archive_root(request, original_root, root)
                     fullpath = _resolve_contained_path(root, fullpath, resolved=resolved, request=request)
-                with measure_replay_io(request, "output_inode_stat"):
+                with measure_snapshot_io(request, "output_inode_stat"):
                     info = os.fstat(fd)
             else:
-                with measure_replay_io(request, "validate_output_target"):
+                with measure_snapshot_io(request, "validate_output_target"):
                     resolved_root = root.resolve(strict=True)
                     _validate_archive_root(request, root, resolved_root)
                     root = resolved_root
                     fullpath = Path(safe_join(root, rel_path))
                 try:
-                    with measure_replay_io(request, "validate_output_target"):
+                    with measure_snapshot_io(request, "validate_output_target"):
                         fullpath = _resolve_contained_path(root, fullpath, request=request)
-                    with measure_replay_io(request, "output_inode_stat"):
+                    with measure_snapshot_io(request, "output_inode_stat"):
                         info = fullpath.stat()
                 except (FileNotFoundError, NotADirectoryError):
                     if case_sensitive:
                         raise
-                    with measure_replay_io(request, "casefold_lookup"):
+                    with measure_snapshot_io(request, "casefold_lookup"):
                         fullpath, rel_path = casefold_archive_path(root, rel_path)
-                    with measure_replay_io(request, "validate_output_target"):
+                    with measure_snapshot_io(request, "validate_output_target"):
                         fullpath = _resolve_contained_path(root, fullpath, request=request)
-                    with measure_replay_io(request, "output_inode_stat"):
+                    with measure_snapshot_io(request, "output_inode_stat"):
                         info = fullpath.stat()
                 pinned = fullpath
             if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
@@ -370,7 +370,7 @@ def _open_archive_path(
         if snapshot is not None and stat.S_ISREG(info.st_mode) and info.st_ctime < snapshot.modified_at.timestamp():
             from archivebox.storage.backends import archive_storage
             from archivebox.storage.models import File
-            from archivebox.storage.replay import RecordedOutput
+            from archivebox.storage.files import RecordedOutput
 
             requested = root / rel_path
             name = requested.relative_to(archive_storage().location).as_posix()
@@ -441,7 +441,7 @@ def _iter_zip_files(root: Path, cancelled: threading.Event, remote: bool, includ
     from archivebox.storage.backends import archive_storage, valid_name
 
     # Start sending local entries immediately. Downloading an entire B2
-    # directory before returning headers can consume the replay deadline
+    # directory before returning headers can consume the snapshot deadline
     # and keep fetching files even after the browser has disconnected.
     storage = archive_storage()
     prefix = root.relative_to(storage.location).as_posix()
@@ -539,11 +539,11 @@ def _render_directory_index(
     snapshot = request.__dict__.get("archivebox_snapshot") if request is not None else None
     remote = snapshot is not None and "archive_remote" in settings.STORAGES
     if not remote or fullpath.is_dir():
-        with measure_replay_io(request, "directory_scan") as operation:
+        with measure_snapshot_io(request, "directory_scan") as operation:
             if pinned_directory is None and fullpath != document_root:
                 fullpath = _resolve_contained_path(document_root, fullpath, request=request, operation=operation)
-            if request is not None and _use_replay_open_process(request, operation, fullpath):
-                local_entries = request.scope[REPLAY_SCAN_DIRECTORY](fullpath, pinned_directory, operation)
+            if request is not None and _use_file_lookup_process(request, operation, fullpath):
+                local_entries = request.scope[SCAN_DIRECTORY](fullpath, pinned_directory, operation)
             else:
                 local_entries = scan_directory_entries(pinned_directory or fullpath)
             for name, stat_result in local_entries:
@@ -561,7 +561,7 @@ def _render_directory_index(
                     continue
                 visible_entries.append((entry_path, stat_result))
     if remote:
-        from archivebox.storage.replay import directory_entries
+        from archivebox.storage.files import directory_entries
 
         visible_entries.extend(directory_entries(request, snapshot, fullpath, visible_entries))
     visible_entries.sort(key=lambda item: (not stat.S_ISDIR(item[1].st_mode), item[0].name.lower()))
@@ -694,7 +694,7 @@ def _render_directory_index(
         "admin_login_hint": login_hint,
         "STATIC_CACHE_KEY": static_cache_key,
     }
-    with measure_replay_phase(request, "render"):
+    with measure_snapshot_phase(request, "render"):
         return HttpResponse(template.render(context))
 
 
@@ -726,7 +726,7 @@ HTML_DOCUMENT_RE = re.compile(r"^\s*(?:<!doctype\s+html\b|<html(?:\s|>))", flags
 def _extract_markdown_candidate(text: str) -> str:
     # Keep the document markers that _looks_like_markdown uses to reject HTML.
     # Stripping its body first both defeated that guard and scanned large saved
-    # pages (including embedded assets) for Markdown on every replay request.
+    # pages (including embedded assets) for Markdown on every snapshot request.
     # HTML permits omitted head/body/end tags, including SingleFile's output.
     if HTML_DOCUMENT_RE.match(text):
         return text
@@ -801,7 +801,7 @@ def _render_text_preview_document(
     fetch_source: bool = False,
     saved_images=None,
     original_url="",
-    replay_html: str | None = None,
+    preview_html: str | None = None,
     document_header: str = "",
     request=None,
 ) -> str:
@@ -828,7 +828,7 @@ def _render_text_preview_document(
                 "markdown": suffix in {".md", ".markdown"},
                 "saved_images": saved_images,
                 "original_url": original_url,
-                "replay_html": replay_html,
+                "preview_html": preview_html,
                 "document_header": document_header,
             },
         )
@@ -838,7 +838,7 @@ def _render_text_preview_document(
     if passive_preview and controls:
         # Direct tabs have their own controls. In a file browser the outer
         # toolbar supplies those controls and the document itself can resize.
-        rendered = replay_html or (_render_markdown_document(text, request=request) if suffix in {".md", ".markdown"} else text)
+        rendered = preview_html or (_render_markdown_document(text, request=request) if suffix in {".md", ".markdown"} else text)
         if document_header:
             # The Markdown renderer can repeat the saved title as its first
             # heading. Preserve section headings and any differing title.
@@ -965,7 +965,7 @@ def rewrite_navigation_links(
 ) -> tuple[str, int]:
     """Rewrite a served/exported representation; callers keep captured bytes intact.
 
-    Keys use the existing original-domain replay identity: //host/path?query.
+    Keys use the existing original-domain URL: //host/path?query.
     Unknown destinations remain live, and fragments never affect capture lookup.
     """
     parsed = Resources(html_text, navigation=True)
@@ -997,23 +997,23 @@ def rewrite_navigation_links(
     if external_links_script:
         injected += f'<script src="{html.escape(external_links_script, quote=True)}"></script>'
     injected += (
-        "<script data-archivebox-original-replay>(()=>{const abxReplay="
+        "<script data-archivebox-original-domain>(()=>{const archivedLinks="
         + config
         + ";"
         + r"""
-  const exported = abxReplay.external && globalThis.__archiveboxExport;
-  if (exported) abxReplay.links = exported.links;
+  const exported = archivedLinks.external && globalThis.__archiveboxExport;
+  if (exported) archivedLinks.links = exported.links;
   const linkBase = exported ? exported.base : location.href;
-  const destinations = new Set(Object.values(abxReplay.links).map(value => new URL(value, linkBase).href));
+  const destinations = new Set(Object.values(archivedLinks.links).map(value => new URL(value, linkBase).href));
   const map = a => {
     const raw = a.getAttribute('href');
     if (!raw || raw.startsWith('#')) return;
     let local, url;
-    try { local = new URL(raw, location.href); url = new URL(raw, abxReplay.base); } catch { return; }
+    try { local = new URL(raw, location.href); url = new URL(raw, archivedLinks.base); } catch { return; }
     local.hash = '';
     if (destinations.has(local.href) || !['http:', 'https:'].includes(url.protocol)) return;
     const key = '//' + url.host + url.pathname + url.search;
-    const destination = abxReplay.links[key];
+    const destination = archivedLinks.links[key];
     const target = destination ? new URL(destination, linkBase).href + url.hash : url.href;
     if (raw !== target) a.setAttribute('href', target);
   };
@@ -1028,7 +1028,7 @@ def rewrite_navigation_links(
     insertion = parsed.head_end or parsed.doctype_end
     replacements.append((insertion, insertion, injected))
     # Copy each untouched span once. Rebuilding a multi-MB SingleFile document
-    # for every anchor makes replay cost grow with bytes times link count.
+    # for every anchor makes snapshot cost grow with bytes times link count.
     chunks = []
     previous = 0
     for start, end, replacement in sorted(replacements):
@@ -1039,7 +1039,7 @@ def rewrite_navigation_links(
 
 
 def _rewrite_original_domain_links(request, html_text: str, rel_path: str) -> tuple[str, int]:
-    """Apply native replay navigation to original-domain and configured web views."""
+    """Apply native archived link rewriting to original-domain and configured web views."""
     from archivebox.core.models import Snapshot
     from archivebox.core.permissions import public_snapshots_queryset
     from archivebox.core.routes_util import build_original_url
@@ -1110,7 +1110,7 @@ def _rewrite_original_domain_links(request, html_text: str, rel_path: str) -> tu
 class _PassiveThumbnailResources(Resources):
     def handle_starttag(self, tag, attrs):
         # A passive thumbnail needs only script fetches, not the asset spans
-        # collected by the ordinary replay parser.
+        # collected by the ordinary snapshot parser.
         if tag in {"script", "link"}:
             super().handle_starttag(tag, attrs)
 
@@ -1118,7 +1118,7 @@ class _PassiveThumbnailResources(Resources):
 
 
 def _passive_html_thumbnail(html_text: str) -> str:
-    """Omit unusable script fetches from a scriptless card, not full replay."""
+    """Omit unusable script fetches from a scriptless card, not the full preview."""
     resources = _PassiveThumbnailResources(html_text, passive=True)
     resources.feed(html_text)
     chunks = []
@@ -1140,7 +1140,7 @@ def _rewrite_document_for_request(
     if not document_root:
         return html_text, 0
     try:
-        with measure_replay_io(request, "document_transform", storage=False):
+        with measure_snapshot_io(request, "document_transform", storage=False):
             return rewrite_saved_document(
                 html_text,
                 snapshot_root=document_root,
@@ -1152,7 +1152,7 @@ def _rewrite_document_for_request(
             )
     except (OSError, ValueError, TypeError, RecursionError):
         # Saved plugin artifacts are optional and may be incomplete, malformed,
-        # or removed concurrently. Image enrichment must not break file replay.
+        # or removed concurrently. Image enrichment must not break file snapshot.
         return html_text, 0
 
 
@@ -1223,12 +1223,12 @@ def authorize_viewer_scripts(request, source):
     )
 
 
-def _apply_archive_replay_headers[Response: HttpResponse | StreamingHttpResponse](
+def _apply_snapshot_headers[Response: HttpResponse | StreamingHttpResponse](
     response: Response,
     *,
     fullpath: Path,
     content_type: str,
-    is_archive_replay: bool,
+    is_snapshot_file: bool,
     request=None,
     config=None,
     display_path: Path | None = None,
@@ -1239,7 +1239,7 @@ def _apply_archive_replay_headers[Response: HttpResponse | StreamingHttpResponse
     if request is not None and request.GET.get("preview"):
         # A browser must not satisfy a raw Range read from cached preview HTML.
         patch_vary_headers(response, ("Range",))
-    if not is_archive_replay:
+    if not is_snapshot_file:
         return response
 
     config = config or get_config(resolve_plugins=False, **config_kwargs)
@@ -1353,7 +1353,7 @@ def screenshot_thumbnail(request, path, document_root):
         return None
     try:
         # Recheck the saved file even on a hit. Use the same pinned inode and
-        # containment checks as replay, including for legacy archive layouts.
+        # containment checks as snapshot, including for legacy archive layouts.
         with _open_archive_path(document_root, path, request=request) as (_, _, _, pinned, info):
             # Only a local stat has the inode identity required by the cache.
             if pinned is None or not isinstance(info, os.stat_result):
@@ -1403,14 +1403,14 @@ def serve_static_with_byterange_support(
     path,
     document_root=None,
     show_indexes=False,
-    is_archive_replay=False,
+    is_snapshot_file=False,
     check_modified_since=True,
 ):
-    """Open replay output once; derive metadata and stream from that same inode."""
+    """Open snapshot output once; derive metadata and stream from that same inode."""
     assert document_root
     # Admin image previews also read snapshot storage. A new caller with an
-    # authorized snapshot must inherit the same policy as the replay routes.
-    is_archive_replay = is_archive_replay or request.__dict__.get("archivebox_snapshot") is not None
+    # authorized snapshot must inherit the same policy as the snapshot routes.
+    is_snapshot_file = is_snapshot_file or request.__dict__.get("archivebox_snapshot") is not None
     source = None
     response = None
 
@@ -1421,9 +1421,9 @@ def serve_static_with_byterange_support(
         if source is None:
             # Delay payload I/O until the representation actually needs bytes:
             # HEAD, 304, and viewer wrappers only need the pinned metadata.
-            with measure_replay_io(request, "source_open"):
+            with measure_snapshot_io(request, "source_open"):
                 if getattr(statobj, "superseded", False):
-                    from archivebox.storage.replay import RemoteFileReader
+                    from archivebox.storage.files import RemoteFileReader
 
                     # Document renderers need a seekable source. A restore
                     # would return the very same superseded local file.
@@ -1457,13 +1457,13 @@ def serve_static_with_byterange_support(
             pinned,
             statobj,
         ):
-            with measure_replay_io(request if is_archive_replay else None, "prepare_output", storage=False):
+            with measure_snapshot_io(request if is_snapshot_file else None, "prepare_output", storage=False):
                 response = _serve_static_response(
                     request,
                     path,
                     document_root,
                     show_indexes,
-                    is_archive_replay,
+                    is_snapshot_file,
                     check_modified_since,
                     fullpath=fullpath,
                     canonical_root=root,
@@ -1497,7 +1497,7 @@ def _serve_static_response(
     path,
     document_root,
     show_indexes,
-    is_archive_replay,
+    is_snapshot_file,
     check_modified_since,
     *,
     fullpath,
@@ -1519,7 +1519,7 @@ def _serve_static_response(
             return b""
         # A buffered document read can wait for the remote object before
         # there are any headers, even when opening its inode was fast.
-        with measure_replay_io(request, "source_read"):
+        with measure_snapshot_io(request, "source_read"):
             return source.read(size)
 
     config = request.__dict__.get("archivebox_config")
@@ -1553,11 +1553,11 @@ def _serve_static_response(
                 )
                 response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"
                 response.headers["Last-Modified"] = http_date(statobj.st_mtime)
-                return _apply_archive_replay_headers(
+                return _apply_snapshot_headers(
                     response,
                     fullpath=fullpath,
                     content_type="application/zip",
-                    is_archive_replay=is_archive_replay,
+                    is_snapshot_file=is_snapshot_file,
                     config=config,
                 )
             response = _render_directory_index(
@@ -1571,12 +1571,12 @@ def _serve_static_response(
             cache_policy = getattr(request, "archivebox_cache_policy", None) or cache_policy
             response.headers["Cache-Control"] = f"{cache_policy}, max-age=60, stale-while-revalidate=300"
             response.headers["Last-Modified"] = http_date(statobj.st_mtime)
-            return _apply_archive_replay_headers(
+            return _apply_snapshot_headers(
                 response,
                 trusted_viewer=True,
                 fullpath=fullpath,
                 content_type="text/html",
-                is_archive_replay=is_archive_replay,
+                is_snapshot_file=is_snapshot_file,
                 request=request,
                 config=config,
             )
@@ -1619,7 +1619,7 @@ def _serve_static_response(
         ]
         return JsonResponse(options, safe=False, headers={"Cache-Control": "private, no-store"})
     if (
-        is_archive_replay
+        is_snapshot_file
         and config.SHOULD_NEUTER_RISKY_REPLAY
         and content_type == "application/pdf"
         and not request.GET.get("raw")
@@ -1645,12 +1645,12 @@ def _serve_static_response(
         response["Cache-Control"] = "no-store"
         response["Referrer-Policy"] = "no-referrer"
         patch_vary_headers(response, ("Range", "Sec-Fetch-Dest"))
-        return _apply_archive_replay_headers(
+        return _apply_snapshot_headers(
             response,
             fullpath=fullpath,
             display_path=display_path,
             content_type="text/html",
-            is_archive_replay=True,
+            is_snapshot_file=True,
             config=config,
         )
     if encoding and request.GET.get("raw") and not request.GET.get("preview"):
@@ -1680,7 +1680,7 @@ def _serve_static_response(
             etag = f'"{file_hash}"'
 
     if (
-        is_archive_replay
+        is_snapshot_file
         and request.method == "GET"
         and request.GET.get("thumbnail") == "1"
         and not request.GET.get("raw")
@@ -1695,12 +1695,12 @@ def _serve_static_response(
         if pinned is None and 8192 < statobj.st_size <= min(settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES, 8 * 1024 * 1024):
             open_source()
         if response := screenshot_thumbnail(request, path, document_root):
-            return _apply_archive_replay_headers(
+            return _apply_snapshot_headers(
                 response,
                 fullpath=fullpath,
                 display_path=display_path,
                 content_type="image/jpeg",
-                is_archive_replay=True,
+                is_snapshot_file=True,
                 request=request,
                 config=config,
             )
@@ -1717,12 +1717,12 @@ def _serve_static_response(
                 not_modified.headers["ETag"] = etag
                 not_modified.headers["Cache-Control"] = favicon_cache_control or f"{cache_policy}, max-age=31536000, immutable"
                 not_modified.headers["Last-Modified"] = http_date(statobj.st_mtime)
-                return _apply_archive_replay_headers(
+                return _apply_snapshot_headers(
                     not_modified,
                     fullpath=fullpath,
                     display_path=display_path,
                     content_type=content_type or "",
-                    is_archive_replay=is_archive_replay,
+                    is_snapshot_file=is_snapshot_file,
                     request=request,
                     config=config,
                 )
@@ -1748,7 +1748,7 @@ def _serve_static_response(
     embedded = destination == "iframe" or (not destination and (thumbnail or request.GET.get("preview") == "1"))
     report_height = request.GET.get("titlebar") == "0" and destination in (None, "iframe") and not thumbnail
     source_only = (
-        is_archive_replay
+        is_snapshot_file
         and config.SHOULD_NEUTER_RISKY_REPLAY
         and content_type in {"text/html", "application/xhtml+xml"}
         # A generated thumbnail ignores Range. Its raw file supports Range.
@@ -1804,12 +1804,12 @@ def _serve_static_response(
     ):
         not_modified = HttpResponseNotModified()
         not_modified.headers["Cache-Control"] = favicon_cache_control or f"{cache_policy}, max-age=60, stale-while-revalidate=300"
-        return _apply_archive_replay_headers(
+        return _apply_snapshot_headers(
             not_modified,
             fullpath=fullpath,
             display_path=display_path,
             content_type=content_type,
-            is_archive_replay=is_archive_replay,
+            is_snapshot_file=is_snapshot_file,
             request=request,
             config=config,
         )
@@ -1826,13 +1826,13 @@ def _serve_static_response(
         )
         response = HttpResponse(document, content_type="text/html; charset=utf-8")
         _set_transformed_response_headers(response, display_path, statobj, None, cache_policy)
-        return _apply_archive_replay_headers(
+        return _apply_snapshot_headers(
             response,
             trusted_viewer=True,
             fullpath=fullpath,
             display_path=display_path,
             content_type="text/html",
-            is_archive_replay=is_archive_replay,
+            is_snapshot_file=is_snapshot_file,
             request=request,
             config=config,
         )
@@ -1850,7 +1850,7 @@ def _serve_static_response(
         raw_query.pop("preview", None)
         raw_query["raw"] = "1"
         viewer = loader.get_template("static/directory_index.html")
-        if is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY:
+        if is_snapshot_file and config.SHOULD_NEUTER_RISKY_REPLAY:
             authorize_viewer_scripts(request, getattr(viewer, "template").source)
         wrapped = viewer.render(
             {
@@ -1862,13 +1862,13 @@ def _serve_static_response(
         )
         response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
         _set_transformed_response_headers(response, fullpath, statobj, None, cache_policy)
-        return _apply_archive_replay_headers(
+        return _apply_snapshot_headers(
             response,
             trusted_viewer=True,
             fullpath=fullpath,
             display_path=display_path,
             content_type="text/html; charset=utf-8",
-            is_archive_replay=is_archive_replay,
+            is_snapshot_file=is_snapshot_file,
             request=request,
             config=config,
         )
@@ -1883,13 +1883,13 @@ def _serve_static_response(
             wrapped = _render_image_preview_document(raw_image_url, display_path.name, request=request)
             response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
             _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
-            return _apply_archive_replay_headers(
+            return _apply_snapshot_headers(
                 response,
                 report_height=report_height,
                 fullpath=fullpath,
                 display_path=display_path,
                 content_type="text/html; charset=utf-8",
-                is_archive_replay=is_archive_replay,
+                is_snapshot_file=is_snapshot_file,
                 request=request,
                 config=config,
             )
@@ -1903,37 +1903,37 @@ def _serve_static_response(
             raw_output_path = request.path
             if raw_query:
                 raw_output_path = f"{raw_output_path}?{raw_query.urlencode()}"
-            plugin_replay = render_plugin_full_response(
+            plugin_preview = render_plugin_full_response(
                 display_path.name,
                 raw_output_path,
                 source_path=display_path,
                 static_base=urljoin(request.path, posixpath.relpath("_static", posixpath.dirname(rel_path) or ".") + "/"),
                 fallback_url=getattr(request, "archivebox_snapshot_url", "") or "",
                 last_modified=http_date(statobj.st_mtime),
-                # The hook may reuse this source validator as a replay cache key,
+                # The hook may reuse this source validator as a snapshot cache key,
                 # but it does not identify the generated viewer HTML itself.
                 etag=etag or "",
                 cache_control=f"{cache_policy}, max-age=60, stale-while-revalidate=300",
                 content_encoding=encoding or "",
             )
-            if plugin_replay is not None:
-                body, replay_content_type, headers = plugin_replay
-                response = HttpResponse(body, content_type=replay_content_type)
+            if plugin_preview is not None:
+                body, preview_content_type, headers = plugin_preview
+                response = HttpResponse(body, content_type=preview_content_type)
                 for key, value in headers.items():
                     response.headers[key] = value
-                return _apply_archive_replay_headers(
+                return _apply_snapshot_headers(
                     response,
                     fullpath=fullpath,
                     display_path=display_path,
-                    content_type=replay_content_type,
-                    is_archive_replay=is_archive_replay,
+                    content_type=preview_content_type,
+                    is_snapshot_file=is_snapshot_file,
                     request=request,
                     config=config,
                 )
         except (OSError, RuntimeError, ValueError):
             pass
 
-    # Let replay providers claim opaque formats (e.g. WACZ) before inspecting
+    # Let file viewers claim opaque formats (e.g. WACZ) before inspecting
     # unknown files for extensionless text. Range requests always need bytes.
     unknown_source = content_type == "application/octet-stream" and request.GET.get("preview") and not thumbnail and not encoding
     if (preview_as_text_html or unknown_source) and not request.META.get("HTTP_RANGE"):
@@ -1945,7 +1945,7 @@ def _serve_static_response(
             fetch_source = (
                 statobj.st_size <= 64 * 1024 * 1024
                 and content_type.startswith("text/html")
-                and not (is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY)
+                and not (is_snapshot_file and config.SHOULD_NEUTER_RISKY_REPLAY)
                 and bool(get_document_previewers().keys() & get_file_previewers(rel_path, content_type, read_prefix=read_source).keys())
             )
             decoded = "Loading…" if fetch_source else "File is too large to preview. Use Download."
@@ -1956,7 +1956,7 @@ def _serve_static_response(
             if unknown_source and re.search(r"[\x00-\x08\x0e-\x1a\x1c-\x1f]", decoded):
                 decoded = "Preview unavailable for this file type. Use Download."
         saved_images = {}
-        replay_html = None
+        preview_html = None
         original_url = getattr(request, "archivebox_snapshot_url", "")
         suffix = display_path.suffix.lower()
         if (
@@ -1965,13 +1965,13 @@ def _serve_static_response(
             and suffix in {".md", ".markdown", ".html", ".htm"}
             and ("<img" in decoded.lower() or "![" in decoded)
         ):
-            # Run the same replay hooks as direct HTML and Markdown views.
+            # Run the same preview hooks as direct HTML and Markdown views.
             # Keep the original bytes for Source and only send a second copy
             # when a plugin actually resolved resources in the rendered page.
             rendered = _render_markdown_document(decoded, request=request) if suffix in {".md", ".markdown"} else decoded
             rewritten, count = _rewrite_document_for_request(request, rendered, document_root, rel_path)
             if count:
-                replay_html = rewritten
+                preview_html = rewritten
             # A host/path projection is independent of the tool that saved it.
             # Use only literal saved names, never URLs extracted from the text.
             for name in _load_file_inventory(document_root) or {}:
@@ -1989,21 +1989,21 @@ def _serve_static_response(
             display_path.name,
             saved_images=saved_images,
             original_url=original_url,
-            replay_html=replay_html,
+            preview_html=preview_html,
             document_header=_document_header(request, rel_path),
             fetch_source=fetch_source,
             request=request,
-            passive_preview=is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and view in get_document_previewers(),
+            passive_preview=is_snapshot_file and config.SHOULD_NEUTER_RISKY_REPLAY and view in get_document_previewers(),
         )
         response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
         _set_transformed_response_headers(response, fullpath, statobj, None, cache_policy)
-        return _apply_archive_replay_headers(
+        return _apply_snapshot_headers(
             response,
             report_height=report_height and request.GET.get("preview") == "1",
             fullpath=fullpath,
             display_path=display_path,
             content_type="text/html; charset=utf-8",
-            is_archive_replay=is_archive_replay,
+            is_snapshot_file=is_snapshot_file,
             request=request,
             config=config,
         )
@@ -2025,12 +2025,12 @@ def _serve_static_response(
             content_type="text/html; charset=utf-8",
         )
         _set_transformed_response_headers(response, fullpath, statobj, None, cache_policy)
-        return _apply_archive_replay_headers(
+        return _apply_snapshot_headers(
             response,
             fullpath=fullpath,
             display_path=display_path,
             content_type="text/html; charset=utf-8",
-            is_archive_replay=is_archive_replay,
+            is_snapshot_file=is_snapshot_file,
             request=request,
             config=config,
         )
@@ -2038,7 +2038,7 @@ def _serve_static_response(
     if enrich_document and document_root is not None and request.method != "HEAD":
         try:
             source_text = read_source().decode("utf-8", errors="replace")
-            with measure_replay_io(request, "document_transform", storage=False):
+            with measure_snapshot_io(request, "document_transform", storage=False):
                 rewritten, count = rewrite_saved_document(
                     source_text,
                     snapshot_root=document_root,
@@ -2050,12 +2050,12 @@ def _serve_static_response(
             if count:
                 response = HttpResponse(rewritten, content_type=content_type)
                 _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
-                return _apply_archive_replay_headers(
+                return _apply_snapshot_headers(
                     response,
                     fullpath=fullpath,
                     display_path=display_path,
                     content_type=content_type,
-                    is_archive_replay=is_archive_replay,
+                    is_snapshot_file=is_snapshot_file,
                     request=request,
                     config=config,
                 )
@@ -2082,12 +2082,12 @@ def _serve_static_response(
                     # absent on the wire without opening any archived payload.
                     response = StreamingHttpResponse(iter(()), content_type=content_type)
                     _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
-                    return _apply_archive_replay_headers(
+                    return _apply_snapshot_headers(
                         response,
                         fullpath=fullpath,
                         display_path=display_path,
                         content_type=content_type,
-                        is_archive_replay=is_archive_replay,
+                        is_snapshot_file=is_snapshot_file,
                         request=request,
                         config=config,
                     )
@@ -2121,29 +2121,29 @@ def _serve_static_response(
                     wrapped = _apply_transformed_html_preview_style(wrapped)
                     response = HttpResponse(wrapped, content_type="text/html; charset=utf-8")
                     _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
-                    return _apply_archive_replay_headers(
+                    return _apply_snapshot_headers(
                         response,
                         fullpath=fullpath,
                         display_path=display_path,
                         content_type="text/html; charset=utf-8",
-                        is_archive_replay=is_archive_replay,
+                        is_snapshot_file=is_snapshot_file,
                         request=request,
                         config=config,
                     )
                 if (
                     rewritten_count
                     or passive_html
-                    or (is_archive_replay and content_type.startswith("text/html") and request.__dict__.get("archivebox_snapshot_url"))
+                    or (is_snapshot_file and content_type.startswith("text/html") and request.__dict__.get("archivebox_snapshot_url"))
                 ):
                     if not HTML_DOCUMENT_RE.match(rewritten_html):
                         rewritten_html = _apply_transformed_html_preview_style(rewritten_html)
                     # The saved document owns scrolling, including when its
                     # opaque sandbox prevents the viewer from reaching its DOM.
-                    if embedded and is_archive_replay and (header := _document_header(request, rel_path)):
+                    if embedded and is_snapshot_file and (header := _document_header(request, rel_path)):
                         body = re.search(r"<body\b[^>]*>", rewritten_html, re.I)
                         start = body.end() if body else 0
                         rewritten_html = rewritten_html[:start] + header + rewritten_html[start:]
-                    if embedded and is_archive_replay and config.SHOULD_NEUTER_RISKY_REPLAY and view in get_document_previewers():
+                    if embedded and is_snapshot_file and config.SHOULD_NEUTER_RISKY_REPLAY and view in get_document_previewers():
                         # Keep the opaque origin and the original bytes on disk.
                         # Only the reader's HTML response needs the palette.
                         from archivebox.core.templatetags.core_tags import ui_color_scheme
@@ -2159,13 +2159,13 @@ def _serve_static_response(
                             rewritten_html += f"<style>{css}</style>"
                     response = HttpResponse(rewritten_html, content_type=content_type)
                     _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
-                    return _apply_archive_replay_headers(
+                    return _apply_snapshot_headers(
                         response,
                         report_height=report_height and view in get_document_previewers(),
                         fullpath=fullpath,
                         display_path=display_path,
                         content_type=content_type,
-                        is_archive_replay=is_archive_replay,
+                        is_snapshot_file=is_snapshot_file,
                         request=request,
                         config=config,
                     )
@@ -2173,12 +2173,12 @@ def _serve_static_response(
                     decoded = _apply_transformed_html_preview_style(decoded)
                     response = HttpResponse(decoded, content_type=content_type)
                     _set_transformed_response_headers(response, fullpath, statobj, encoding, cache_policy)
-                    return _apply_archive_replay_headers(
+                    return _apply_snapshot_headers(
                         response,
                         fullpath=fullpath,
                         display_path=display_path,
                         content_type=content_type,
-                        is_archive_replay=is_archive_replay,
+                        is_snapshot_file=is_snapshot_file,
                         request=request,
                         config=config,
                     )
@@ -2223,12 +2223,12 @@ def _serve_static_response(
                     else HttpResponse(body, content_type="text/html; charset=utf-8")
                 )
                 response.headers["Cache-Control"] = "no-store"
-                return _apply_archive_replay_headers(
+                return _apply_snapshot_headers(
                     response,
                     fullpath=fullpath,
                     display_path=display_path,
                     content_type="text/html",
-                    is_archive_replay=is_archive_replay,
+                    is_snapshot_file=is_snapshot_file,
                     request=request,
                     config=config,
                 )
@@ -2241,12 +2241,12 @@ def _serve_static_response(
             status_code, message = thumbnail_error
             response = HttpResponse(message, status=status_code, content_type="text/plain; charset=utf-8")
             response.headers["Cache-Control"] = "no-store"
-            return _apply_archive_replay_headers(
+            return _apply_snapshot_headers(
                 response,
                 fullpath=fullpath,
                 display_path=display_path,
                 content_type="text/plain",
-                is_archive_replay=is_archive_replay,
+                is_snapshot_file=is_snapshot_file,
                 request=request,
                 config=config,
             )
@@ -2260,7 +2260,7 @@ def _serve_static_response(
         remote_stream = statobj.st_size > min(settings.ARCHIVE_STORAGE_CACHE_MAX_BYTES, 8 * 1024 * 1024)
     remote_reader = None
     if remote_stream:
-        from archivebox.storage.replay import RemoteFileReader
+        from archivebox.storage.files import RemoteFileReader
 
         remote_reader = RemoteFileReader(fullpath)
         ranged_file = remote_reader
@@ -2340,7 +2340,7 @@ def _serve_static_response(
         if remote_reader is not None:
             remote_reader.open(open_source)
         if (
-            is_archive_replay
+            is_snapshot_file
             and ranged_file is not None
             and isinstance(response, StreamingHttpResponse)
             and response.is_async
@@ -2357,12 +2357,12 @@ def _serve_static_response(
             # the source size or trigger a remote read just to answer HEAD.
             del response.headers["Content-Length"]
             del response.headers["Accept-Ranges"]
-    return _apply_archive_replay_headers(
+    return _apply_snapshot_headers(
         response,
         fullpath=fullpath,
         display_path=display_path,
         content_type=content_type,
-        is_archive_replay=is_archive_replay,
+        is_snapshot_file=is_snapshot_file,
         request=request,
         config=config,
     )

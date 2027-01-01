@@ -1,4 +1,5 @@
-from collections import OrderedDict
+import asyncio
+from collections import OrderedDict, deque
 import mimetypes
 from pathlib import Path
 from sysconfig import get_path
@@ -61,10 +62,13 @@ def _small_installed_file(source):
 
 
 class StaticAssetCache:
-    """Keep completed immutable UI assets off the database and replay queue."""
+    """Keep completed immutable UI assets off the database and snapshot queue."""
 
     def __init__(self, application):
         self.application = application
+        self.active_static = 0
+        self.waiting_static = 0
+        self.static_slots = asyncio.Semaphore(2)
         self.responses = OrderedDict()
         self.size = 0
 
@@ -118,7 +122,7 @@ class StaticAssetCache:
                     "headers": [header for header in scope.get("headers", ()) if header[0] != b"if-none-match"],
                 }
                 if StaticAssetCache._cacheable_request(probe):
-                    return "installed-replay", None
+                    return "installed-asset", None
         if not StaticAssetCache._cacheable_request(scope):
             return None
         if path.startswith("/static/plugin-icons/") and path.endswith(".svg"):
@@ -135,10 +139,10 @@ class StaticAssetCache:
     @staticmethod
     @sync_to_async(thread_sensitive=False)
     def installed_asset_scope(scope, version, name):
-        if version == "installed-replay" and name is None:
-            from archivebox.core.installed_static_assets import qualify_replay_asset
+        if version == "installed-asset" and name is None:
+            from archivebox.core.installed_static_assets import qualify_installed_asset
 
-            return qualify_replay_asset(scope, MAX_CACHED_ASSET_BYTES)
+            return qualify_installed_asset(scope, MAX_CACHED_ASSET_BYTES)
         from archivebox.misc.serve_static import serve_static
         from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon_asset, get_document_hooks
 
@@ -189,6 +193,109 @@ class StaticAssetCache:
         except (OSError, Resolver404):
             pass
         return None
+
+    def _cold_static_io_available(self, admission):
+        # A rolling PSI average can remain high after the disk has recovered.
+        return not admission.resource_sample or not admission.resource_sample["_io_stalled"]
+
+    async def _claim_cold_static_slot(self, receive):
+        first = await receive()
+        if first["type"] == "http.disconnect":
+            return None
+        if first["type"] != "http.request" or first.get("body", b"") != b"" or first.get("more_body", False) is not False:
+            return None, None
+
+        next_message = asyncio.create_task(receive())
+        permit = asyncio.create_task(self.static_slots.acquire())
+        admitted = False
+        try:
+            finished, _ = await asyncio.wait((permit, next_message), return_when=asyncio.FIRST_COMPLETED)
+            if next_message in finished:
+                return None if next_message.result()["type"] == "http.disconnect" else (None, None)
+            await permit
+            admitted = True
+        finally:
+            if not admitted:
+                if permit.done() and not permit.cancelled() and permit.exception() is None and permit.result() is True:
+                    self.static_slots.release()
+                permit.cancel()
+                next_message.cancel()
+                await asyncio.gather(permit, next_message, return_exceptions=True)
+
+        async def receive_bodyless():
+            nonlocal first
+            if first is not None:
+                message, first = first, None
+                return message
+            # Once the final empty frame has been accepted, a later body frame
+            # is not another request. Do not pass it down into Django's reader.
+            await next_message
+            return {"type": "http.disconnect"}
+
+        return receive_bodyless, next_message
+
+    def _release_cold_static_slot(self, qualification=None):
+        self.active_static -= 1
+        self.static_slots.release()
+        if qualification is not None and not qualification.cancelled():
+            qualification.exception()
+
+    async def serve_installed_asset(self, scope, receive, send, admission):
+        if self.waiting_static >= 6 or not self._cold_static_io_available(admission):
+            return False, receive
+        if not (asset := self.cold_asset_path(scope)):
+            return False, receive
+        # Qualification can reject an override or an unexpected request body.
+        # Only that bounded probe reads the first two frames; ordinary admission
+        # must still see the original request if it is not an installed asset.
+        inputs = deque()
+
+        async def take_input():
+            message = await receive()
+            inputs.append(message)
+            return message
+
+        async def ordinary_receive():
+            return inputs.popleft() if inputs else await receive()
+
+        self.waiting_static += 1
+        try:
+            claim = await self._claim_cold_static_slot(take_input)
+        finally:
+            self.waiting_static -= 1
+        if claim is None:
+            return True, None
+        asset_receive, pending = claim
+        if asset_receive is None:
+            return False, ordinary_receive
+
+        assert pending is not None
+        self.active_static += 1
+        qualification = None
+        try:
+            # Requests can queue behind another asset while I/O pressure grows.
+            if not self._cold_static_io_available(admission):
+                return False, ordinary_receive
+            qualification = asyncio.create_task(self.installed_asset_scope(scope, *asset))
+            asset_scope = await asyncio.shield(qualification)
+            if pending.done():
+                return (True, None) if pending.result()["type"] == "http.disconnect" else (False, ordinary_receive)
+            if asset_scope is None:
+                return False, ordinary_receive
+            # The ordinary RAM reserve is not a requirement to read at most two
+            # small installed assets. Don't retain new cache bodies inside it.
+            if admission.resource_sample and admission.resource_sample["memory_headroom_bytes"] < 2 * MAX_CACHED_ASSET_BYTES:
+                asset_scope = {**asset_scope, SKIP_ASSET_CACHE: True}
+            await self(asset_scope, asset_receive, send)
+            return True, None
+        finally:
+            # A cancelled ASGI task cannot stop a finder already in a syscall.
+            if qualification is not None and not qualification.done():
+                qualification.add_done_callback(self._release_cold_static_slot)
+            else:
+                self._release_cold_static_slot()
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
 
     async def send_cached(self, scope, send):
         key = self.key(scope)

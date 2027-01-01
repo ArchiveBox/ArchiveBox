@@ -400,8 +400,8 @@ def test_settings_stream_finishes_after_releasing_its_request_slot(initialized_a
     from django.core.signals import request_finished
 
     from archivebox.core.asgi import ArchiveBoxASGIHandler
-    from archivebox.core.replay_admission import ReplayAdmission
-    from archivebox.tests.test_replay_phase_timing import exchange
+    from archivebox.core.http_admission import HTTPAdmission
+    from archivebox.tests.test_snapshot_timing import exchange
 
     machine = Machine.current()
     persona = Persona.get_or_create_default()
@@ -429,7 +429,7 @@ def test_settings_stream_finishes_after_releasing_its_request_slot(initialized_a
     }
 
     async def run():
-        app = ReplayAdmission(ArchiveBoxASGIHandler(), max_active=2)
+        app = HTTPAdmission(ArchiveBoxASGIHandler(), max_active=2)
         loop = asyncio.get_running_loop()
         cleanup = asyncio.Event()
         release = Event()

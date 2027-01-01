@@ -10,7 +10,7 @@ import pytest
 from django.core.management import call_command
 
 from archivebox.plugins.discovery import get_plugin_catalog, get_static_asset_bundle, get_snapshot_role_names
-from archivebox.tests.test_original_domain_replay import DOMAIN_HOST, saved_site as saved_site
+from archivebox.tests.test_original_domain import DOMAIN_HOST, saved_site as saved_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -86,7 +86,7 @@ def test_article_html_opens_in_the_file_browser():
     assert files.isdisjoint({"dom", "singlefile", "wget", "mediawiki"})
 
 
-def test_replay_bundle_is_declared_by_its_provider():
+def test_snapshot_bundle_is_declared_by_its_provider():
     declaration = get_plugin_catalog()["archivewebpage"].manifest["static_assets"]
     assert declaration["wacz"] == ["_static/ui.js", "_static/sw.js", "_static/sw-index.js", "_static/replay.html"]
     assert get_static_asset_bundle("wacz") == ("archivewebpage", tuple(declaration["wacz"]))
@@ -98,7 +98,7 @@ def test_replay_bundle_is_declared_by_its_provider():
 
 
 @pytest.mark.parametrize("plugin", ["chrome_extension_singlefile", "mercury", "trafilatura"])
-def test_original_replay_and_export_use_declared_saved_outputs(client, saved_site, tmp_path, plugin):
+def test_original_domain_and_export_use_declared_saved_outputs(client, saved_site, tmp_path, plugin):
     # Existing captures remain usable when only a legacy or article output exists.
     for snapshot, original, body in saved_site:
         output = snapshot.output_dir / plugin / "content.html"
@@ -121,7 +121,7 @@ def test_original_replay_and_export_use_declared_saved_outputs(client, saved_sit
         assert (snapshot.output_dir / plugin / "content.html").read_bytes() == body
 
 
-def test_wget_mirror_resources_use_native_snapshot_replay(admin_client, crawl, httpserver, tmp_path):
+def test_wget_mirror_resources_use_native_snapshot(admin_client, crawl, httpserver, tmp_path):
     import os
     from urllib.parse import urlsplit
 
@@ -148,10 +148,10 @@ def test_wget_mirror_resources_use_native_snapshot_replay(admin_client, crawl, h
     css = next((snapshot.output_dir / "wget").rglob("style.css"))
     assert css.read_bytes() == body
     target = urlsplit(build_snapshot_url(str(snapshot.pk), "style.css"))
-    # Local captures are private, so obtain the same replay grant as the viewer.
+    # Local captures are private, so obtain the same snapshot grant as the viewer.
     assert snapshot.permissions == "private"
     grant = admin_client.get(
-        f"/admin/core/snapshot/replay-auth/?snapshot={snapshot.pk}&next={target.path}",
+        f"/admin/core/snapshot/auth/?snapshot={snapshot.pk}&next={target.path}",
         HTTP_HOST=get_admin_host(),
     )
     assert grant.status_code == 302
@@ -165,7 +165,7 @@ def test_wget_mirror_resources_use_native_snapshot_replay(admin_client, crawl, h
 
 
 @pytest.mark.parametrize("loop", [False, True])
-def test_replay_root_symlink_cannot_escape_snapshot(client, saved_site, tmp_path, loop):
+def test_output_root_symlink_cannot_escape_snapshot(client, saved_site, tmp_path, loop):
     from urllib.parse import urlsplit
     from archivebox.core.routes_util import build_snapshot_url
 

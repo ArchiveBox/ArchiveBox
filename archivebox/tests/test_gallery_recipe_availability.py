@@ -239,7 +239,7 @@ def test_gallery_captures_new_and_saved_importer_configuration(admin_client, mon
 
 
 @pytest.mark.django_db(transaction=True)
-def test_gallery_replay_selects_the_untitled_original_url(configured_single_domain_admin, live_server, browser_runtime, admin_user):
+def test_gallery_preview_selects_the_untitled_original_url(configured_single_domain_admin, live_server, browser_runtime, admin_user):
     from archivebox.crawls.models import Crawl
 
     original = "https://news.ycombinator.com/news?p=2"
@@ -251,7 +251,7 @@ def test_gallery_replay_selects_the_untitled_original_url(configured_single_doma
     listing = live_server.url + reverse("admin:core_snapshot_changelist") + "?domain=news.ycombinator.com"
     probe = r"""
 const assert = require('node:assert/strict');
-const {replayAuthUrl} = require(process.argv[1]);
+const {snapshotAuthUrl} = require(process.argv[1]);
 const {listing, original, intended, other, username, chrome} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 (async () => {
   const browser = await require('puppeteer').launch({executablePath: chrome, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking']});
@@ -261,12 +261,12 @@ const {listing, original, intended, other, username, chrome} = JSON.parse(requir
     await page.type('[name="username"]', username);
     await page.type('[name="password"]', 'testpassword');
     await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.click('input[type="submit"]')]);
-    const auth = await replayAuthUrl(page, listing, original);
+    const auth = await snapshotAuthUrl(page, listing, original);
     const rows = await page.$$eval('#result_list input.action-select', inputs => inputs.map(input => input.value));
     assert.deepEqual(rows, [other, intended]);
     assert.equal(auth.searchParams.get('snapshot'), intended);
     assert.equal(auth.searchParams.get('next'), '/news?p=2');
-    await assert.rejects(replayAuthUrl(page, listing, 'https://news.ycombinator.com/newest'), /no matching capture/);
+    await assert.rejects(snapshotAuthUrl(page, listing, 'https://news.ycombinator.com/newest'), /no matching capture/);
   } finally {
     await browser.close();
   }

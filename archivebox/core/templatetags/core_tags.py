@@ -65,7 +65,7 @@ def ui_color_scheme(context):
     request = context.get("request")
     theme = "light"
     if request is not None and not context.get("STATIC_EXPORT"):
-        # Replay subdomains can also set this preference. Accept only the two
+        # Snapshot subdomains can also set this preference. Accept only the two
         # literal colors and never copy a cookie value into CSS unchecked.
         preference = request.COOKIES.get("archivebox_ui_theme")
         if preference in ("light", "dark"):
@@ -971,7 +971,7 @@ def admin_migration_notice(request, defer_layout=False):
 
             # Old layouts can sit idle indefinitely. Only the superuser's live
             # collection samples can establish movement. Never infer it from a
-            # layout mismatch or replay storage progress during database work.
+            # layout mismatch or archive storage progress during database work.
             versions = status.get("versions") or fs.get("layouts")
             target = status["target"]
             if request.user.is_superuser and not read_only and not status.get("action") and versions and versions not in ("empty", target):
@@ -1008,7 +1008,7 @@ def system_warnings_banner(context):
     2. ``mode="base_url_mismatch"`` — the browser reached ArchiveBox through
        an origin that differs from the configured canonical ``BASE_URL``.
     3. ``mode="unsafe"``      — ``SERVER_SECURITY_MODE`` explicitly enables
-       a lower-security replay mode.
+       a lower security setting.
     4. ``mode="low_disk"``    — ``DATA_DIR`` has <1 GiB free; new archive
        jobs wait for free space.
     5. ``mode="high_memory"`` — virtual memory utilization at/above 95%; the
@@ -1047,7 +1047,7 @@ def system_warnings_banner(context):
         request = context.get("request")
         config = get_request_config(request) if request is not None else get_config(resolve_plugins=False)
 
-    # Request routing resolves "auto" to safe single-domain replay on a public
+    # Request routing resolves "auto" to safe single-domain access on a public
     # host. That effective policy is not an operator's completed setup choice.
     configured_mode = getattr(context.get("request"), "_archivebox_config_security_mode", config.SERVER_SECURITY_MODE)
     if not config.BASE_URL and configured_mode != "safe-onedomain-nojsreplay":
@@ -1474,7 +1474,7 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None, name=No
     ):
         view = next(iter(get_file_previewers(path)), "")
         # The installed file browser can host the reader on either origin.
-        # Its nested saved document keeps the replay sandbox in both modes.
+        # Its nested saved document keeps the snapshot sandbox in both modes.
         url = build_snapshot_files_url(
             str(snapshot_id),
             folder,
@@ -1553,7 +1553,7 @@ def _viewer_styles(context, plugin=None):
 
     stylesheet = render_to_string("core/typography.html", context)
     # Only the installed viewer owns this head. Never inject viewer styles
-    # into a replayed web page, raw download or the captured files on disk.
+    # into a saved web page, raw download or the captured files on disk.
     scheme = ui_color_scheme(context)
     if scheme != "light":
         stylesheet += render_to_string("core/viewer_theme.html", {"scheme": scheme, "plugin": plugin, "request": context.get("request")})
@@ -2274,7 +2274,7 @@ def render_plugin_card_document(context, result, *, plugin=None) -> str:
             rendered = tpl.render(ctx)
             if not context.get("STATIC_EXPORT") and output_lower.endswith((".html", ".htm")):
                 # A sandbox stops execution, but Chrome's preload scanner can
-                # still fetch script tags. Full replay keeps its original URL.
+                # still fetch script tags. The full preview keeps its original URL.
                 frames = PassiveCardFrames(rendered, output_url)
                 frames.feed(rendered)
                 for start, end, replacement in reversed(frames.edits):

@@ -160,7 +160,7 @@ def test_api_and_list_exports_share_selection_and_permissions(admin_client, api_
 
 
 def test_list_exports_reuse_query_and_writers_with_native_cli_filters(initialized_archive, tmp_path):
-    captures = Path(__file__).parent / "fixtures/original-domain-replay"
+    captures = Path(__file__).parent / "fixtures/original-domain"
     records = json.loads((captures / "captures.json").read_text())
     with use_archivebox_db(initialized_archive):
         user = user_manager().create_user(username="derived-export-cli")

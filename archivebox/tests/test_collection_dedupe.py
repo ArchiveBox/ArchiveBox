@@ -76,7 +76,7 @@ def test_capture_dedup_scope_and_verified_backfill(admin_user, client):
     source_snapshot.crawl.persona = persona
     source_snapshot.crawl.save(update_fields=["persona"])
     assert read(first)[0] == 404
-    # A replay grant for the destination must not authorize even a matching
+    # A snapshot grant for the destination must not authorize even a matching
     # retained file in another private snapshot.
     from django.test import Client
     from archivebox.core.routes_util import get_admin_host
@@ -88,7 +88,7 @@ def test_capture_dedup_scope_and_verified_backfill(admin_user, client):
     admin = Client()
     admin.force_login(admin_user)
     grant = admin.get(
-        f"/admin/core/snapshot/replay-auth/?snapshot={private_id}&next={private_url.path}",
+        f"/admin/core/snapshot/auth/?snapshot={private_id}&next={private_url.path}",
         HTTP_HOST=get_admin_host(),
     )
     assert grant.status_code == 302
@@ -152,7 +152,7 @@ def test_dedup_keeps_surviving_file_when_storage_cannot_share(admin_user, client
 
 
 @pytest.mark.django_db(transaction=True)
-def test_shared_download_replays_and_exports_without_original(admin_user, client, tmp_path, settings):
+def test_shared_download_opens_and_exports_without_original(admin_user, client, tmp_path, settings):
     import json
     from pathlib import Path
     from zipfile import ZipFile
@@ -173,7 +173,7 @@ def test_shared_download_replays_and_exports_without_original(admin_user, client
         snapshot.refresh_from_db()
         assert snapshot.status == "sealed"
         if previous:
-            # Replay authorizes retained links against two sealed inventories.
+            # Snapshot authorizes retained links against two sealed inventories.
             # Each capture must hash its own bytes before the files are shared.
             output.unlink()
             output.symlink_to(os.path.relpath(previous.output_dir / relative, output.parent))
@@ -186,8 +186,8 @@ def test_shared_download_replays_and_exports_without_original(admin_user, client
     result.update_output_metadata_from_filesystem(full_scan=True)
     assert result.output_file_map()["image.png"]["size"] == len(image)
     assert (later.output_dir / relative).is_symlink()
-    replay = urlsplit(build_snapshot_url(str(later.pk), relative))
-    response = client.get(replay.path, {"raw": "1"}, HTTP_HOST=replay.netloc, HTTP_RANGE="bytes=1-3")
+    snapshot_location = urlsplit(build_snapshot_url(str(later.pk), relative))
+    response = client.get(snapshot_location.path, {"raw": "1"}, HTTP_HOST=snapshot_location.netloc, HTTP_RANGE="bytes=1-3")
     assert response.status_code == 206
     assert b"".join(response.streaming_content) == image[1:4]
     destination = tmp_path / "portable"
@@ -231,7 +231,7 @@ def test_shared_download_replays_and_exports_without_original(admin_user, client
     source.unlink()
     assert storage.exists(key)
     assert storage.size(key) == len(image)
-    with closing(client.head(replay.path, {"raw": "1"}, HTTP_HOST=replay.netloc)) as response:
+    with closing(client.head(snapshot_location.path, {"raw": "1"}, HTTP_HOST=snapshot_location.netloc)) as response:
         assert response.status_code == 200
         assert int(response["Content-Length"]) == len(image)
     from archivebox.storage.maintenance import rescan_snapshot
@@ -253,7 +253,9 @@ def test_shared_download_replays_and_exports_without_original(admin_user, client
         for snapshot in (later, original):
             for filename in ("hashes.json", "hashes.sha256"):
                 (snapshot.output_dir / "hashes" / filename).unlink(missing_ok=True)
-        with closing(client.get(replay.path, {"raw": "1"}, HTTP_HOST=replay.netloc, HTTP_RANGE="bytes=1-3")) as response:
+        with closing(
+            client.get(snapshot_location.path, {"raw": "1"}, HTTP_HOST=snapshot_location.netloc, HTTP_RANGE="bytes=1-3")
+        ) as response:
             assert response.status_code == 206, (local_link, local_body)
             assert b"".join(response.streaming_content) == image[1:4]
         assert os.readlink(link) == target and link.samefile(source)
@@ -271,6 +273,6 @@ def test_shared_download_replays_and_exports_without_original(admin_user, client
     source.unlink()
     original.config = {"PERMISSIONS": "private"}
     original.save(update_fields=["config"])
-    with closing(client.get(replay.path, {"raw": "1"}, HTTP_HOST=replay.netloc, HTTP_RANGE="bytes=1-3")) as response:
+    with closing(client.get(snapshot_location.path, {"raw": "1"}, HTTP_HOST=snapshot_location.netloc, HTTP_RANGE="bytes=1-3")) as response:
         assert response.status_code == 404
     assert not source.exists() and not link.is_symlink()

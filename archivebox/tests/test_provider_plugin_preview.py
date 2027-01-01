@@ -1,7 +1,7 @@
 # ci-runner: hosted
 # ci-workers: 1
 # Chrome hits the shared host memory reserve even with one document capture at a time.
-"""Capture real public provider documents with the CLI, then replay through the UI.
+"""Capture real public provider documents with the CLI, then open them in the UI.
 
 These network acceptance tests deliberately fail when a public fixture changes
 or its owner revokes access. Plugin-local tests assert provider-specific content.
@@ -31,8 +31,8 @@ DOCUMENT_PROVIDERS = {"microsoft365", "notion", "figma", "tldraw", "excalidraw",
 # CI schedules files independently. Balance measured capture times across
 # the three files so each hosted runner still needs only one browser at once.
 @pytest.mark.parametrize("plugin", ["nextcloud", "protondocs", "onedrive", "iclouddrive"])
-def test_public_provider_capture_and_replay(plugin, initialized_archive, browser_runtime):
-    capture_and_replay(plugin, initialized_archive, browser_runtime)
+def test_public_provider_capture_and_preview(plugin, initialized_archive, browser_runtime):
+    capture_and_preview(plugin, initialized_archive, browser_runtime)
 
 
 def check_pdf_viewer(viewer, embedded):
@@ -76,7 +76,7 @@ def check_document_browser(page, preview, manifest):
     return True
 
 
-def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
+def capture_and_preview(plugin, root, browser_runtime, *, headless=True):
     """Exercise the CLI and browser UI for public and authenticated providers."""
     plugin_dir = Path(get_plugins_dir()) / plugin
     recipe = json.loads((plugin_dir / "screenshot.json").read_text())
@@ -144,15 +144,15 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
             page = browser.new_page(viewport={"width": 1600, "height": 1000}, accept_downloads=True)
-            replay_events: list[dict[str, Any]] = []
+            preview_events: list[dict[str, Any]] = []
             if plugin == "notion":
                 # This public fixture intermittently reaches an empty viewer in
                 # CI. Retain browser evidence without recording network bodies
                 # or authenticated provider sessions.
-                page.on("pageerror", lambda error: replay_events.append({"error": str(error)}))
-                page.on("console", lambda message: replay_events.append({"console": message.type, "text": message.text}))
-                page.on("framenavigated", lambda frame: replay_events.append({"frame": frame.name, "url": frame.url}))
-                page.on("requestfailed", lambda request: replay_events.append({"request": request.url, "failure": request.failure}))
+                page.on("pageerror", lambda error: preview_events.append({"error": str(error)}))
+                page.on("console", lambda message: preview_events.append({"console": message.type, "text": message.text}))
+                page.on("framenavigated", lambda frame: preview_events.append({"frame": frame.name, "url": frame.url}))
+                page.on("requestfailed", lambda request: preview_events.append({"request": request.url, "failure": request.failure}))
             page.goto(f"http://web.archivebox.localhost:{port}/public/")
             # Discover and follow the real snapshot link rendered by the index.
             snapshot_link = page.locator(f'a[href*="/web/"][href*="{snapshot["id"]}"]').first
@@ -216,10 +216,10 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                     expect(formats).to_have_count(len(manifest["files"]))
                 except AssertionError:
                     if plugin == "notion":
-                        replay_events.append(
+                        preview_events.append(
                             {"browser": browser.version, "frames": [{"name": frame.name, "url": frame.url} for frame in page.frames]},
                         )
-                        (root / "replay-browser.log").write_text(json.dumps(replay_events, indent=2))
+                        (root / "snapshot-browser.log").write_text(json.dumps(preview_events, indent=2))
                         # Archived card viewers can have nested frames named
                         # preview too; retain the frame used by this assertion.
                         element = page.locator("#main-frame").element_handle()
@@ -229,7 +229,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                                 viewer_html = frame.content()
                             except PlaywrightError as error:
                                 viewer_html = f"Unable to read preview frame: {error}"
-                            (root / "replay-viewer.log").write_text(viewer_html)
+                            (root / "snapshot-viewer.log").write_text(viewer_html)
                     raise
                 for item in manifest["files"]:
                     button = preview.get_by_role("button", name=item["format"].upper(), exact=True)
@@ -251,14 +251,14 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
             expect(preview.get_by_role("searchbox", name="Filter files")).to_be_visible()
 
             # Browse actual downloaded folders, then download an original again
-            # through the replayer and compare its bytes with the capture.
+            # through the viewer and compare its bytes with the capture.
             selected = min(
                 manifest["files"],
                 key=lambda item: (item["format"] not in {"png", "svg", "jpeg", "jpg"}, item["format"] not in {"md", "txt"}, item["size"]),
             )
             if plugin == "notion":
                 # Keep Markdown as an original download; its accompanying HTML
-                # preserves tables in the stock replayer's document view.
+                # preserves tables in the standard viewer's document view.
                 selected = next(item for item in manifest["files"] if item["format"] == "html")
             relative = Path(selected["path"]).relative_to("files")
             for directory in relative.parts[:-1]:
@@ -353,7 +353,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                     expect(viewer.locator("viewer-toolbar")).to_contain_text(pdf_title)
 
             if plugin in DOCUMENT_PROVIDERS:
-                # A bookmarked raw manifest must retain the replay sandbox,
+                # A bookmarked raw manifest must retain the snapshot sandbox,
                 # even though this same path also has a trusted full card.
                 shell = page.url.split("#", 1)[0]
                 page.goto(f"{shell}#{plugin}/downloads.json?preview=1&raw=1")
@@ -368,7 +368,7 @@ def capture_and_replay(plugin, root, browser_runtime, *, headless=True):
                     ) as best_viewer:
                         card.locator('a[target="preview"]').first.click()
                     check_pdf_viewer(best_viewer.value, embedded=browser_pdf)
-                    # Gallery URLs and bookmarked replays must also load the
+                    # Gallery URLs and bookmarked snapshots must also load the
                     # native PDF when entering the document viewer directly.
                     assert page.locator("#main-frame").get_attribute("sandbox") is None
                     with page.expect_event(

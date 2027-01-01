@@ -1,4 +1,4 @@
-"""Installed replay viewers attribute originals without changing saved outputs."""
+"""Installed file viewers attribute originals without changing saved outputs."""
 
 from archivebox.tests import profile_stats, require
 import cProfile
@@ -44,7 +44,7 @@ def assert_metadata(document, original):
         "<html><head>\n" + (" " * 4100) + '<link\n rel="canonical" href="wrong"></head>',
     ],
 )
-def test_replay_metadata_replaces_conflicts_and_preserves_body(head):
+def test_snapshot_metadata_replaces_conflicts_and_preserves_body(head):
     original = 'https://example.org/page?one="quoted"&two=<value>'
     body = '<body><p>Saved content</p><script>const html = "<head>";</script></body></html>'
     document = add_document_metadata(head + body, original)
@@ -54,7 +54,7 @@ def test_replay_metadata_replaces_conflicts_and_preserves_body(head):
 
 
 @pytest.mark.parametrize("head", ["<html><head></head><body>", "<!doctype html><html>"])
-def test_replay_metadata_does_not_parse_large_saved_body(head):
+def test_snapshot_metadata_does_not_parse_large_saved_body(head):
     body = "<p>Saved page</p>" * 100_000
     profile = cProfile.Profile()
     with profile:

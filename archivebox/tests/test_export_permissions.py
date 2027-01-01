@@ -48,7 +48,7 @@ def test_metadata_export_preserves_identity_and_public_filters(client, admin_use
 
 
 def test_authenticated_public_export_jobs_and_session_csrf(initialized_archive):
-    fixture = Path(__file__).parent / "fixtures/original-domain-replay"
+    fixture = Path(__file__).parent / "fixtures/original-domain"
     script = """
 import os
 from pathlib import Path

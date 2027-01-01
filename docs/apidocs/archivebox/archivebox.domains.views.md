@@ -43,8 +43,8 @@
   - ```{autodoc2-docstring} archivebox.domains.views.export
     :summary:
     ```
-* - {py:obj}`replay_settings <archivebox.domains.views.replay_settings>`
-  - ```{autodoc2-docstring} archivebox.domains.views.replay_settings
+* - {py:obj}`link_settings <archivebox.domains.views.link_settings>`
+  - ```{autodoc2-docstring} archivebox.domains.views.link_settings
     :summary:
     ```
 * - {py:obj}`cancel_export <archivebox.domains.views.cancel_export>`
@@ -104,10 +104,10 @@
 ```
 ````
 
-````{py:function} replay_settings(request, clone_id=None)
-:canonical: archivebox.domains.views.replay_settings
+````{py:function} link_settings(request, clone_id=None)
+:canonical: archivebox.domains.views.link_settings
 
-```{autodoc2-docstring} archivebox.domains.views.replay_settings
+```{autodoc2-docstring} archivebox.domains.views.link_settings
 ```
 ````
 

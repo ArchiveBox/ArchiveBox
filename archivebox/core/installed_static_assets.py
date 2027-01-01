@@ -81,7 +81,7 @@ def _open_no_follow(path, flags):
     return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
 
 
-def qualify_replay_asset(scope, limit):
+def qualify_installed_asset(scope, limit):
     from archivebox.config.common import get_request_config
     from archivebox.config.constants import CONSTANTS
     from archivebox.core.crawlers import CRAWLER_USER_AGENT

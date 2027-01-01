@@ -68,7 +68,7 @@
 ````{py:data} COMPUTED_CONFIG_KEYS
 :canonical: archivebox.config.configset.COMPUTED_CONFIG_KEYS
 :value: >
-   ('TERM_WIDTH', 'COMMIT_HASH', 'BUILD_TIME', 'USES_SUBDOMAIN_ROUTING', 'ENABLES_FULL_JS_REPLAY', 'CON...
+   ('TERM_WIDTH', 'COMMIT_HASH', 'BUILD_TIME', 'USES_SUBDOMAIN_ROUTING', 'ENABLES_ARCHIVED_JS', 'CON...
 
 ```{autodoc2-docstring} archivebox.config.configset.COMPUTED_CONFIG_KEYS
 ```

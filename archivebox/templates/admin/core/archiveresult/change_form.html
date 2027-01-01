@@ -84,12 +84,12 @@
     </li>
   </ol>
 
-  {% partialdef replay_frame %}
+  {% partialdef preview_frame %}
     {% if detail.isolated_frames %}
       {# Only snap-* may run same-origin scripts to fetch this capture's files. #}
       <iframe class="result-frame {{ frame_class }}" title="{{ frame_title }}" src="{{ frame_url }}"
               loading="lazy" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin{% if downloads %} allow-downloads{% endif %}"></iframe>
-    {% elif detail.public_replay %}
+    {% elif detail.public_snapshot %}
       {# Never issue a same-host navigation before checking credentialless support. #}
       <iframe class="result-frame {{ frame_class }}" title="{{ frame_title }}" data-src="{{ frame_url }}" hidden
               loading="lazy" referrerpolicy="no-referrer" credentialless sandbox="allow-scripts{% if downloads %} allow-downloads{% endif %}"></iframe>
@@ -110,7 +110,7 @@
       </div>{% endif %}
       {% if detail.file_count or detail.primary %}
         {% with frame_url=detail.files_url frame_class="result-files-frame" frame_title="Browse result output directory" downloads=True %}
-          {% partial replay_frame %}
+          {% partial preview_frame %}
         {% endwith %}
       {% else %}
         <p class="result-muted result-empty">No file manifest recorded.</p>
@@ -122,13 +122,13 @@
       <header>{% include "django_admin_change_form/action_icon.html" with action="view" %}<h3 id="result-preview-heading">Plugin preview</h3><a href="{{ preview_url|default:detail.output_url }}" target="_blank" rel="noopener noreferrer">Open output ↗</a></header>
       {% if preview_url %}
         {% with frame_url=preview_url frame_class="result-preview-frame" frame_title=original.plugin %}
-          {% partial replay_frame %}
+          {% partial preview_frame %}
         {% endwith %}
 
       {% endif %}
     </section>
   </div>
-  {% if not detail.isolated_frames and detail.public_replay %}
+  {% if not detail.isolated_frames and detail.public_snapshot %}
     <script>
       // A sandbox restricts document access but doesn't omit request cookies.
       // Unsupported browsers retain just the two top-level links.
@@ -144,7 +144,7 @@
 {% endwith %}
 <details class="result-fields"{% if errors %} open{% endif %}>
   <summary>Result fields and raw data</summary>
-  {% if user.is_superuser %}<button type="button" class="admin-btn" data-command-url="{% url 'admin:core_archiveresult_replay_command' original.pk %}">Copy replay command</button>{% endif %}
+  {% if user.is_superuser %}<button type="button" class="admin-btn" data-command-url="{% url 'admin:core_archiveresult_command' original.pk %}">Copy abx-dl command</button>{% endif %}
   {{ block.super }}
 </details>
 {% else %}{{ block.super }}{% endif %}

@@ -36,7 +36,7 @@
 ### `v1.0: Full headless browser control`
  - run user-scripts / extensions in the context of the page during archiving
  - community userscripts for unrolling twitter threads, reddit threads, youtube comment sections, etc.
- - pywb-based headless browser session recording and warc replay
+ - pywb-based headless browser session recording and WARC viewing
  - archive proxy support
    - support sending upstream requests through an external proxy
    - support for exposing a proxy that archives all downstream traffic

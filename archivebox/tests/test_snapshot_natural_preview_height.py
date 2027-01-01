@@ -94,7 +94,7 @@ def test_file_browser_embeds_the_same_wacz_and_source_as_direct_file_links(snaps
     install_required_binary_from_config(Path(get_plugins_dir()) / "archivewebpage", "archivewebpage", env=dict(os.environ))
     port = urlsplit(live_server.url).port
     # ReplayWeb.page reports readiness through JavaScript. Use the same
-    # isolated full-replay mode as the range and browser-cache tests.
+    # isolated subdomain mode as the range and browser-cache tests.
     set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     snapshot.config = {**snapshot.config, "PERMISSIONS": "public"}
     snapshot.save(update_fields=["config"])
@@ -134,8 +134,8 @@ def test_file_browser_embeds_the_same_wacz_and_source_as_direct_file_links(snaps
             viewer.wait_for_function("window.archiveboxReplayReady || window.archiveboxReplayError")
             assert not viewer.evaluate("window.archiveboxReplayError")
             expect(pane.locator("replay-web-page")).to_have_count(1)
-            replay = next(frame for frame in page.frames if "/_static/w/" in frame.url)
-            assert "Outside iframe" in replay.locator("body").inner_text()
+            viewer_frame = next(frame for frame in page.frames if "/_static/w/" in frame.url)
+            assert "Outside iframe" in viewer_frame.locator("body").inner_text()
             assert "preview=1" in require(main.locator("#content iframe").get_attribute("src"))
             with page.expect_download() as download:
                 main.get_by_role("button", name="Download", exact=True).click()

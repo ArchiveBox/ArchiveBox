@@ -30,7 +30,7 @@ ArchiveBox     127.0.0.1:5797
 
 Open `http://admin.archivebox.localhost:5797/admin/` on the machine running ArchiveBox. Choose **Localhost** for **Hosting Location**, **DNS mode** and **Ingress & TLS mode**. Leave **Server security mode** on `auto`.
 
-![Localhost Base URL and automatic isolated replay in the setup wizard](screenshots/reference/ingress-settings.png)
+![Localhost Base URL and automatic isolated snapshot subdomains in the setup wizard](screenshots/reference/ingress-settings.png)
 
 The browser resolves `*.archivebox.localhost` locally. In **Live access preview**, check that the admin, API, public index and Snapshots open on separate hosts. Each ✅ means the browser reached that address.
 
@@ -53,9 +53,9 @@ The wizard shows the URLs the browser will use. Check the green mark for connect
 
 For a NAS, LAN or VPN, open ArchiveBox at the address other devices use. Choose **Private Server** and **Single-domain DNS**. Point the hostname at the server’s private address.
 
-Choose **Single-domain HTTPS certificate** for HTTPS or **No TLS, private networks only** for direct HTTP. In-browser WARC replay requires HTTPS or localhost.
+Choose **Single-domain HTTPS certificate** for HTTPS or **No TLS, private networks only** for direct HTTP. In-browser WARC viewing requires HTTPS or localhost.
 
-This example uses direct HTTP on `127.0.0.1:5797` with one-domain replay. The three green checks confirm the browser address, hostname and HTTP routes.
+This example uses direct HTTP on `127.0.0.1:5797` with one domain. The three green checks confirm the browser address, hostname and HTTP routes.
 
 ![One-domain HTTP setup with successful Hosting Location, DNS and Ingress checks](screenshots/reference/ingress-single-domain.png)
 
@@ -114,12 +114,12 @@ location / {
 
 ## 🔒 Server security mode
 
-| `SERVER_SECURITY_MODE` | Replay and access |
+| `SERVER_SECURITY_MODE` | Archived JavaScript and access |
 | --- | --- |
-| `auto` (default) | Isolated replay on `*.localhost`. One domain with archived scripts disabled on other hosts. |
+| `auto` (default) | Isolated snapshot subdomains on `*.localhost`. One domain with archived scripts disabled on other hosts. |
 | `safe-onedomain-nojsreplay` | Admin, API and Snapshots share one host. ArchiveBox blocks scripts in raw archived pages. Trusted viewers still run. |
 | `safe-subdomains-fullreplay` | `admin.`, `api.` and `web.` each have their own host. Archived scripts run on a separate `snap-…` host for each Snapshot. |
-| `unsafe-onedomain-noadmin` | Read-only public archive with full JavaScript replay on one host. Manage it from the CLI. |
+| `unsafe-onedomain-noadmin` | Read-only public archive with archived JavaScript enabled on one host. Manage it from the CLI. |
 | `danger-onedomain-fullreplay` | Trusted development content only. Archived scripts share the admin origin and can act with your session. |
 
 For proxy sign-in, set [`REVERSE_PROXY_WHITELIST`](https://archivebox.io/docs/dev/Configuration/#reverse-proxy-whitelist) to the trusted proxy’s IP and [`REVERSE_PROXY_USER_HEADER`](https://archivebox.io/docs/dev/Configuration/#reverse-proxy-user-header) to the username header it sets (default `Remote-User`). Have the proxy overwrite that header after authentication.

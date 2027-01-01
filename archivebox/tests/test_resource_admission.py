@@ -14,8 +14,8 @@ from archivebox.workers.resource_admission import ResourceAdmission
 from django_model_workers.resource_admission import disk_backed_swap_free_bytes
 
 
-def test_idle_capture_can_progress_during_replay_io_without_admitting_parallel_work():
-    # A busy replay process shares io.pressure with the idle capture worker.
+def test_idle_capture_can_progress_during_snapshot_io_without_admitting_parallel_work():
+    # A busy snapshot process shares io.pressure with the idle capture worker.
     assert resources.task_pressure("io stalls", active=0, io_full_percent=54.72) is None
     assert resources.task_pressure("io stalls", active=1, io_full_percent=54.72) == "io stalls"
     assert resources.task_pressure("io stalls", active=0, io_full_percent=90) == "io stalls"

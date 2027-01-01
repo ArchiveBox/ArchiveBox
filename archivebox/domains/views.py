@@ -279,7 +279,7 @@ def index(request):
             snapshot_url = reverse("admin:core_snapshot_changelist") + "?" + row_filters.urlencode()
             original = urlsplit(root.url)
             domain_url = build_snapshot_detail_url(root, request=request) + "?header=collapsed"
-            # Original-domain replay already rewrites saved links without changing
+            # The original-domain view already rewrites saved links without changing
             # capture bytes. Private captures keep the trusted detail-page auth flow.
             if (
                 config.USES_SUBDOMAIN_ROUTING
@@ -428,7 +428,7 @@ def action(request, clone_id, action):
 
 @superuser_required
 @require_POST
-def replay_settings(request, clone_id=None):
+def link_settings(request, clone_id=None):
     crawl, scope = _site_context(request, clone_id)
     machine = Machine.current()
     machine.refresh_from_db(fields=["config"])

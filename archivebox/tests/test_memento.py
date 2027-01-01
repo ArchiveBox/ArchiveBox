@@ -265,7 +265,7 @@ def test_memento_archive_live_range(live_server, captures, archive_files, name, 
 
 
 @pytest.mark.django_db(transaction=True)
-def test_replay_server_timing_preserves_saved_response(live_server, captures):
+def test_snapshot_server_timing_preserves_saved_response(live_server, captures):
     snapshot = captures[0]
     path = "singlefile/singlefile.html"
     url = urlsplit(build_snapshot_url(str(snapshot.id), path))
@@ -278,9 +278,9 @@ def test_replay_server_timing_preserves_saved_response(live_server, captures):
     assert response.headers["Memento-Datetime"] == http_date(snapshot.downloaded_at.timestamp())
     assert 'rel="original"' in response.headers["Link"]
     timings = dict(part.strip().split(";dur=") for part in response.headers["Server-Timing"].split(","))
-    assert {"replay", "replay_cpu", "replay_file"} <= timings.keys()
-    assert 0 <= float(timings["replay_file"]) <= float(timings["replay"])
-    assert float(timings["replay_cpu"]) >= 0
+    assert {"snapshot", "snapshot_cpu", "snapshot_file"} <= timings.keys()
+    assert 0 <= float(timings["snapshot_file"]) <= float(timings["snapshot"])
+    assert float(timings["snapshot_cpu"]) >= 0
     assert (snapshot.output_dir / path).read_bytes() == original
 
 
@@ -808,5 +808,5 @@ def test_public_card_cache_through_uvicorn(initialized_archive, archivebox_daemo
         with use_archivebox_db(initialized_archive):
             Snapshot.objects.filter(pk=snapshot.pk).update(config={"PERMISSIONS": "private"})
         denied = client.get(url, headers=headers, timeout=5, allow_redirects=False)
-        assert denied.status_code == 302 and "/replay-auth/" in denied.headers["Location"]
+        assert denied.status_code == 302 and "/admin/core/snapshot/auth/" in denied.headers["Location"]
         assert b"replacement.html" not in denied.content

@@ -1,4 +1,4 @@
-"""Repeat replay should use the engine's persistent archived-response cache."""
+"""Repeat snapshot should use the engine's persistent archived-response cache."""
 
 from django.http import HttpResponse
 from archivebox.tests import require
@@ -26,7 +26,7 @@ from archivebox.tests.conftest import resolve_abxpkg_binary_env, set_machine_con
 @pytest.mark.django_db
 @pytest.mark.parametrize("permissions", ["public", "unlisted"])
 @pytest.mark.parametrize("hash_state", ["missing", "failed", "malformed", "complete"])
-def test_replay_cache_policy_uses_hash_result_without_manifest_reads(snapshot, client, permissions, hash_state):
+def test_snapshot_cache_policy_uses_hash_result_without_manifest_reads(snapshot, client, permissions, hash_state):
     from html import unescape
     from django.template import Context, Template
     from archivebox.misc.serve_static import _load_file_inventory
@@ -114,7 +114,7 @@ def test_replay_cache_policy_uses_hash_result_without_manifest_reads(snapshot, c
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("hash_state", ["missing", "failed", "malformed", "complete", "broken_manifest"])
-def test_repeat_replay_reuses_archived_payloads(snapshot, admin_user, live_server, browser_runtime, hash_state, monkeypatch):
+def test_repeat_snapshot_reuses_archived_payloads(snapshot, admin_user, live_server, browser_runtime, hash_state, monkeypatch):
     resolve_abxpkg_binary_env(browser_runtime["lib_dir"], deps_from=Path(get_plugins_dir()) / "archivewebpage/config.json")
     port = urlsplit(live_server.url).port
     set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
@@ -180,7 +180,7 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, admin_user, live_serve
                 lambda request: ranges.append(request.url) if ".wacz" in request.url and request.headers.get("range") else None,
             )
             page = context.new_page()
-            # The saved iframe test records localhost, so replay it in a
+            # The saved iframe test records localhost, so open it in a
             # signed-in browser without changing the original capture URL.
             page.goto(f"http://admin.archivebox.localhost:{port}/admin/login/")
             page.locator("#id_username").fill(admin_user.username)
@@ -194,19 +194,19 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, admin_user, live_serve
                 else:
                     page.goto(url, wait_until="load")
                 page.wait_for_function("window.archiveboxReplayReady && !window.archiveboxReplayError")
-                replay = next(frame for frame in page.frames if "/_static/w/" in frame.url)
-                assert "Outside iframe" in replay.locator("body").inner_text()
-                # Valid ZIP metadata versions the replay even when the optional
+                viewer_frame = next(frame for frame in page.frames if "/_static/w/" in frame.url)
+                assert "Outside iframe" in viewer_frame.locator("body").inner_text()
+                # Valid ZIP metadata versions the viewer even when the optional
                 # hashes result is absent, failed, or malformed.
                 if attempt:
                     # Chromium can revalidate from both the preview and the
                     # embedded viewer. Neither should download the same script.
                     assert worker_responses
                     assert set(worker_responses) == {("serveIndex=1", 304, 0)}, worker_responses
-                    assert not ranges, f"Repeat replay fetched WACZ bytes again: {ranges}"
+                    assert not ranges, f"Reloading the preview fetched WACZ bytes again: {ranges}"
                 else:
                     assert any(query == "serveIndex=1" and status == 200 and size > 0 for query, status, size in worker_responses)
-                    assert ranges, "An uncached replay must load real archived response bytes"
+                    assert ranges, "An uncached preview must load real archived response bytes"
                     # This complete archive fits within one bounded range read;
                     # dependent iframe resources should reuse those same bytes.
                     assert len(ranges) == 1, ranges
@@ -217,8 +217,8 @@ def test_repeat_replay_reuses_archived_payloads(snapshot, admin_user, live_serve
             page.frame_locator("#main-frame").locator("#replay-root").wait_for()
             viewer = next(frame for frame in page.frames if ".wacz?" in frame.url and "preview=1" in frame.url)
             viewer.wait_for_function("window.archiveboxReplayReady && !window.archiveboxReplayError")
-            replay = next(frame for frame in page.frames if "/_static/w/" in frame.url)
-            assert "Outside iframe" in replay.locator("body").inner_text()
+            viewer_frame = next(frame for frame in page.frames if "/_static/w/" in frame.url)
+            assert "Outside iframe" in viewer_frame.locator("body").inner_text()
             revision = parse_qs(urlsplit(viewer.url).query)["_abx_rev"]
             assert revision[0].endswith(f"-{get_static_cache_key()}")
             link = page.locator('.thumb-card[data-plugin-name="archivewebpage"] a[target="preview"]').first

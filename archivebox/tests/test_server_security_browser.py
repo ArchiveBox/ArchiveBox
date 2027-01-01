@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ci-runner: hosted
 # ci-workers: 1
-# A single all-plugin replay already runs multiple browsers and extractors.
+# A single all-plugin snapshot already runs multiple browsers and extractors.
 # Keep the WACZ captures off the other full capture's CPU and disk budget.
 """Browser-level security mode tests using the existing Node/Puppeteer runtime."""
 
@@ -22,7 +22,7 @@ import yaml
 from .conftest import run_python_cwd
 from .conftest import (
     all_capture_plugins,
-    capture_replay_page,
+    capture_snapshot_page,
     cli_env,
     get_free_port,
     run_archivebox_cmd,
@@ -356,9 +356,9 @@ const probeConsoleMessages = [];
 const probeRequestFailures = [];
 const probeDownloads = [];
 // Failure-only, bounded metadata: never retain response headers, URLs or bodies.
-const probeReplayResponses = [];
-let probeReplayResponsesDropped = 0;
-function replayResponseMetadata(url, status, location, fromServiceWorker) {
+const probeSnapshotResponses = [];
+let probeSnapshotResponsesDropped = 0;
+functiwhen serving the fileResponseMetadata(url, status, location, fromServiceWorker) {
   const source = new URL(url);
   if (!source.pathname.startsWith("/_static/w/")) return null;
   let redirect = "none";
@@ -368,7 +368,7 @@ function replayResponseMetadata(url, status, location, fromServiceWorker) {
       if (target.href === source.href) redirect = "same-url";
       else if (target.origin !== source.origin) redirect = "different-origin";
       else if (target.pathname === source.pathname) redirect = "same-path";
-      else if (target.pathname.startsWith("/_static/w/")) redirect = "other-replay-path";
+      else if (target.pathname.startsWith("/_static/w/")) redirect = "other-snapshot-path";
       else redirect = "other-local-path";
     } catch (_error) {
       redirect = "invalid-location";
@@ -461,13 +461,13 @@ async function main() {
   });
   page.on("response", (response) => {
     if (response.request().resourceType() !== "document") return;
-    const metadata = replayResponseMetadata(
+    const metadata = snapshotResponseMetadata(
       response.url(), response.status(), response.headers().location,
       response.fromServiceWorker(),
     );
     if (!metadata) return;
-    if (probeReplayResponses.length < 64) probeReplayResponses.push(metadata);
-    else probeReplayResponsesDropped += 1;
+    if (probeSnapshotResponses.length < 64) probeSnapshotResponses.push(metadata);
+    else probeSnapshotResponsesDropped += 1;
   });
   page.on("console", (message) => {
     if (message.text() === "archivebox-probe-main-frame-loaded") mainFrameLoaded = true;
@@ -484,8 +484,8 @@ async function main() {
   });
 
   await page.evaluateOnNewDocument(() => {
-    window.replayPreloadObserved = false;
-    window.replayPaintedObserved = false;
+    window.previewPreloadObserved = false;
+    window.previewPaintedObserved = false;
     document.addEventListener("load", (event) => {
       if (window === window.top && event.target.id === "main-frame"
           && event.target.src.includes("/archivewebpage/archivewebpage.wacz")) {
@@ -494,12 +494,12 @@ async function main() {
     }, true);
     window.addEventListener('message', (event) => {
       if (event.source === document.getElementById('main-frame')?.contentWindow && event.data?.type === 'archivebox-replay-painted') {
-        window.replayPaintedObserved = true;
+        window.previewPaintedObserved = true;
       }
     });
     new MutationObserver((records) => {
-      if (records.some((record) => Array.from(record.addedNodes).some((node) => node.id === 'replay-preload'))) {
-        window.replayPreloadObserved = true;
+      if (records.some((record) => Array.from(record.addedNodes).some((node) => node.id === 'preview-preload'))) {
+        window.previewPreloadObserved = true;
       }
     }).observe(document, {childList: true, subtree: true});
   });
@@ -513,13 +513,13 @@ async function main() {
     const url = frame.url();
     return url.includes("/archivewebpage/archivewebpage.wacz") && url.includes("preview=1");
   });
-  probeStage = "explicit replay painted";
+  probeStage = "explicit snapshot painted";
   await page.waitForFunction(() =>
-    window.replayPaintedObserved,
+    window.previewPaintedObserved,
     {polling: 50, timeout: 10000});
   const selectionState = await page.evaluate(() => ({
-    preloadObserved: window.replayPreloadObserved,
-    coverPresent: !!document.getElementById('replay-screenshot-cover'),
+    preloadObserved: window.previewPreloadObserved,
+    coverPresent: !!document.getElementById('preview-screenshot-cover'),
     selectedPlugin: document.querySelector('.selected-card[data-plugin-name]')?.dataset.pluginName,
     screenshot: !!document.querySelector('.thumb-card[data-plugin-name="screenshot"] iframe'),
   }));
@@ -544,8 +544,8 @@ main().catch(async (error) => {
   const page = probePage;
   const diagnostics = {
     stage: probeStage,
-    replayResponses: probeReplayResponses,
-    replayResponsesDropped: probeReplayResponsesDropped,
+    snapshotResponses: probeSnapshotResponses,
+    snapshotResponsesDropped: probeSnapshotResponsesDropped,
     error: String(error),
     stack: error.stack,
     finalUrl: page ? page.url() : null,
@@ -558,9 +558,9 @@ main().catch(async (error) => {
       diagnostics.document = await Promise.race([
         page.evaluate(() => ({
           title: document.title,
-          preloadObserved: window.replayPreloadObserved,
-          replayObserved: window.replayPaintedObserved,
-          coverPresent: !!document.getElementById('replay-screenshot-cover'),
+          preloadObserved: window.previewPreloadObserved,
+          snapshotObserved: window.previewPaintedObserved,
+          coverPresent: !!document.getElementById('preview-screenshot-cover'),
           bodyText: document.body?.innerText.slice(0, 1000),
           frameSources: Array.from(document.querySelectorAll("iframe")).map((frame) => frame.src),
         })),
@@ -633,7 +633,7 @@ def _seed_archive(data_dir: Path) -> dict[str, object]:
                     <!doctype html>
                     <html>
                       <body>
-                        <h1>Dangerous Replay Fixture</h1>
+                        <h1>Dangerous Snapshot Fixture</h1>
                         <script>
                           window.__dangerousScriptRan = true;
                           (async () => {
@@ -850,12 +850,12 @@ def _run_browser_probe(
 
 def _get_archivewebpage_capture(data_dir: Path, url: str) -> dict[str, str]:
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.tests.test_orm_helpers import public_replay_snapshot, use_archivebox_db
+    from archivebox.tests.test_orm_helpers import public_snapshot, use_archivebox_db
 
     with use_archivebox_db(data_dir):
         snapshot = Snapshot.objects.get(url=url)
         if urlsplit(url).hostname in {"localhost", "127.0.0.1"}:
-            snapshot = public_replay_snapshot(snapshot)
+            snapshot = public_snapshot(snapshot)
         result = ArchiveResult.objects.get(
             snapshot=snapshot,
             plugin="archivewebpage",
@@ -1106,7 +1106,7 @@ def test_server_security_modes_in_chrome(
         assert dangerous_page["contentSecurityPolicy"] is None
 
     if mode == "safe-subdomains-fullreplay":
-        # Full replay runs scripts, so the saved document must have a
+        # The full preview runs scripts, so the saved document must have a
         # different hostname from the host that issued the admin session.
         assert urlsplit(dangerous_page["finalUrl"]).hostname != urlsplit(login["finalUrl"]).hostname
         assert probe_results["own"]["ok"] is True
@@ -1131,7 +1131,7 @@ def test_server_security_modes_in_chrome(
             "worker-src 'none'",
         } <= directives
         assert probe_results == {}
-        assert "Dangerous Replay Fixture" in page_state["bodyText"]
+        assert "Dangerous Snapshot Fixture" in page_state["bodyText"]
         assert any("Blocked script execution" in text for text in console_texts)
     else:
         assert probe_results["own"]["ok"] is True
@@ -1155,19 +1155,19 @@ def test_server_security_modes_in_chrome(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.timeout(900)
-def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtime, httpserver):
-    """Run the Add page's capture selection once and replay the same bytes in every mode."""
+def test_all_plugin_capture_preview_in_chrome(initialized_archive, browser_runtime, httpserver):
+    """Run the Add page's capture selection once and view the same saved files in every mode."""
     from urllib.parse import quote
 
     from playwright.sync_api import expect, sync_playwright
 
     from archivebox.core.models import Snapshot
     from archivebox.core.routes_util import get_snapshot_subdomain
-    from archivebox.tests.test_orm_helpers import public_replay_snapshot, use_archivebox_db
+    from archivebox.tests.test_orm_helpers import public_snapshot, use_archivebox_db
 
-    url, env, capture = capture_replay_page(initialized_archive, httpserver, browser_runtime)
+    url, env, capture = capture_snapshot_page(initialized_archive, httpserver, browser_runtime)
     with use_archivebox_db(initialized_archive):
-        snapshot = public_replay_snapshot(Snapshot.objects.get(url=url))
+        snapshot = public_snapshot(Snapshot.objects.get(url=url))
         assert snapshot.status == Snapshot.StatusChoices.SEALED
         outputs = set(snapshot.archiveresult_set.filter(status="succeeded").values_list("plugin", flat=True))
         assert {"dom", "singlefile", "readability", "pdf", "screenshot", "archivewebpage", "responses", "wget"} <= outputs, capture.stdout
@@ -1228,7 +1228,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                 assert index is not None and index.status == 200
                 assert page.locator("metadata-marker").count() == 0
                 web = urlsplit(page.url)
-                # Direct replay can work while every link in the public index
+                # A direct snapshot URL can work while every link in the public index
                 # points to a disabled route. Follow the actual saved title.
                 page.locator("a.snapshot-title", has_text="Reading a tide table").click()
                 expect(page.locator("#main-frame")).to_be_visible()
@@ -1240,7 +1240,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                 scriptless = mode == "safe-onedomain-nojsreplay"
                 if mode == "unsafe-onedomain-noadmin":
                     # /web/ belongs to the disabled control plane. This mode
-                    # only exposes the public index and direct snapshot replay.
+                    # only exposes the public index and direct snapshot viewing.
                     assert response is not None and response.status == 403
                     for path in ("/admin/login/", "/api/v1/docs", "/add/"):
                         assert get_http_response(port, urlsplit(base).netloc, path).status_code == 403
@@ -1320,9 +1320,9 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                     lambda response: (
                         "/_static/w/" in response.url and response.request.resource_type == "document" and not 300 <= response.status < 400
                     ),
-                ) as replay:
+                ) as document_response:
                     page.goto(root + "archivewebpage/archivewebpage.wacz?preview=1")
-                document = replay.value
+                document = document_response.value
                 assert document.from_service_worker and document.ok
                 recorded = document.frame
                 button = recorded.get_by_role("button", name="Change caption")
@@ -1332,7 +1332,7 @@ def test_all_plugin_capture_replay_in_chrome(initialized_archive, browser_runtim
                     assert "sandbox allow-same-origin;" in policy
                     for directive in ("script-src", "object-src", "form-action", "worker-src", "connect-src"):
                         assert f"{directive} 'none'" in policy
-                    # The native replay document stays passive. Require a
+                    # The native snapshot document stays passive. Require a
                     # working interactive copy with a separate opaque origin.
                     expect(recorded.locator("#caption")).to_have_text("Change caption")
                     player = page.locator('iframe[title="Archived page"]')
@@ -1439,10 +1439,10 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
         assert_browser_runtime_unchanged("archivebox server startup")
         # The recorder publishes its WACZ while other hooks are still running.
         # Require the recording within 120s and run the viewer concurrently
-        # with cleanup. Both must finish within the capture + replay budget.
+        # with cleanup. Both must finish within the capture + snapshot budget.
         capture_log = tmp_path / "wacz-capture.log"
         capture_deadline = time.monotonic() + 120
-        replay_deadline = capture_deadline + 120
+        snapshot_deadline = capture_deadline + 120
         with capture_log.open("w") as log:
             capture_process = run_archivebox_cmd(
                 ["add", "--depth=0", "--max-urls=1", f"--plugins={plugins}", url],
@@ -1455,7 +1455,7 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
             )
         wait_for_log_pattern(capture_log, r"on_Snapshot__65_archivewebpage_stop\s+succeeded", timeout=capture_deadline - time.monotonic())
         # The loopback fixtures need a public copy, which must be made only
-        # after all writers have closed. Public captures can be replayed live.
+        # after all writers have closed. Public captures can be saved live.
         if urlsplit(url).hostname in {"localhost", "127.0.0.1"}:
             assert capture_process.wait(timeout=capture_deadline - time.monotonic()) == 0, capture_log.read_text()
 
@@ -1478,8 +1478,8 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
         assert f"http://web.archivebox.localhost:{port}" in card.headers["Content-Security-Policy"]
         detail_url = f"http://{snapshot_host}/#archivewebpage/archivewebpage.wacz"
         result = _run_wacz_preview_probe(initialized_archive, browser_runtime, detail_url, tmp_path, expected_text=expected_text)
-        assert capture_process.wait(timeout=replay_deadline - time.monotonic()) == 0, capture_log.read_text()
-        assert time.monotonic() <= replay_deadline
+        assert capture_process.wait(timeout=snapshot_deadline - time.monotonic()) == 0, capture_log.read_text()
+        assert time.monotonic() <= snapshot_deadline
         assert_browser_runtime_unchanged("archivebox add")
         with use_archivebox_db(initialized_archive):
             assert Snapshot.objects.get(url=url).status == Snapshot.StatusChoices.SEALED
@@ -1492,7 +1492,7 @@ def test_archivewebpage_wacz_preview_serves_real_capture_frame(
     assert result["status"] == 200
     assert result["downloads"] == [], json.dumps(result, indent=2)
     # The automatic tray and its shelf share a top card. The second browsing
-    # context must not compete with the explicit replay on startup.
+    # context must not compete with the explicit snapshot on startup.
     startup_card_urls = result["startupCardUrls"]
     assert isinstance(startup_card_urls, list)
     assert len(startup_card_urls) == len(set(startup_card_urls)), startup_card_urls

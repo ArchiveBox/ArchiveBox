@@ -479,7 +479,7 @@ def get_full_card_asset_providers():
         matches = getattr(plugin_module(name, "cards"), "matches_full_card", None)
         if callable(matches):
             bundles = plugin.manifest.get("static_assets", {})
-            # File-preview assets are shared at the export root. Replay workers
+            # File-preview assets are shared at the export root. HTTP workers
             # live beside the snapshot whose files they serve.
             paths = tuple(dict.fromkeys(path for kind, bundle in bundles.items() if kind != "file-preview" for path in bundle))
             yield name, matches, paths
@@ -644,7 +644,7 @@ def rewrite_saved_document(
     source_text: str | None = None,
 ) -> tuple[str, int]:
     """Transform a served/exported document without modifying captured bytes."""
-    from archivebox.storage.replay import recorded_replay_files
+    from archivebox.storage.files import recorded_snapshot_files
 
     content_type = content_type.partition(";")[0].strip().lower()
     count = 0
@@ -664,7 +664,7 @@ def rewrite_saved_document(
                 page_url=page_url,
                 document_url=document_url,
                 source_text=source_text,
-                recorded_files=recorded_replay_files(snapshot_root),
+                recorded_files=recorded_snapshot_files(snapshot_root),
             )
         finally:
             _active_plugin = None
@@ -715,7 +715,7 @@ def get_saved_page_roots(snapshot_root: Path, url: str, *, check_exists: bool = 
                 yield root
 
 
-class _ReplayMetadataHead(HTMLParser):
+class _PreviewMetadataHead(HTMLParser):
     """Locate head metadata without parsing a potentially huge saved body."""
 
     def __init__(self, *, scriptless: bool):
@@ -776,7 +776,7 @@ def add_document_metadata(document: str, original_url: str, *, scriptless: bool 
     """Set attribution on a rendered representation, never its saved source."""
     if not original_url:
         return document
-    parsed = _ReplayMetadataHead(scriptless=scriptless)
+    parsed = _PreviewMetadataHead(scriptless=scriptless)
     # Some sites emit stylesheet links beside the components that use them.
     # Only extend the existing parse through the last candidate, keeping
     # large pages without those links on the head-only fast path.

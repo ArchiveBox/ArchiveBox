@@ -193,7 +193,7 @@ class ServerConfig(BaseConfigSet):
         return bind_host in {"", "0.0.0.0", "127.0.0.1", "::", "::1", "localhost"}
 
     @property
-    def ENABLES_FULL_JS_REPLAY(self) -> bool:
+    def ENABLES_ARCHIVED_JS(self) -> bool:
         return self.USES_SUBDOMAIN_ROUTING or self.SERVER_SECURITY_MODE in (
             "safe-subdomains-fullreplay",
             "unsafe-onedomain-noadmin",

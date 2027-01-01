@@ -1658,7 +1658,7 @@ def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, pub
     assert Client().get(path, HTTP_HOST=ADMIN_HOST).status_code == 200
     denied = Client().get(urlsplit(result["Location"]).path, HTTP_HOST=WEB_HOST)
     assert denied.status_code == 302
-    assert "replay-auth" in denied["Location"] or "/admin/login/" in denied["Location"]
+    assert "/admin/core/snapshot/auth/" in denied["Location"] or "/admin/login/" in denied["Location"]
     assert snapshot.crawl.created_by == admin_user
     assert client.get(path, HTTP_HOST=ADMIN_HOST)["Location"] == result["Location"]
     assert Crawl.objects.count() == Snapshot.objects.count() == 1

@@ -634,7 +634,7 @@ class SnapshotAdminForm(forms.ModelForm):
                 sorted(tag.name for tag in self.instance.tags.all()),
             )
             # Share saves separately. A declared form field survives Django's
-            # model-field exclusions and would replay a stale value on Save.
+            # model-field exclusions and would restore a stale value on Save.
             self.fields.pop("permissions_config", None)
 
     def clean_crawl(self):

@@ -505,10 +505,10 @@ client = Client()
 assert client.get('/admin/login/', HTTP_HOST=get_admin_host(config=config)).status_code == 200
 assert client.get('/api/v1/docs', HTTP_HOST=get_api_host(config=config)).status_code == 200
 client.force_login(get_user_model().objects.get(username='admin'))
-replay = client.get('/output.html', HTTP_HOST=get_snapshot_host(str(snapshot.id), config=config))
-assert replay.status_code == 200
-assert replay['X-ArchiveBox-Security-Mode'] == 'safe-subdomains-fullreplay'
-assert "script-src 'none'" not in (replay.headers.get('Content-Security-Policy') or '')
+snapshot_response = client.get('/output.html', HTTP_HOST=get_snapshot_host(str(snapshot.id), config=config))
+assert snapshot_response.status_code == 200
+assert snapshot_response['X-ArchiveBox-Security-Mode'] == 'safe-subdomains-fullreplay'
+assert "script-src 'none'" not in (snapshot_response.headers.get('Content-Security-Policy') or '')
 print('ISOLATED_OK')
 """
     result = run_archivebox_migration_cmd(

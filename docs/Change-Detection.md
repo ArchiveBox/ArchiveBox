@@ -101,7 +101,7 @@ If Changedetection and ArchiveBox share a trusted Docker network, use the intern
 
 For separate hosts, use the public HTTPS hostname and the following setup. These instructions assume a build with the JSON-envelope support described above.
 
-For isolated JavaScript replay across snapshot hostnames, use the [ArchiveBox and cloudflared Compose example](Production-Setup#docker-compose). The single-hostname alternative follows below.
+To run archived JavaScript on isolated snapshot subdomains, use the [ArchiveBox and cloudflared Compose example](Production-Setup#docker-compose). The single-hostname alternative follows below.
 
 ### 1. Connect the public hostname
 
@@ -114,7 +114,7 @@ BASE_URL: https://archive.example.org
 SERVER_SECURITY_MODE: safe-onedomain-nojsreplay
 ```
 
-This is the simple single-hostname setup: archived JavaScript replay stays disabled; browser capture can still execute JavaScript. Full JavaScript replay needs the separate replay-domain and certificate setup documented under [Security](Security-Overview). Do not solve that by disabling replay isolation.
+This is the simple single-hostname setup: archived scripts are blocked when viewing saved pages. JavaScript still runs during capture. Running archived JavaScript needs the separate snapshot-domain and certificate setup documented under [Security](Security-Overview). Do not solve that by disabling snapshot isolation.
 
 ### 2. Authorize the notification sender
 

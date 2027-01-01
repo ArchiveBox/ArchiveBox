@@ -1,4 +1,4 @@
-"""ArchiveResult admin detail: real forms, persisted summaries and native replay."""
+"""ArchiveResult admin detail: real forms, persisted summaries and native snapshot."""
 
 import base64
 from pathlib import Path
@@ -168,7 +168,7 @@ def test_archive_result_detail_never_embeds_private_single_host_output(admin_cli
     response = admin_client.get(result_detail_url(result), HTTP_HOST="localhost:8000")
     assert response.status_code == 200
     assert not response.context["result_detail"]["isolated_frames"]
-    assert not response.context["result_detail"]["public_replay"]
+    assert not response.context["result_detail"]["public_snapshot"]
     grid = fromstring(response.content).find_class("result-output-grid")[0]
     assert not grid.xpath(".//iframe")
     assert len(grid.xpath(".//header/a")) == 2
@@ -217,17 +217,17 @@ def check_native_result_detail(browser, origin, admin_user, result, mode):
     page.get_by_role("button", name="Log in", exact=True).click()
     from django.conf import settings
 
-    # Verify the actual replay requests, including the image loaded by the
+    # Verify the actual snapshot requests, including the image loaded by the
     # full template. Sandbox tokens alone don't control HTTP cookies.
     assert any(cookie["name"] == settings.SESSION_COOKIE_NAME for cookie in page.context.cookies(origin))
-    replay_requests = []
+    snapshot_requests = []
 
-    def record_replay(request):
+    def record_snapshot(request):
         url = urlsplit(request.url)
         if url.path.endswith(("/screenshot/", "/screenshot/main.png")):
-            replay_requests.append(request)
+            snapshot_requests.append(request)
 
-    page.on("request", record_replay)
+    page.on("request", record_snapshot)
     page.goto(origin + result_detail_url(result))
     expect(page.locator(".result-heading .status-badge")).to_have_text("Succeeded")
     expect(page.locator(".result-timeline .result-timeline-label")).to_have_text(["Crawl", "Snapshot", "Result", "Command", "Output"])
@@ -253,12 +253,12 @@ def check_native_result_detail(browser, origin, admin_user, result, mode):
     plugin_image = page.frame_locator(".result-preview-frame").locator("img.screenshot-fullscreen")
     expect(plugin_image).to_be_visible()
     plugin_image.evaluate("image => image.decode()")
-    assert len(replay_requests) >= 3
+    assert len(snapshot_requests) >= 3
     if mode == "private":
-        from archivebox.core.views import REPLAY_COOKIE_PREFIX
+        from archivebox.core.views import SNAPSHOT_COOKIE_PREFIX
 
-        assert any(REPLAY_COOKIE_PREFIX in (request.header_value("cookie") or "") for request in replay_requests)
-    for request in replay_requests:
+        assert any(SNAPSHOT_COOKIE_PREFIX in (request.header_value("cookie") or "") for request in snapshot_requests)
+    for request in snapshot_requests:
         if mode != "single":
             assert urlsplit(request.url).hostname.startswith("snap-")
         cookies = request.header_value("cookie") or ""
@@ -275,9 +275,9 @@ def check_native_result_detail(browser, origin, admin_user, result, mode):
     expect(page.frame_locator(".result-files-frame").get_by_text("main.png", exact=True)).to_be_visible()
     expect(page.locator(".admin-toolbar button[name='_continue']")).to_be_visible()
     page.locator(".result-fields > summary").click()
-    expect(page.get_by_role("button", name="Copy replay command")).to_have_attribute(
+    expect(page.get_by_role("button", name="Copy abx-dl command")).to_have_attribute(
         "data-command-url",
-        reverse("admin:core_archiveresult_replay_command", args=[result.pk]),
+        reverse("admin:core_archiveresult_command", args=[result.pk]),
     )
     expect(page.locator('textarea[name="output_str"]')).to_have_value("main.png")
     page.close()

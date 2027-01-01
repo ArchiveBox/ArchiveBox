@@ -120,7 +120,7 @@ def timemap_response(request, snapshot):
     # Link format is required by https://www.rfc-editor.org/rfc/rfc7089.html#section-5
     navigation = _links(request, snapshot, relation="self")
     links = list(navigation)
-    # TimeMaps need replay identities and enclosure manifests, never capture logs
+    # TimeMaps need snapshot identities and enclosure manifests, never capture logs
     # or whole Crawl input lists duplicated across every joined capture.
     captures = (
         _captures(request, snapshot.url)
@@ -161,7 +161,7 @@ def timegate_response(request, url):
     # RFC 7089 4.5.3 requires strict IMF-fixdate and a 400 for invalid dates.
     if requested is not None and (timestamp is None or http_date(timestamp) != requested):
         return HttpResponse("Invalid Accept-Datetime", status=400)
-    # Negotiation needs identity and the persisted replay path, not Crawl.urls,
+    # Negotiation needs identity and the persisted snapshot path, not Crawl.urls,
     # config, notes, or user credentials repeated for every candidate.
     captures = _captures(request, url).only(
         "id",

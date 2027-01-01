@@ -798,11 +798,11 @@ class SnapshotSchema(Schema):
                 if value.folder_id not in request._visible_folder_ids:
                     record["folder_id"] = record["folder_name"] = None
             if request is not None and hasattr(request, "_shared_snapshots"):
-                from archivebox.core.views import snapshot_token_replay_url
+                from archivebox.core.views import snapshot_token_url
 
-                record["thumbnail_url"] = snapshot_token_replay_url(request, value, thumbnail=True)
+                record["thumbnail_url"] = snapshot_token_url(request, value, thumbnail=True)
                 if value.permissions == "private":
-                    record["replay_url"] = snapshot_token_replay_url(request, value)
+                    record["replay_url"] = snapshot_token_url(request, value)
             include_results = request is not None and request.__dict__.get("with_archiveresults", False)
             results = []
             if include_results:

@@ -21,7 +21,7 @@ ArchiveBox saves captures locally by default. Keep `./data` on a persistent loca
 
    ![Storage saved with S3-compatible storage and Automatic uploads enabled](screenshots/storage/storage-saved.png)
 
-Archive a URL, wait for the snapshot to finish, and check for its files under the configured prefix. Open a saved result in ArchiveBox. Replay uses a local copy when available and can read missing files from the configured destination.
+Archive a URL, wait for the snapshot to finish, and check for its files under the configured prefix. Open a saved result in ArchiveBox. ArchiveBox uses a local copy when available and can read missing files from the configured destination.
 
 For an existing collection, `archivebox update --storage backfill` registers local files and manifests. Use `archivebox update --storage rescan` to catalog existing remote files, `--storage upload` to publish local files, or `--storage restore` to fetch missing files. In Docker, prefix these commands with `docker compose exec archivebox`. Restore any files you need locally before switching back to **Local filesystem**.
 

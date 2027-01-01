@@ -1,10 +1,8 @@
-"""Real integrated ASGI websocket dispatch retains bounded lifetime counters."""
+"""WebSocket dispatch is independent of HTTP request limits."""
 
 import asyncio
 
 import pytest
-
-from archivebox.workers.request_activity import request_stats
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -43,9 +41,7 @@ def test_integrated_websocket_lifetime(initialized_archive, route, cancel):
         await incoming.put({"type": "websocket.connect"})
         try:
             await asyncio.wait_for(entered.wait(), 5)
-            family = "opencode" if route.startswith("/admin/agent/") else "other"
-            assert request_stats.counts()[family + ".pending"] == 1
-            assert sum(request_stats.counts().values()) == 1
+            assert application.active == 0 and not application.pending
         finally:
             if cancel:
                 task.cancel()
@@ -54,7 +50,7 @@ def test_integrated_websocket_lifetime(initialized_archive, route, cancel):
             else:
                 release.set()
                 await asyncio.wait_for(task, 5)
-        assert sum(request_stats.counts().values()) == 0
+        assert application.active == 0 and not application.pending
         assert messages == ([] if cancel else [{"type": "websocket.close", "code": 1008}])
 
     asyncio.run(run())

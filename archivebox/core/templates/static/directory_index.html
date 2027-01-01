@@ -871,7 +871,7 @@
           };
         }
 
-        // A directory already has real links for no-script replay and exports.
+        // A directory already has real links for viewing without scripts and exports.
         // Hydrate them in place. Entries read in the browser need the same cells.
         function createRow(file) {
           const row = el("tr", null, "directory-entry");
@@ -1151,7 +1151,7 @@
             return;
           }
           try {
-            // Replay frames may not open a file picker. Use normal downloads
+            // Preview frames may not open a file picker. Use normal downloads
             // for bounded entries and stream larger ones to disk when possible.
             if (file.size > MAX_PREVIEW && "showSaveFilePicker" in window) {
               const handle = await window.showSaveFilePicker({

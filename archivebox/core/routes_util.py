@@ -377,7 +377,7 @@ def is_public_host(request_host: str, config: ArchiveBoxBaseConfig, *, explicit:
     if not hostname:
         return False
     patterns = get_public_host_patterns(config)
-    # '*' admits public requests, but does not turn original-domain replay
+    # '*' admits public requests, but does not turn serving files by original domain
     # hosts into UI aliases or allow every website to embed archive viewers.
     if explicit:
         patterns = [host for host in patterns if host != "*"]

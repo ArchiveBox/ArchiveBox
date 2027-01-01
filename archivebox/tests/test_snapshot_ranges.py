@@ -16,7 +16,7 @@ from archivebox.tests.conftest import resolve_abxpkg_binary_env, set_machine_con
 
 
 @pytest.mark.django_db(transaction=True)
-def test_replay_ranges_share_reads_preserve_bytes_and_recover(snapshot, admin_client, live_server, browser_runtime):
+def test_snapshot_ranges_share_reads_preserve_bytes_and_recover(snapshot, admin_client, live_server, browser_runtime):
     resolve_abxpkg_binary_env(browser_runtime["lib_dir"], deps_from=Path(get_plugins_dir()) / "archivewebpage/config.json")
     port = urlsplit(live_server.url).port
     set_machine_config(BASE_URL=f"http://archivebox.localhost:{port}", SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
@@ -28,7 +28,7 @@ def test_replay_ranges_share_reads_preserve_bytes_and_recover(snapshot, admin_cl
     output.parent.mkdir(parents=True)
     fixture = Path(__file__).parent / "fixtures/memento/iframetest.wacz"
     # Repackage the real recorded WARC beside stored copies of itself. Extra
-    # members leave its replay unchanged while exercising multi-block ZIPs.
+    # members leave the saved page unchanged while exercising multi-block ZIPs.
     with zipfile.ZipFile(fixture) as source, zipfile.ZipFile(output, "w") as archive:
         warc = next(source.read(entry) for entry in source.infolist() if entry.filename.startswith("archive/"))
         for entry in source.infolist():
@@ -45,10 +45,10 @@ def test_replay_ranges_share_reads_preserve_bytes_and_recover(snapshot, admin_cl
         output_files={output.name: {"size": len(raw), "mimetype": "application/wacz"}},
     )
     url = build_snapshot_url(str(snapshot.id), "archivewebpage/archivewebpage.wacz") + "?preview=1"
-    # The recorded page runs on localhost, so the browser needs a private replay grant.
+    # The recorded page runs on localhost, so the browser needs a private snapshot grant.
     assert snapshot.permissions == "private"
     params = urlencode({"snapshot": snapshot.id, "next": urlsplit(url)._replace(scheme="", netloc="").geturl()})
-    grant = admin_client.get(f"/admin/core/snapshot/replay-auth/?{params}", HTTP_HOST=get_admin_host())
+    grant = admin_client.get(f"/admin/core/snapshot/auth/?{params}", HTTP_HOST=get_admin_host())
     assert grant.status_code == 302
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -68,8 +68,8 @@ def test_replay_ranges_share_reads_preserve_bytes_and_recover(snapshot, admin_cl
             page.goto(grant["Location"], wait_until="load")
             assert page.url == url
             page.wait_for_function("window.archiveboxReplayReady && !window.archiveboxReplayError")
-            replay = next(frame for frame in page.frames if "/_static/w/" in frame.url)
-            assert "Outside iframe" in replay.locator("body").inner_text()
+            viewer_frame = next(frame for frame in page.frames if "/_static/w/" in frame.url)
+            assert "Outside iframe" in viewer_frame.locator("body").inner_text()
             source_url = page.locator("#replay-root").get_attribute("data-source")
             source_url = page.evaluate("source => new URL(source, location.href).href", source_url)
             worker = context.service_workers[0]

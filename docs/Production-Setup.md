@@ -1,6 +1,6 @@
 # Production Setup
 
-ArchiveBox saves web pages so you can search and replay them after the originals change or disappear. Start with one server, SQLite and local disk. Add services as you need them.
+ArchiveBox saves web pages so you can search and view them after the originals change or disappear. Start with one server, SQLite and local disk. Add services as you need them.
 
 | I want to… | Start here |
 | --- | --- |
@@ -53,7 +53,7 @@ A tunnel lets visitors reach your domain without opening inbound ports on your r
 
 - [HTTPS and wildcard DNS](Ingress-HTTPS-and-DNS) · [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) · [Get cert.pem](https://dash.cloudflare.com/argotunnel)
 - [Share one tunnel across hosts](https://github.com/ArchiveBox/production-archivebox#archivebox-docker-deployments) · [Connector configuration](https://github.com/ArchiveBox/production-archivebox/blob/main/docker-compose.cluster.yml)
-- Turn off Cloudflare content rewrites, script injection and image optimization to preserve the archived bytes during replay.
+- Turn off Cloudflare content rewrites, script injection and image optimization to preserve the archived bytes when viewing saved pages.
 
 ## Auth: Self-Hosted
 
@@ -75,7 +75,7 @@ A single page can produce hundreds of small files. ZFS compresses them as you wr
 | Setting | Why we use it |
 | --- | --- |
 | `compression=zstd-3` | Shrink HTML and text while keeping compression work modest. |
-| `atime=off` | Skip timestamp writes when replaying pages. |
+| `atime=off` | Skip timestamp writes when viewing saved pages. |
 | `xattr=sa` · `dnodesize=auto` | Store attributes with metadata to save reads. |
 | `zfs_arc_max=4294967296` | Leave RAM for Chrome with a 4 GiB cache on a 16 GiB host. |
 
@@ -89,7 +89,7 @@ echo 3 | sudo tee /sys/module/zfs/parameters/dbuf_cache_shift
 
 ## Cloud Storage: Backblaze B2
 
-The database holds the catalog. The screenshots, PDFs and page files need storage too. A shared B2 bucket lets multiple servers replay the same captures through the S3 API.
+The database holds the catalog. The screenshots, PDFs and page files need storage too. A shared B2 bucket lets multiple servers serve the same captures through the S3 API.
 
 - [Connect storage](Setting-up-Storage) · [Backblaze B2 S3 API](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api) · [Storage settings](https://github.com/ArchiveBox/production-archivebox/blob/main/.env.example)
 

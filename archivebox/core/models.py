@@ -2335,7 +2335,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             permission = normalize_permissions(crawl_permissions, default=PERMISSIONS_PUBLIC)
 
         # A public crawl can discover LAN URLs. Apply this after inheritance
-        # and explicit overrides, before replay, search or hooks can see the row.
+        # and explicit overrides, before views, search or hooks can see the row.
         if permission != PERMISSIONS_PRIVATE and not is_public_target(self.url):
             permission = PERMISSIONS_PRIVATE
         if config.get("PERMISSIONS") == permission:
@@ -4108,7 +4108,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     @property
     def output_dir(self) -> Path:
         """The filesystem path to the snapshot's output directory."""
-        from archivebox.misc.replay_open import select_output_root
+        from archivebox.misc.file_lookup import select_output_root
 
         return select_output_root(self.storage_path_candidates())
 
@@ -5608,7 +5608,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     notes = models.TextField(blank=True, null=False, default="")
     # output_dir is computed via @property from snapshot.output_dir / plugin
 
-    _replay_primary_files: str
+    _primary_output_files: str
     _render_embed_path: str | None
     snapshot_id: uuid.UUID
     process_id: uuid.UUID | None
@@ -5987,7 +5987,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
             return 0
 
     @staticmethod
-    def _replay_file_map(output_files: Any) -> dict[str, dict[str, Any]]:
+    def _output_file_map(output_files: Any) -> dict[str, dict[str, Any]]:
         # Hooks already validated canonical metadata. Only older path lists and
         # incomplete records need to construct a model for each captured asset.
         if isinstance(output_files, dict) and all(
@@ -6006,10 +6006,10 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         # Runner-owned results must still reflect metadata changed during a hook.
         if "_render_output_file_map" in self.__dict__:
             return self._render_output_file_map
-        if "_replay_primary_files" in self.__dict__:
+        if "_primary_output_files" in self.__dict__:
             # A path-only lookup can defer decoding until metadata is requested.
             # Reuse the same DB value, even if the result was rewritten since.
-            self._render_output_file_map = self._replay_file_map(json.loads(self._replay_primary_files))
+            self._render_output_file_map = self._output_file_map(json.loads(self._primary_output_files))
             return self._render_output_file_map
         return self._normalize_output_files(self.output_files)
 
@@ -6029,7 +6029,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     def _resolve_output_file_path(plugin: str, path: str, output_file_map: dict[str, dict[str, Any]]) -> str | None:
         requested_path = str(path or "")
         # Manifest keys are relative POSIX paths; checking their components
-        # needs no pathlib allocation for every icon and replay lookup.
+        # needs no pathlib allocation for every icon and snapshot lookup.
         if not requested_path or requested_path.startswith("/") or ".." in requested_path.split("/"):
             return None
 
@@ -6266,7 +6266,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         return file_map
 
     def embed_path_db(self, output_file_map: dict[str, dict[str, Any]] | None = None) -> str | None:
-        # Replay resolves this on its read-only row for both hook ownership
+        # Snapshot resolves this on its read-only row for both hook ownership
         # and Memento headers. An explicit map always takes precedence.
         if output_file_map is None and "_render_embed_path" in self.__dict__:
             return self._render_embed_path

@@ -1,4 +1,4 @@
-"""Replay recorded HTML dependencies through the actual saved-response index."""
+"""Load recorded HTML dependencies through the actual saved-response index."""
 
 from archivebox.tests import require, streaming_content
 import json
@@ -54,7 +54,7 @@ def test_passive_thumbnail_omits_both_script_preload_forms(tmp_path, rel):
     [FIXTURE / "page.html", Path(__file__).parent / "fixtures/notion-script-resources.html"],
     ids=["crontab", "notion"],
 )
-def test_passive_thumbnail_omits_script_fetches_without_changing_raw_or_full_replay(tmp_path, metadata, fixture):
+def test_passive_thumbnail_omits_script_fetches_without_changing_raw_or_full_snapshot(tmp_path, metadata, fixture):
     install_responses(tmp_path)
     path = "dom/output.html"
     output = tmp_path / path
@@ -68,7 +68,7 @@ def test_passive_thumbnail_omits_script_fetches_without_changing_raw_or_full_rep
     def get(query="", **headers):
         request = RequestFactory().get("/" + path + query, **headers)
         setattr(request, "archivebox_snapshot_url", "https://crontab.guru/")
-        response = serve_static_with_byterange_support(request, path, document_root=tmp_path, is_archive_replay=True)
+        response = serve_static_with_byterange_support(request, path, document_root=tmp_path, is_snapshot_file=True)
         body = b"".join(streaming_content(response)) if response.streaming else response.content
         return response, body
 
@@ -490,7 +490,7 @@ def test_recorded_crontab_styles_and_script_render_on_snapshot_origin(
                 assert "accept-ranges" not in head.headers
                 assert "etag" not in head.headers
                 page.screenshot(path=str(tmp_path / "card.png"))
-                print(f"REPLAY_SCREENSHOT={tmp_path / 'card.png'}")
+                print(f"PREVIEW_SCREENSHOT={tmp_path / 'card.png'}")
                 return
             expect(page.locator("html")).to_have_css("background-color", "rgb(23, 23, 23)")
             expect(page.locator(".loading")).to_have_count(0)
@@ -499,9 +499,9 @@ def test_recorded_crontab_styles_and_script_render_on_snapshot_origin(
             assert page.locator("body").inner_text().find("At 00:00.") >= 0
             assert page.locator("script[integrity]").get_attribute("integrity") == script_integrity
             actual_css = stylesheets[-1].body()
-            replay_integrity = "sha384-" + base64.b64encode(hashlib.sha384(actual_css).digest()).decode()
-            assert page.locator('link[rel="stylesheet"]').get_attribute("integrity") == replay_integrity
-            assert replay_integrity != css_integrity
+            snapshot_integrity = "sha384-" + base64.b64encode(hashlib.sha384(actual_css).digest()).decode()
+            assert page.locator('link[rel="stylesheet"]').get_attribute("integrity") == snapshot_integrity
+            assert snapshot_integrity != css_integrity
             page.evaluate("document.fonts.ready")
             assert page.evaluate("document.fonts.check('16px \"JetBrains Mono\"')")
             head = page.evaluate(
@@ -510,7 +510,7 @@ def test_recorded_crontab_styles_and_script_render_on_snapshot_origin(
             )
             assert head == {"status": 200, "length": None}
             page.screenshot(path=str(tmp_path / "full.png"))
-            print(f"REPLAY_SCREENSHOT={tmp_path / 'full.png'}")
+            print(f"PREVIEW_SCREENSHOT={tmp_path / 'full.png'}")
         finally:
             browser.close()
 

@@ -1,4 +1,4 @@
-"""Portable crawl inputs outside the replayable archive."""
+"""Portable crawl inputs outside the viewable archive."""
 
 import gzip
 import hashlib

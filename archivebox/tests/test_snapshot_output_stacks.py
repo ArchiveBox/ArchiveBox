@@ -238,7 +238,7 @@ def test_snapshot_owner_matching_control_route_stays_on_web(snapshot, admin_user
     assert denied.status_code == 302
     auth = urlsplit(denied["Location"])
     assert auth.netloc == ADMIN_TEST_HOST
-    assert auth.path == "/admin/core/snapshot/replay-auth/"
+    assert auth.path == "/admin/core/snapshot/auth/"
     login = client.get(f"{auth.path}?{auth.query}", HTTP_HOST=auth.netloc)
     assert login.status_code == 302
     assert urlsplit(login["Location"]).path == "/admin/login/"
@@ -312,7 +312,7 @@ def test_detail_render_normalizes_each_result_once_without_stale_reruns(snapshot
         if filename.endswith("core/models.py") and function == "_normalize_output_files"
     )
     # WHY: grouping, sizes, folder links and cards share the same read-only
-    # result rows. Revalidating every saved file for each consumer stalls replay.
+    # result rows. Revalidating every saved file for each consumer stalls snapshot.
     assert normalizations == len(results), normalizations
     path_resolutions = sum(
         values[1]
@@ -1925,7 +1925,7 @@ def test_capture_badge_lists_all_dates_and_marks_selected_capture(snapshot, live
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("selection", ["", "#singlefile/content.html?reader=1#section"])
-def test_refreshed_output_replaces_warm_replay_without_disabling_cache(snapshot, live_server, browser_runtime, selection):
+def test_refreshed_output_replaces_warm_snapshot_without_disabling_cache(snapshot, live_server, browser_runtime, selection):
     from concurrent.futures import ThreadPoolExecutor
 
     import hashlib
@@ -2190,7 +2190,7 @@ def test_refreshed_metadata_card_replaces_warm_saved_output(snapshot, live_serve
     ],
 )
 def test_initial_preview_prefers_portable_outputs(snapshot, plugins, expected):
-    # Initial content must remain useful when the browser cannot start a replay
+    # Initial content must remain useful when the browser cannot start a snapshot
     # worker. This selection is independent of the existing output-card ordering.
     for plugin in plugins:
         save_output(snapshot, plugin)
@@ -2288,7 +2288,7 @@ def test_generic_media_remains_last_even_with_explicit_presentation_rank():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_replay_preview_fills_viewport_below_snapshot_header(snapshot, live_server, browser_runtime):
+def test_snapshot_preview_fills_viewport_below_snapshot_header(snapshot, live_server, browser_runtime):
     from urllib.parse import urlsplit
 
     from playwright.sync_api import sync_playwright

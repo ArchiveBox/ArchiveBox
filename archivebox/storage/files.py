@@ -1,4 +1,4 @@
-"""Use recorded snapshot metadata until replay actually needs bytes."""
+"""Use recorded metadata until the client requests file contents."""
 
 import asyncio
 import os
@@ -23,7 +23,7 @@ class RecordedOutput:
     superseded: bool = False
 
 
-def recorded_replay_files(root):
+def recorded_snapshot_files(root):
     """Resolve a document's dependencies against the same snapshot as its URL."""
     from itertools import batched
 

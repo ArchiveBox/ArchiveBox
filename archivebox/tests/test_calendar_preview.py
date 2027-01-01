@@ -52,7 +52,7 @@ def test_webcal_subscription_cli(initialized_archive, browser_runtime):
         (W3C + "20260624T120000/export", "single", 1),
     ],
 )
-def test_calendar_capture_and_replay(url, kind, file_count, initialized_archive, browser_runtime):
+def test_calendar_capture_and_preview(url, kind, file_count, initialized_archive, browser_runtime):
     root = initialized_archive
     port = get_free_port()
     env = cli_env(

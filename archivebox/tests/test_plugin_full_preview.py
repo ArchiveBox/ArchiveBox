@@ -64,14 +64,14 @@ def test_wacz_preview_uses_served_mount_and_portable_static_base(snapshot, clien
     assert f'data-replaybase="{static_base}"'.encode() in response.content
     asset = client.get(static_base + "ui.js", HTTP_HOST=route.netloc)
     assert asset.status_code == 200
-    destination = tmp_path / "portable-replay"
+    destination = tmp_path / "portable-snapshot"
     call_command("site_export", query=f"id__in={snapshot.pk}", format="html", destination=str(destination))
     root = destination / snapshot.static_archive_path
     viewers = list((root / "_archivebox").glob("*-full.html"))
     assert len(viewers) == 1
-    replay_script = "viewers/archivewebpage/_static/ui.js"
-    assert f'<script src="{replay_script}"></script>' in viewers[0].read_text()
-    assert (viewers[0].parent / replay_script).is_file()
+    saved_script = "viewers/archivewebpage/_static/ui.js"
+    assert f'<script src="{saved_script}"></script>' in viewers[0].read_text()
+    assert (viewers[0].parent / saved_script).is_file()
     assert (root / output.name).read_bytes() == fixture.read_bytes() == output.read_bytes()
 
 

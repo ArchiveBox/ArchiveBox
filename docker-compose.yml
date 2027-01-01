@@ -65,7 +65,7 @@ services:
         shm_size: 1gb                                            # chrome runs better when it can use a decently sized shm pool
         pids_limit: 2048                                         # avoids low systemd task caps with Chrome and parallel extractors
         ulimits:
-            nofile: 8192                                         # headroom for concurrent replay files, SQLite connections, and capture hooks
+            nofile: 8192                                         # headroom for concurrent snapshot files, SQLite connections, and capture hooks
 
 
 ####################################################################################################################

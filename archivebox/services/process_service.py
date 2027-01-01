@@ -147,7 +147,7 @@ class ProcessService(Projection):
         if self._crawl_config is None:
             return None, env
         # The executor exports strings and filters plugin settings. Keep the
-        # shared values exactly as exported for replay and admin search. PATH
+        # shared values exactly as exported for rerunning commands and admin search. PATH
         # and Chrome arguments can repeat across thousands of hook executions.
         # In snapshot isolation, profile and cookie paths include the snapshot
         # ID. A different path per snapshot would duplicate the whole ConfigSet.

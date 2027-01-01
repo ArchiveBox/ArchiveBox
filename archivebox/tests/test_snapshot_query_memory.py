@@ -2,7 +2,7 @@
 # ci-workers: 1
 # Measure one server's RSS at a time. On the shared host Uvicorn startup
 # alone exceeded the readiness budget during other crawls.
-"""Replay lookups must not duplicate a crawl's intake for every candidate."""
+"""Snapshot lookups must not duplicate a crawl's intake for every candidate."""
 
 from archivebox.tests import user_manager
 import sys
@@ -23,17 +23,17 @@ from archivebox.tests.test_orm_helpers import use_archivebox_db
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("route", ["original-domain", "owner-domain", "owner-date-domain", "legacy-timestamp", "legacy-domain"])
-def test_replay_candidates_do_not_duplicate_crawl_intake(archivebox_daemon_server, route):
+def test_snapshot_candidates_do_not_duplicate_crawl_intake(archivebox_daemon_server, route):
     server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", BASE_URL="http://archivebox.localhost")
     state = server.wait_for_workers(("worker_uvicorn",))
     worker = psutil.Process(state["worker_uvicorn"]["pid"])
     saved = b"The newest public capture, not the newer private capture.\n"
     with use_archivebox_db(server.data_dir):
-        owner_user = user_manager().create_user(username="replay-memory-owner")
+        owner_user = user_manager().create_user(username="snapshot-memory-owner")
         crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=owner_user, status="sealed", retry_at=None)
         bookmarked_at = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
         # Different domains exercise the owner alias's Python-side filtering.
-        # Original-domain replay still has 128 matching candidates to examine.
+        # The original-domain view still has 128 matching candidates to examine.
         snapshots = [
             Snapshot(
                 crawl=crawl,
@@ -63,13 +63,13 @@ def test_replay_candidates_do_not_duplicate_crawl_intake(archivebox_daemon_serve
             payload.write_bytes(content)
         owner = "web" if crawl.created_by.username == "system" else crawl.created_by.username
         snapshot_host = get_snapshot_host(str(selected.id), overrides={"BASE_URL": "http://archivebox.localhost"})
-        replay_path = "/responses/news.ycombinator.com/probe.txt"
+        output_path = "/responses/news.ycombinator.com/probe.txt"
         if route.startswith("legacy-"):
             path = "/archive/170000" if route == "legacy-timestamp" else "/archive/news.ycombinator.com"
             expected_location = None
         elif route == "original-domain":
             path = "/original/news.ycombinator.com/probe.txt"
-            expected_location = f"http://{snapshot_host}{replay_path}"
+            expected_location = f"http://{snapshot_host}{output_path}"
         else:
             date_prefix = f"{bookmarked_at:%Y%m%d}/" if route == "owner-date-domain" else ""
             path = f"/{owner}/{date_prefix}news.ycombinator.com"
@@ -96,9 +96,9 @@ def test_replay_candidates_do_not_duplicate_crawl_intake(archivebox_daemon_serve
         for _ in range(2):
             response = client.get(base + path, headers={"Host": "web.archivebox.localhost"}, allow_redirects=False, timeout=30)
             assert_lookup_response(response)
-        replay = client.get(base + replay_path, headers={"Host": snapshot_host}, timeout=30)
-        assert replay.status_code == 200
-        assert replay.content == saved
+        snapshot_response = client.get(base + output_path, headers={"Host": snapshot_host}, timeout=30)
+        assert snapshot_response.status_code == 200
+        assert snapshot_response.content == saved
 
         line = "https://intake.example/" + "a" * 40 + "\n"
         intake = line * (1024 * 1024 // len(line))
@@ -126,7 +126,7 @@ def test_replay_candidates_do_not_duplicate_crawl_intake(archivebox_daemon_serve
         growth = max(samples) - baseline
         print(f"{route}: Python={sys.version.split()[0]} Django={django.get_version()} intake={len(intake)} RSS growth={growth}")
         # 128-160 copies would exceed 128 MiB. Allow 32 MiB for normal request
-        # work, while requiring replay to be independent of crawl intake size.
+        # work, while keeping snapshot queries independent of crawl intake size.
         assert growth < 32 * 1024 * 1024
         health = client.get(base + "/health/", timeout=5)
         assert health.status_code == 200

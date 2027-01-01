@@ -29,9 +29,9 @@ _PR_SET_PDEATHSIG = 1
 
 
 def _shared_lookup_stage():
-    # Optional diagnostics cannot make a sandbox that disallows memfd fail to replay.
+    # Optional diagnostics cannot make a sandbox that disallows memfd fail to snapshot.
     try:
-        fd = os.memfd_create("replay-opener-stage")
+        fd = os.memfd_create("snapshot-opener-stage")
     except (AttributeError, OSError):
         return None, None
     try:
@@ -46,13 +46,13 @@ def _shared_lookup_stage():
 
 
 _WORKER_SCRIPT = Path(__file__).absolute()
-REPLAY_CASEFOLD_PATH = "archivebox.replay_casefold_path"
-REPLAY_OPEN_FILES = "archivebox.replay_open_files"
-REPLAY_SCAN_DIRECTORY = "archivebox.replay_scan_directory"
-REPLAY_SELECT_OUTPUT_ROOT = "archivebox.replay_select_output_root"
+CASEFOLD_PATH = "archivebox.casefold_path"
+OPEN_FILES = "archivebox.file_lookup_files"
+SCAN_DIRECTORY = "archivebox.scan_directory"
+SELECT_OUTPUT_ROOT = "archivebox.select_output_root"
 
 
-class ReplayOpenCancelled(Exception):
+class FileLookupCancelled(Exception):
     pass
 
 
@@ -158,8 +158,9 @@ def _open_casefold_archive_path(root, relative, flags, step):
         os.close(directory)
 
 
-class ReplayOpenWorkers:
+class FileLookupWorkers:
     def __init__(self, web_workers=1):
+        self.last_storage_wait_log = float("-inf")
         self._idle = []
         self._lock = threading.Lock()
         # Keep the steady-state pool small, but don't discard every parallel
@@ -248,14 +249,14 @@ class ReplayOpenWorkers:
     def _acquire(self):
         with self._lock:
             if self._closed:
-                raise RuntimeError("Replay file lookup pool is closed")
+                raise RuntimeError("Snapshot file lookup pool is closed")
             if self._idle:
                 return self._idle.pop()
             if self._launcher is None:
                 # Linux binds parent-death to the creator thread, so a
                 # reusable worker must outlive Django's request thread.
                 # Don't make a synchronous view wait on its own ASGI loop.
-                launcher = threading.Thread(target=self._launch, name="archivebox-replay-open", daemon=True)
+                launcher = threading.Thread(target=self._launch, name="archivebox-file-lookup", daemon=True)
                 launcher.start()
                 self._launcher = launcher
             ready = Future()
@@ -315,7 +316,7 @@ class ReplayOpenWorkers:
         try:
             operation.attach_process(process)
             if operation.cancelled:
-                raise ReplayOpenCancelled
+                raise FileLookupCancelled
             returns_path = request[:1] in {b"R", b"C"}
             if send_fd is None:
                 receiver.send(request)
@@ -331,7 +332,7 @@ class ReplayOpenWorkers:
                 if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
                     descriptors.frombytes(data[: len(data) - len(data) % descriptors.itemsize])
             if not operation.detach_process(process):
-                raise ReplayOpenCancelled
+                raise FileLookupCancelled
             if len(payload) < 4 or message_flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC):
                 raise OSError(errno.EIO, "Archive file lookup process did not complete", path)
             (result,) = struct.unpack_from("!I", payload)
@@ -352,7 +353,7 @@ class ReplayOpenWorkers:
             return descriptors.pop()
         except OSError as exc:
             if operation.cancelled:
-                raise ReplayOpenCancelled from exc
+                raise FileLookupCancelled from exc
             raise
         finally:
             operation.detach_process(process)
@@ -400,7 +401,7 @@ def _collect_directory_entries(path, pinned_fd):
 
     # A directory can exceed the socket's packet size. Return a descriptor
     # to the results, not one IPC call for every remote metadata lookup.
-    fd = os.memfd_create("archivebox-replay-directory", os.MFD_CLOEXEC)
+    fd = os.memfd_create("archivebox-directory", os.MFD_CLOEXEC)
     try:
         # Response directories can have hundreds of remote aliases. Overlap
         # those reads inside the cancellable scan instead of making a separate
