@@ -45,7 +45,7 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
             next(op for op in operators if op["key"] == "plugins")["choices"] = snapshot_plugin_choices()
     # Public search restricts advanced fields.
     examples = [
-        "tags__name__istartswith:retried",
+        "tags:research",
         "created_at__past_days:7",
         "output_size__gte:50MB",
         'title:"space station"',

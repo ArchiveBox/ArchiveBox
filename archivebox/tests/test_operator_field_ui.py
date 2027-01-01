@@ -40,7 +40,7 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
         examples = options.last
         expect(examples.locator(".suggestion-name")).to_have_text("Django SQL Operators:")
         expect(examples).to_contain_text("failed_plugins__gt:5")
-        expect(examples).to_contain_text("tags__name__istartswith:retried")
+        expect(examples).to_contain_text("tags:research")
         assert examples.evaluate("row => row.scrollWidth <= row.clientWidth")
         field.press("ArrowUp")
         expect(examples).to_have_attribute("aria-selected", "true")
@@ -48,7 +48,7 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
         expect(options.locator(".suggestion-name")).to_have_text(
             [
                 "failed_plugins__gt:5",
-                "tags__name__istartswith:retried",
+                "tags:research",
                 "created_at__past_days:7",
                 "output_size__gte:50MB",
                 'title:"space station"',
@@ -288,7 +288,7 @@ def test_standalone_mobile_search_submits_from_keyboard(live_server, crawl, brow
             examples = phone.get_by_role("option", name=re.compile("Django SQL Operators:"))
             expect(examples).to_be_visible()
             expect(examples).not_to_contain_text("failed_plugins")
-            expect(examples).to_contain_text("tags__name__istartswith:retried")
+            expect(examples).to_contain_text("tags:research")
             examples.tap()
             phone.get_by_role("option", name="created_at__past_days:7", exact=True).tap()
             expect(phone.locator("input[name=q]")).to_have_value("created_at__past_days:7 ")
