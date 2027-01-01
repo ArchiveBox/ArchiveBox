@@ -146,6 +146,21 @@ def export_jobs(*, query, user=None, public_only=False, process_id=None):
     return _read_reports(jobs)
 
 
+def export_file(process) -> Path | None:
+    args = process.cmd
+    filename = ARCHIVE_FILES.get(args[args.index("--format") + 1])
+    if not filename:
+        return None
+    # The worker started with an absolute, resolved parent and a fresh directory.
+    # A link replacing either the directory or its file must never redirect a
+    # previous download to a different job.
+    destination = Path(args[args.index("--destination") + 1])
+    file = destination / filename
+    if destination.name != f"site-{process.pk}" or file.resolve() != file:
+        return None
+    return file if file.is_file() else None
+
+
 def recent_export_jobs(user):
     from django.db.models import Q
 
@@ -167,13 +182,10 @@ def recent_export_jobs(user):
         args = process.cmd
         if "--parts" not in args or "--user" not in args or args[args.index("--user") + 1] != str(user.pk):
             continue
-        filename = ARCHIVE_FILES.get(args[args.index("--format") + 1])
-        if not filename:
+        if args[args.index("--format") + 1] not in ARCHIVE_FILES:
             continue
-        if process.status == Process.StatusChoices.EXITED:
-            file = Path(args[args.index("--destination") + 1]) / filename
-            if not file.is_file() or file.is_symlink():
-                continue
+        if process.status == Process.StatusChoices.EXITED and export_file(process) is None:
+            continue
         jobs.append(process)
     return _read_reports(jobs)
 

@@ -1292,7 +1292,7 @@ class SnapshotQuerySet(PagedQuerySet):
         snapshot_order=None,
         public_only=False,
     ) -> str:
-        from archivebox.exports.html import to_html
+        from archivebox.exports.static_html import to_html
 
         return to_html(
             self,
@@ -5183,7 +5183,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         preview_paths: dict | None = None,
         player_files: dict[str, str] | None = None,
     ) -> dict:
-        from archivebox.exports.html import write_html_details
+        from archivebox.exports.static_html import write_html_details
 
         return write_html_details(
             self,

@@ -379,6 +379,11 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
     if action == "download":
         if process.status != Process.StatusChoices.EXITED or process.exit_code != 0:
             return HttpResponse("Export is not complete.", status=409)
+        from archivebox.exports.export_service import export_file
+
+        file = export_file(process)
+        if file is None or file.stat().st_size > MAX_ARCHIVE_BYTES:
+            return HttpResponse(status=404)
         # A finished archive may predate a grant revocation or contain rows
         # selected by an older worker. Check the saved selection before serving it.
         if public_only or not user.is_superuser:
@@ -393,8 +398,8 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
                 selection_before=cutoff,
             )
             if "--parts" in args:
-                selection_file = Path(value("--destination")) / "selection.json"
-                if not selection_file.is_file():
+                selection_file = file.parent / "selection.json"
+                if selection_file.is_symlink() or not selection_file.is_file():
                     return HttpResponse(status=404)
                 ids = set(json.loads(selection_file.read_text())["ids"])
                 digest = selection_digest(pk for pk in snapshots.values_list("pk", flat=True).iterator(chunk_size=1000) if str(pk) in ids)
@@ -402,13 +407,6 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
                 digest = selection_digest(snapshots, stream_queryset=True)
             if process.export_report.get("selection_digest") != digest:
                 return HttpResponse("The selection changed. Export it again.", status=409)
-        destination = Path(value("--destination"))
-        if value("--format") not in ARCHIVE_FILES:
-            return HttpResponse(status=404)
-        filename = ARCHIVE_FILES[value("--format")]
-        file = destination / filename
-        if not file.is_file() or file.is_symlink() or file.stat().st_size > MAX_ARCHIVE_BYTES:
-            return HttpResponse(status=404)
         stream = file.open("rb")
         response = FileResponse(stream, as_attachment=True, filename=_export_filename(process))
         # Django otherwise buffers the synchronous file iterator under ASGI.

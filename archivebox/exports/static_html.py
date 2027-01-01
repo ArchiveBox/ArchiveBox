@@ -464,14 +464,19 @@ def to_html(
             player_files=(player_files or {}).get(snapshot.pk),
         )
         card_paths.update(paths)
-        if with_headers:
-            # Use the same portable schema as the JSON export. Rendering
-            # above has already populated result-count caches, archive_size
-            # reuses the sealed output_size field, and tags are prefetched.
-            manifest_records.append(snapshot.to_dict(extended=True, static_export=True))
+        if with_headers or out_dir is not None:
+            # Reuse one line for both manifests. Server paths are private and
+            # stop working as soon as the ZIP is unpacked elsewhere.
+            record = snapshot.to_dict(extended=True, static_export=True)
+            record["output_dir"] = record["link_dir"] = record["archive_path"]
+            line = to_json(record, indent=None, sort_keys=True) + "\n"
+            if out_dir is not None:
+                (output_dir / CONSTANTS.JSONL_INDEX_FILENAME).write_text(line)
+            if with_headers:
+                manifest_records.append(line)
 
     if with_headers:
-        manifest = "".join(f"{to_json(record, indent=None, sort_keys=True)}\n" for record in manifest_records)
+        manifest = "".join(manifest_records)
         index = export_root / CONSTANTS.JSONL_INDEX_FILENAME
         if snapshot_order is None:
             atomic_write(str(index), manifest)
@@ -527,8 +532,6 @@ def write_html_details(
             ]
             for year in context["related_years"]:
                 year["latest"] = year["snapshots"][0]
-        manifest = output_dir / CONSTANTS.JSONL_INDEX_FILENAME
-        manifest.write_text(to_json(snapshot.to_dict(extended=True, static_export=True), indent=None) + "\n")
     # list --html also needs working cards, but writes beside the originals.
     # Only a separate export may replace the snapshot's own JSONL manifest.
     if export_root is not None or output_dir == snapshot.output_dir:

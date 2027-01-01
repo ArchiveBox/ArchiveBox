@@ -31,7 +31,7 @@ from django.db.models import Prefetch
 from django.template.defaultfilters import filesizeformat
 
 from .export_formats import ARCHIVE_FILES, ARCHIVE_FORMATS, MAX_ARCHIVE_BYTES
-from .html import to_html
+from .static_html import to_html
 from .wacz import write_site_wacz
 
 CSS_URL = re.compile(r"(?:url\(\s*|@import\s+)[\"']?([^\s\"'()]+)", re.IGNORECASE)
@@ -296,7 +296,7 @@ def write_static_site(destination, snapshots, *, snapshot_order, title, progress
                     player_files=player_files,
                     snapshot_order=snapshot_order,
                     public_only=public_only,
-                )
+                ),
             )
             indexed += len(ids)
             completed = max(completed, indexed)

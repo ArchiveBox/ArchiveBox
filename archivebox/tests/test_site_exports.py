@@ -129,7 +129,11 @@ def test_static_zip_export_and_size_limit_use_saved_pages(saved_site, tmp_path):
         assert b"newest" in archive.read("archivebox-links.js")
     with pytest.raises(CommandError, match="exceeds"):
         call_command(
-            "site_export", query="domain=news.ycombinator.com", format="html_zip", destination=str(tmp_path / "limited"), max_bytes=100
+            "site_export",
+            query="domain=news.ycombinator.com",
+            format="html_zip",
+            destination=str(tmp_path / "limited"),
+            max_bytes=100,
         )
     assert not (tmp_path / "limited").exists()
     for _, source, original in saved_site:
@@ -639,6 +643,17 @@ for ready in (first_status, second_status):
         assert len(json.loads(bundle.read("datapackage.json"))["resources"]) == 1
         assert bundle.testzip() is None
     response.close()
+# Replacing a completed job's directory must not redirect its download to a
+# different export, even if both jobs belong to the same account.
+original = first_file.parent.rename(first_file.parent.with_suffix(".saved"))
+first_file.parent.symlink_to(second_status["result"]["destination"], target_is_directory=True)
+try:
+    assert client.get(first_status["download_url"], **headers).status_code == 404
+    history = client.get("/admin/core/snapshot/export-jobs/", HTTP_HOST="admin.archivebox.localhost:5797", **headers)
+    assert first_status["id"] not in {item["id"] for item in history.json()["jobs"]}
+finally:
+    first_file.parent.unlink()
+    original.rename(first_file.parent)
 # Public jobs use the same worker and become unavailable after visibility changes.
 response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"query": query}), content_type="application/json")
 assert response.status_code == 202, response.content
@@ -814,6 +829,9 @@ def test_native_static_zip_keeps_all_snapshots_outputs_and_portable_details(save
             assert "/admin/" not in details
             assert f"{relative}/index.jsonl" in archive.namelist()
             metadata = json.loads(archive.read(f"{relative}/index.jsonl"))
+            assert metadata == next(record for record in records if record["id"] == str(snapshot.pk))
+            assert metadata["output_dir"] == metadata["link_dir"] == relative
+            assert metadata["archive_url"] == f"./{relative}/index.html"
             assert "config" not in metadata and "notes" not in metadata
             assert b"private-config-value" not in archive.read(f"{relative}/index.jsonl")
             assert "private-note-value" not in details
