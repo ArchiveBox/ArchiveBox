@@ -140,10 +140,9 @@ def test_bandwidth_disk_history_without_processes(admin_client, crawl, cached_ab
     data = history("disk")
     job = data["crawls"][str(crawl.pk)]
     totals = history("transfers")
-    saved = sum(sum(row["downloads"].values()) for row in captures.values_list("output_json", flat=True))
-    assert saved > 0
-    assert totals["plugins"]["wget"]["bandwidth"] == totals["crawls"][str(crawl.pk)]["bandwidth"] == saved
-    assert sum(event["bytes"] for event in totals["events"].values()) == saved
+    assert totals["plugins"]["wget"]["bandwidth"] == totals["crawls"][str(crawl.pk)]["bandwidth"] == size
+    assert sum(event["bytes"] for event in totals["events"].values()) == size
+    assert sum(row["bandwidth"] for row in totals["sites"].values()) == size
     assert job["disk"] == history("plugins")["plugins"]["wget"]["disk"] == size
     assert job["snapshots"] == 2
     assert sum(row["disk"] for row in data["events"].values()) == size

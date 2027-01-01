@@ -1,6 +1,6 @@
 """ArchiveBox data and request operations supplied to plugin web integrations."""
 
-from datetime import UTC, timedelta
+from datetime import timedelta
 from django.db.models import CharField, Count, Max, Min, Q, Sum
 from django.http import HttpResponse
 import json
@@ -916,63 +916,58 @@ class ArchiveBoxHost:
             )
         }
 
-    def archive_result_sizes(self, request, since, source, plugin=""):
+    def archive_result_sizes(self, request, since, source, plugins=()):
         """Group before reading labels so a snapshot's URL never repeats for each hook."""
         from itertools import batched
-        from django.db.models.functions import Cast, Substr, TruncMinute
-        from archivebox.core.domain_grouping import domain_label_from_key, group_host
+        from django.db.models.functions import Cast, Substr
+        from archivebox.core.domain_grouping import domain_label_from_key
         from archivebox.core.models import ArchiveResult, Snapshot
         from archivebox.machine.models import Process
-        from archivebox.plugins.discovery import plugin_modules
 
         require_superuser(request)
         results = ArchiveResult.objects.order_by()
         if since:
             results = results.filter(start_ts__gt=since)
         if source == "transfers":
-            # The hook has already summed completed responses by hostname.
-            # Restrict JSON lookups to reporting hooks, including retained
-            # results whose process and original logs have been deleted.
-            reports = results.filter(plugin__in=plugin_modules("downloads"), output_json__has_key="downloads")
-            fields = ("start_ts", "snapshot__crawl_id", "snapshot__crawl__label", "snapshot_id", Substr("snapshot__url", 1, 256))
-            rows = reports.values_list(*fields, "plugin", "output_json__downloads")
-            for start, crawl, label, pk, url, name, amounts in rows:
-                if isinstance(amounts, dict):
-                    stamp = start.timestamp() if start else 0
-                    for host, size in amounts.items():
-                        if isinstance(size, int) and size >= 0 and host:
-                            yield stamp, str(crawl), label, str(pk), url, name, group_host(host)[0], size
-            return
-
-        results = results.filter(Q(output_size__gt=0) | Q(process_id__isnull=False))
-        if plugin:
-            ids = results.filter(plugin=plugin).values("snapshot_id").distinct()[:20]
+            results = results.filter(plugin__in=plugins, output_size__gt=0)
+            aggregates = {name: Sum("output_size", filter=Q(plugin=name)) for name in plugins}
+        elif source == "starts":
+            results = results.filter(process_id__isnull=False, start_ts__isnull=False)
+            aggregates = dict(hits=Count("pk"), pid=Min(Cast("process_id", CharField())))
+        else:
+            results = results.filter(Q(output_size__gt=0) | Q(process_id__isnull=False))
+            aggregates = dict(size=Sum("output_size"), hits=Count("process_id", filter=Q(start_ts__isnull=False)))
+        if source == "links":
+            ids = results.filter(plugin__in=plugins).values("snapshot_id").distinct()[:20]
             yield from Snapshot.objects.filter(pk__in=ids).order_by().values_list(Cast("pk", CharField()), Substr("url", 1, 256))
             return
         if source == "plugins":
             yield from results.values_list("plugin").annotate(Sum("output_size"), snaps=Count("snapshot_id", distinct=True))
             return
 
-        # Resolve a representative IP per snapshot-minute instead of
-        # joining millions of results to their processes. Batching bounds
-        # SQLite parameters. Evaluate the grouped query normally because a
-        # server cursor biases PostgreSQL toward expensive index walks.
-        # The cache is shared across time zones. SQLite reads a
-        # fixed offset such as -0800 as 800 hours instead of eight.
-        groups = results.values_list("snapshot_id", TruncMinute("start_ts", tzinfo=UTC)).annotate(
-            Sum("output_size"),
-            hits=Count("process_id", filter=Q(start_ts__isnull=False)),
-            pid=Min(Cast("process_id", CharField())),
-        )
+        # Use one row per snapshot so the dashboard can sum each table
+        # without tracking snapshot IDs. The chart uses the first start,
+        # while admission uses actual hook times and IP addresses.
+        groups = results.values_list("snapshot_id").annotate(Min("start_ts"), **aggregates)
+        # Bound SQLite parameters without a PostgreSQL server cursor, which
+        # biases the planner toward an index walk for long date ranges.
         for rows in batched(groups, 8000):
-            pids = [UUID(pid) for *_, pid in rows if pid]
-            ips = dict(Process.objects.filter(pk__in=pids).order_by().values_list("pk", "iface__ip_public"))
-            snapshots = Snapshot.objects.filter(pk__in={r[0] for r in rows}).order_by()
+            snapshots = Snapshot.objects.filter(pk__in=[r[0] for r in rows]).order_by()
             fields = ("pk", "crawl_id", "reversed_domain", Substr("url", 1, 256), "crawl__label")
             meta = {pk: (str(c), domain_label_from_key(d), url, label) for pk, c, d, url, label in snapshots.values_list(*fields)}
-            for pk, minute, size, hits, pid in rows:
-                if pk in meta:
-                    yield str(pk), *meta[pk], minute.timestamp() if minute else 0, size, hits, ips.get(UUID(pid)) if pid else None
+            # Only the editor needs public IPs. One process per crawl in
+            # this batch avoids fetching a Process for every snapshot.
+            if source == "starts":
+                pids = {meta[pk][0]: UUID(pid) for pk, *_, pid in rows if pk in meta}
+                ips = dict(Process.objects.filter(pk__in=pids.values()).order_by().values_list("pk", "iface__ip_public"))
+            for pk, start, *values in rows:
+                if pk not in meta:
+                    continue
+                if source == "starts":
+                    values[1] = ips.get(pids[meta[pk][0]])
+                elif source == "transfers":
+                    values = [dict(zip(plugins, values, strict=True))]
+                yield str(pk), *meta[pk], start.timestamp() if start else 0, *values
 
     def storage_domain(self, request):
         from archivebox.storage.transfers import storage_domain
