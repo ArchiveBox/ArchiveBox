@@ -33,6 +33,10 @@ def test_version_reuses_validated_provider_cache(tmp_path, no_cache):
     assert first.returncode == 0, first.stdout + first.stderr
     assert "✅" in first.stdout
 
+    warm = run_archivebox_cmd(["version", "--binaries=git"], cwd=tmp_path, env={**env, "PYTHONPROFILEIMPORTTIME": "1"}, check=True)
+    assert "✅" in warm.stdout and "git" in warm.stdout
+    assert "abxpkg.binary_service" not in warm.stderr
+
     # Observe the real CLI and its resolver threads; no replacement providers or
     # timing thresholds. This distinguishes validated cache reads from a full
     # rehash even on a fast machine with a small git executable.
@@ -299,7 +303,12 @@ def test_version_includes_disabled_plugin_dependencies(tmp_path):
     init_result = run_archivebox_cmd(["init"], cwd=data_dir, env=env)
     assert init_result.returncode == 0, init_result.stderr
 
-    version_result = run_archivebox_cmd(["version"], cwd=data_dir, env=env)
+    # An empty provider library must not launch probes for disabled consumers.
+    # They still need rows so the operator can see why each was disabled.
+    version_result = run_archivebox_cmd(
+        ["version"], cwd=data_dir, env={**env, "ABXPKG_LIB_DIR": str(tmp_path / "lib"), "PYTHONPROFILEIMPORTTIME": "1"}
+    )
+    assert "abxpkg.binary_service" not in version_result.stderr
     output = version_result.stdout + version_result.stderr
 
     assert version_result.returncode == 0, output

@@ -5,7 +5,6 @@ __package__ = "archivebox.cli"
 import sys
 import os
 import json
-import asyncio
 import platform
 import re
 from pathlib import Path
@@ -228,9 +227,7 @@ def version(
     from archivebox.plugins.discovery import get_enabled_plugins, get_plugin_catalog
     from archivebox.search.backends import get_available_backends
     from abx_dl.config import ENV_PLACEHOLDER_RE, GlobalConfig, get_required_binary_requests
-    from abx_dl.dependencies import resolve_binary_requests
-    from abx_dl.orchestrator import create_bus
-    from abxpkg.binary_service import BinaryEvent, BinaryService
+    from abxpkg.config import _load_cached_request_projection
 
     plugins = get_plugin_catalog()
     enabled_plugin_names = set(get_enabled_plugins(config=config))
@@ -277,8 +274,13 @@ def version(
                 aliases.update((str(configured).lower(), Path(str(configured)).name.lower()))
         return aliases
 
-    declared_binary_specs: dict[str, dict[str, object]] = {}
-    binary_records_by_plugin: dict[str, list[dict[str, object]]] = {}
+    # A shared request still needs probing if any consumer is active.
+    # Disabled dependencies stay visible with their cached version, but a
+    # missing optional installation should not run a provider on every check.
+    disabled: dict[str, str] = {}
+    required: set[str] = set()
+    declared_binary_specs: dict[str, dict] = {}
+    binary_records_by_plugin: dict[str, list[str]] = {}
     for plugin_name, plugin in plugins.items():
         plugin_requested = not requested_names or plugin_name.lower() in requested_lower
         requirements = plugin.config.required_binaries
@@ -293,60 +295,86 @@ def version(
             derived_overrides=derived_config,
             run_output_dir=CONSTANTS.DATA_DIR,
         )
-        # Render the exact requests resolved below. Rehydrating all schemas for
-        # display doubled config work, and could describe different requests if
-        # a config file changed while dependency resolution was running.
-        binary_records_by_plugin[plugin_name] = binary_records
-        for binary_record in binary_records:
-            # Resolve through abxpkg, never the DB's last-known installation row.
-            # Its cache validates current paths, permissions, package fingerprints
-            # and runtime options. Forcing cold resolution here rehashed every
-            # large binary and reran every version subprocess on each diagnostic,
-            # even in an image that had already validated all of them at build.
-            # Keep an explicit full recheck for diagnosing a suspect installation.
-            binary_record["no_cache"] = no_cache
-            signature = json.dumps(binary_record, sort_keys=True, default=str)
-            declared_binary_specs.setdefault(signature, binary_record)
+        if not binary_records:
+            continue
+        if plugin_name not in enabled_plugin_names:
+            disabled[plugin_name] = (
+                ", ".join(
+                    f"{dependency.enabled_key}=False"
+                    for dependency in plugins.select([plugin_name]).values()
+                    if not config.get(dependency.enabled_key, True)
+                )
+                or "PLUGINS configuration"
+            )
+        elif plugin.config.search_scan and plugin_name not in available_search_plugins:
+            disabled[plugin_name] = "search backend configuration"
 
-    loaded_binaries: dict[str, BinaryEvent | None] = {}
-    if declared_binary_specs:
-        binary_bus = create_bus(name="ArchiveBoxVersionBinaryCheck")
-        BinaryService(binary_bus, auto_install=False, lib_dir=config.ABXPKG_LIB_DIR)
+        signatures: list[str] = []
+        binary_records_by_plugin[plugin_name] = signatures
+        for record in binary_records:
+            record["no_cache"] = no_cache
+            signature = json.dumps(record, sort_keys=True, default=str)
+            declared_binary_specs.setdefault(signature, record)
+            signatures.append(signature)
+            if plugin_name not in disabled or requested_names or no_cache:
+                required.add(signature)
 
-        async def resolve_declared_binaries() -> dict[str, BinaryEvent | None]:
+    # Use the same validated request projections as BinaryService. Only cold
+    # requests need the event bus, provider models and full execution env.
+    # Read the inherited environment once so all requests see the same PATH.
+    environment = dict(os.environ)
+    loaded_binaries: dict[str, tuple[str, str, str]] = {}
+    pending = {}
+    for signature, record in declared_binary_specs.items():
+        providers = record.get("binproviders", "env")
+        if not no_cache and not record.get("dry_run") and providers and providers != "*":
+            cached = _load_cached_request_projection(
+                record.get("lib_dir") or config.ABXPKG_LIB_DIR,
+                record,
+                [name.strip() for name in providers.split(",") if name.strip()],
+                base_env=record.get("base_env", environment),
+            )
+            if cached is not None:
+                metadata, _, abspath, _ = cached
+                loaded_binaries[signature] = (
+                    abspath,
+                    str(metadata.get("loaded_version") or "unknown"),
+                    str(metadata.get("resolved_provider_name") or metadata.get("provider_name") or "env"),
+                )
+                continue
+        if signature in required:
+            pending[signature] = record
+
+    if pending:
+        import asyncio
+        from abx_dl.dependencies import resolve_binary_requests
+        from abx_dl.orchestrator import create_bus
+        from abxpkg.binary_service import BinaryService
+
+        async def resolve_declared_binaries():
+            binary_bus = create_bus(name="ArchiveBoxVersionBinaryCheck")
+            BinaryService(binary_bus, auto_install=False, lib_dir=config.ABXPKG_LIB_DIR)
             try:
-                return await resolve_binary_requests(binary_bus, declared_binary_specs)
+                return await resolve_binary_requests(binary_bus, pending)
             finally:
                 await binary_bus.wait_until_idle()
                 await binary_bus.destroy(clear=False)
 
-        loaded_binaries = asyncio.run(resolve_declared_binaries())
+        for signature, loaded in asyncio.run(resolve_declared_binaries()).items():
+            if loaded is not None:
+                loaded_binaries[signature] = (loaded.abspath, str(loaded.version or "unknown"), str(loaded.binprovider or "env"))
 
     rows_by_binary: dict[str, dict] = {}
     any_rows = False
     any_available = False
     compact_paths = console.is_terminal
-    for plugin_name, plugin in plugins.items():
-        if plugin_name not in binary_records_by_plugin:
-            continue
-        plugin_enabled = plugin_name in enabled_plugin_names
-        disabled_by = ", ".join(
-            f"{dependency.enabled_key}=False"
-            for dependency in plugins.select([plugin_name]).values()
-            if not config.get(dependency.enabled_key, True)
-        )
-        if plugin_enabled and plugin.config.search_scan and plugin_name not in available_search_plugins:
-            # The scanner cannot run under this configuration; its binaries aren't required.
-            plugin_enabled = False
-            disabled_by = "search backend configuration"
-        binary_records = binary_records_by_plugin[plugin_name]
-        for binary_record in binary_records:
-            display_name = Path(str(binary_record["name"])).name
-            loaded = loaded_binaries[json.dumps(binary_record, sort_keys=True, default=str)]
-            abspath = loaded.abspath if loaded is not None else ""
-            version_str = str(loaded.version or "unknown") if loaded is not None else "unknown"
-            provider = str(loaded.binprovider or "env") if loaded is not None else "env"
-            valid = loaded is not None and Path(abspath).is_file()
+    for plugin_name, signatures in binary_records_by_plugin.items():
+        plugin_enabled = plugin_name not in disabled
+        disabled_by = disabled.get(plugin_name, "")
+        for signature in signatures:
+            display_name = Path(str(declared_binary_specs[signature]["name"])).name
+            abspath, version_str, provider = loaded_binaries.get(signature, ("", "", ""))
+            valid = bool(abspath) and Path(abspath).is_file()
 
             any_rows = True
             if valid:
@@ -370,7 +398,7 @@ def version(
                     seen_failures.add(display_name)
 
             if not plugin_enabled:
-                rendered_path = f"[grey53]disabled by {disabled_by or 'PLUGINS configuration'}[/grey53]"
+                rendered_path = f"[grey53]disabled by {disabled_by}[/grey53]"
 
             row = {
                 "plugin": plugin_name,
@@ -383,7 +411,7 @@ def version(
                 "enabled": plugin_enabled,
                 "valid": valid,
                 "plugins": [plugin_name],
-                "disabled_by": [disabled_by or "PLUGINS configuration"] if not plugin_enabled else [],
+                "disabled_by": [disabled_by] if not plugin_enabled else [],
             }
             existing = rows_by_binary.get(display_name)
             if existing is None:
