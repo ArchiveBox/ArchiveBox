@@ -21,3 +21,11 @@
 :is(#plugin-settings, #archivebox-setup-wizard, .storage) :is(.allauth-guides, .storage-guides) a:hover { background:light-dark(#f6f8fb, var(--base)); border-color:light-dark(#9aaaba, var(--muted)); }
 :is(.allauth-guides, .storage-guides) img { width:19px; height:19px; object-fit:contain; }
 @media (max-width:540px) { :is(.allauth-guides, .storage-guides) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+.config-presets .config-device { display: block; width: 32px; height: 30px; margin: 0 auto 6px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.config-window { display: block; width: 46px; height: 32px; margin: 0 auto 7px; border: 1px solid light-dark(#b5bac4, var(--muted, #c1c7d0)); border-radius: 5px; position: relative; box-shadow: 0 2px 4px #0000000a; }
+.config-window::before { content: ''; position: absolute; top: 6px; left: 5px; right: 5px; height: 1px; background: light-dark(#aeb4bf, var(--hint, #6b7280)); }
+.config-window::after { content: ''; position: absolute; top: 12px; left: 6px; width: 10px; height: 13px; border-radius: 2px; background: #8da4c44d; }
+.config-window-light { background: var(--body-bg, #fff); }
+.config-window-dark { background: #2e313b; border-color: #4b505d; }
+.config-window-auto { background: linear-gradient(90deg, var(--paper, #fff) 50%, #2e313b 50%); }

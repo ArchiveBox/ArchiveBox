@@ -14,7 +14,7 @@ def test_allauth_is_explicit_and_registration_is_closed():
 
 
 def test_cli_writes_allauth_keys_to_their_own_section(initialized_archive):
-    from django_abxconfig.configset import CaseConfigParser
+    from django_abx_config.configset import CaseConfigParser
     from archivebox.tests.conftest import run_archivebox_cmd
 
     result = run_archivebox_cmd(

@@ -47,7 +47,7 @@ def test_bandwidth_refills_from_another_site(crawl, algorithm, domain, scope, wi
     )
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": algorithm})
     try:
-        runner.load_run_state()
+        asyncio.run(runner.load())
         expected = {"*": {MINUTE: 2000}}
         expected.setdefault(target, {})[scope] = 1
         assert runner.base_config["BANDWIDTH_PER_DOMAIN"] == expected
@@ -81,12 +81,13 @@ def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached
     from archivebox.workers.runner import run_crawl
     from django.utils import timezone
 
-    # The deadline starts in Chrome. Leave it live through browser teardown
-    # and the first admin poll, even on a busy runner.
+    # Chrome starts the cooldown when the response arrives. Leave room for
+    # browser shutdown before Live Progress hides the expired deadline.
+    retry_after = 20
     httpserver.expect_request("/overloaded").respond_with_data(
         "Back later",
         status=status,
-        headers={"Retry-After": "20"},
+        headers={"Retry-After": str(retry_after)},
         content_type="text/html",
     )
     crawl.urls = httpserver.url_for("/overloaded")
@@ -105,7 +106,7 @@ def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached
     card = admin_client.get("/progress.json", query, HTTP_HOST=ADMIN_TEST_HOST).json()["active_crawls"][0]
     assert card["retry_at"] == card["rate_limited_until"] == int(row.retry_at.timestamp() * 1000)
     assert card["active_snapshots"][0]["retry_history"][0]["reason"].startswith(f"HTTP {status} ")
-    assert (row.retry_at - start).total_seconds() >= 20
+    assert (row.retry_at - start).total_seconds() >= retry_after + 2
     assert len([r for r, _ in httpserver.log if r.path == "/overloaded"]) == 1
 
     time.sleep(max(0, (row.retry_at - timezone.now()).total_seconds()))
@@ -119,6 +120,9 @@ def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached
 
 @pytest.mark.django_db
 def test_domain_rate_limits_editor(admin_client):
+    import json
+    from django.urls import reverse
+    from archivebox.machine.forms import MachineAdminForm
     from archivebox.machine.models import Machine
     from archivebox.tests.conftest import ADMIN_TEST_HOST, set_machine_config
 
@@ -144,6 +148,27 @@ def test_domain_rate_limits_editor(admin_client):
     }
     page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert b'for sqlite.org" value="120"' in page.content
+    machine = Machine.current()
+    settings = reverse("admin:machine_machine_change", args=[machine.pk])
+    page = admin_client.get(settings, HTTP_HOST=ADMIN_TEST_HOST)
+    assert b'id="bandwidth-ui"' in page.content
+    assert b'name="plugin_config__bandwidth__BANDWIDTH_PER_DOMAIN"' in page.content
+    editor = admin_client.get(url + "&embedded=1", HTTP_HOST=ADMIN_TEST_HOST)
+    assert b'id="domain-limits"' in editor.content and b'id="rules"' in editor.content
+    assert b"<form" not in editor.content and b"Save limits" not in editor.content
+    form = MachineAdminForm(instance=machine).initial
+    form.update(
+        config=json.dumps(machine.config),
+        stats=json.dumps(machine.stats),
+        settings_editor="1",
+        settings_changed="BANDWIDTH_PER_DOMAIN",
+        plugin_config__bandwidth__BANDWIDTH_PER_DOMAIN='{"sqlite.org":{"min:iface__ip_public":90}}',
+        _continue="1",
+    )
+    assert admin_client.post(settings, form, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
+    page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert b'for sqlite.org" value="90"' in page.content
+    assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 302
     data[MINUTE][1] = "-1"
     assert admin_client.post(url, data, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
     assert require(Machine.current().config)["BANDWIDTH_PER_DOMAIN"]["sqlite.org"][MINUTE] == 120
@@ -237,7 +262,7 @@ def test_admission_looks_past_full_window_of_limited_hosts(crawl, algorithm):
     other = Snapshot.objects.create(crawl=crawl, url="https://www.pythonanywhere.com/", retry_at=now)
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": algorithm})
     try:
-        runner.load_run_state()
+        asyncio.run(runner.load())
         assert runner.pending([], 1) == [rows[0].pk]
         assert runner.pending([rows[0].pk], 1) == [other.pk]
     finally:
@@ -345,7 +370,7 @@ def test_retry_after_only_blocks_responding_host(crawl, algorithm, cached_abxpkg
     sibling = Snapshot.objects.create(crawl=crawl, url="https://home.cern.ch/", retry_at=now)
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": algorithm})
     try:
-        runner.load_run_state()
+        asyncio.run(runner.load())
         assert runner.admit_snapshot
         # Wait for the background sample containing this response before
         # testing admission. Earlier batches can predate this crawl.

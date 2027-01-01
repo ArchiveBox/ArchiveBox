@@ -39,6 +39,8 @@
     scrollbar-width: thin;
     &.result-diagram { --steps: 6; }
     .admin-node { scroll-snap-align: center; }
+    .ab-item i:is(.started, .succeeded, .sealed) { background: #12a380; }
+    .ab-item i.failed { background: #ce4862; }
 }
 @media (width > 1000px) {
     #content .crawl-diagram {

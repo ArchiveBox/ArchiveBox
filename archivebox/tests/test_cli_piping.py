@@ -6,6 +6,7 @@ This file covers both:
 - subprocess integration for the supported records `archivebox run` consumes
 """
 
+import json
 import os
 import pty
 import sys
@@ -16,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from archivebox.core.models import Snapshot
-from archivebox.machine.models import Binary
+from archivebox.machine.models import Binary, Machine, Process
 from archivebox.tests.conftest import (
     assert_jsonl_only,
     create_test_url,
@@ -320,6 +321,54 @@ def test_archiveresult_list_stdout_pipes_into_run(initialized_archive):
     assert any(record.get("type") == "ArchiveResult" and record.get("id") == archiveresult["id"] for record in run_records)
 
 
+@pytest.mark.parametrize("with_id", [True, False])
+def test_binary_run_respects_worker_claim(initialized_archive, with_id):
+    from django.contrib.auth.models import User
+
+    with use_archivebox_db(initialized_archive):
+        User.objects.create_user("reader", is_staff=True)
+        binary = Binary.objects.create(machine=Machine.current(), name="python3", binproviders="env")
+        assert binary.claim_processing_lock(lock_seconds=600)
+        deadline = binary.retry_at
+        record = binary.to_json()
+        if not with_id:
+            del record["id"]
+
+    request = json.dumps(record) + "\n"
+    denied = run_archivebox_cmd(["run", "--user=reader"], cwd=initialized_archive, stdin=request)
+    assert denied.returncode == 1
+    assert "requires a superuser" in denied.stderr
+
+    result = run_archivebox_cmd(["run"], cwd=initialized_archive, stdin=request)
+    assert result.returncode == 0, result.stderr
+    assert parse_jsonl_output(result.stdout)[0]["id"] == str(binary.pk)
+    with use_archivebox_db(initialized_archive):
+        binary.refresh_from_db()
+        assert binary.retry_at == deadline
+        assert not Process.objects.filter(binary=binary, process_type=Process.TypeChoices.BINARY).exists()
+
+
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_binary_run_processes_unclaimed_request(initialized_archive, scheduled):
+    from django.utils import timezone
+
+    with use_archivebox_db(initialized_archive):
+        binary = Binary.objects.create(
+            machine=Machine.current(),
+            name="python3",
+            binproviders="env",
+            retry_at=timezone.now() if scheduled else None,
+        )
+        request = json.dumps(binary.to_json()) + "\n"
+    result = run_archivebox_cmd(["run"], cwd=initialized_archive, stdin=request)
+    assert result.returncode == 0, result.stderr
+    with use_archivebox_db(initialized_archive):
+        binary.refresh_from_db()
+        assert binary.status == Binary.StatusChoices.INSTALLED
+        assert binary.retry_at is None
+        assert Process.objects.get(binary=binary, process_type=Process.TypeChoices.BINARY).exit_code == 0
+
+
 def test_binary_create_stdout_pipes_into_run(initialized_archive):
     """`archivebox binary create | archivebox run` should queue the binary record for processing."""
     _cmd_result = run_archivebox_cmd(
@@ -351,6 +400,7 @@ def test_binary_create_stdout_pipes_into_run(initialized_archive):
 
     with use_archivebox_db(initialized_archive):
         status = Binary.objects.values_list("status", flat=True).get(pk=uuid.UUID(binary["id"]))
+        assert Process.objects.get(binary_id=binary["id"], process_type=Process.TypeChoices.BINARY).exit_code == 0
     assert status in {"queued", "installed"}
 
 

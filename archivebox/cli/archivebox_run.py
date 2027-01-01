@@ -50,6 +50,15 @@ from collections import defaultdict
 
 import rich_click as click
 
+from archivebox.cli import (
+    cli_action_record,
+    cli_can_create_record,
+    cli_queryset,
+    cli_user_is_restricted,
+    get_cli_user_pk,
+    require_cli_superuser,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -88,14 +97,12 @@ def process_stdin_records() -> int:
         TYPE_BINARYREQUEST,
         TYPE_BINARY,
     )
-    from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.core.models import Snapshot, ArchiveResult
     from archivebox.api.v1_core import _uuid_ref_query
     from archivebox.crawls.models import Crawl
     from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from archivebox.machine.models import Binary
-    from archivebox.workers.runner import run_crawl
-    from archivebox.services.binary_service import run_binary
+    from archivebox.workers.runner import run_crawl, run_due_binary
 
     records = list(read_stdin())
     is_tty = sys.stdout.isatty()
@@ -103,14 +110,13 @@ def process_stdin_records() -> int:
     if not records:
         return 0  # Nothing to process
 
-    created_by_id = get_or_create_system_user_pk()
+    created_by_id = get_cli_user_pk()
     queued_count = 0
     output_records = []
     full_crawl_ids: set[str] = set()
     snapshot_ids_by_crawl: dict[str, set[str]] = defaultdict(set)
-    plugin_names_by_crawl: dict[str, set[str]] = defaultdict(set)
-    run_all_plugins_for_crawl: set[str] = set()
-    binary_ids: list[str] = []
+    plugins_by_snapshot: dict[Snapshot, set[str]] = defaultdict(set)
+    binaries: list[Binary] = []
 
     for record in records:
         record_type = record.get("type", "")
@@ -121,11 +127,14 @@ def process_stdin_records() -> int:
                 if record_id:
                     # Existing crawl - re-queue
                     try:
-                        crawl = Crawl.objects.get(id=record_id)
+                        crawl = cli_action_record(Crawl, id=record_id)
                     except Crawl.DoesNotExist:
+                        if cli_user_is_restricted():
+                            continue
                         crawl = Crawl.from_json(record, overrides={"created_by_id": created_by_id})
                 else:
-                    # New crawl - create it
+                    if not cli_can_create_record(Crawl, record):
+                        continue
                     crawl = Crawl.from_json(record, overrides={"created_by_id": created_by_id})
 
                 if crawl:
@@ -134,7 +143,6 @@ def process_stdin_records() -> int:
                         retry_at=timezone.now(),
                     )
                     full_crawl_ids.add(str(crawl.id))
-                    run_all_plugins_for_crawl.add(str(crawl.id))
                     output_records.append(crawl.to_json())
                     queued_count += 1
 
@@ -142,20 +150,22 @@ def process_stdin_records() -> int:
                 if record_id:
                     # Existing snapshot - re-queue
                     try:
-                        snapshot = Snapshot.objects.get(id=record_id)
+                        snapshot = cli_action_record(Snapshot, id=record_id)
                     except Snapshot.DoesNotExist:
+                        if cli_user_is_restricted():
+                            continue
                         snapshot = Snapshot.from_json(record, overrides={"created_by_id": created_by_id})
                 else:
-                    # New snapshot - create it
+                    if not cli_can_create_record(Snapshot, record):
+                        continue
                     snapshot = Snapshot.from_json(record, overrides={"created_by_id": created_by_id})
 
                 if snapshot:
                     # A Snapshot requests the full capture. Clear the old seal
                     # time so the uploader can publish this attempt's rewrites.
-                    snapshot.archive(overwrite=True)
-                    crawl_id = str(snapshot.crawl_id)
-                    snapshot_ids_by_crawl[crawl_id].add(str(snapshot.id))
-                    run_all_plugins_for_crawl.add(crawl_id)
+                    if not snapshot.queue_for_extraction(overwrite=True):
+                        raise click.ClickException(f"Snapshot {snapshot.id} changed before it could be queued.")
+                    snapshot_ids_by_crawl[str(snapshot.crawl_id)].add(str(snapshot.id))
                     output_records.append(snapshot.to_json())
                     queued_count += 1
 
@@ -164,22 +174,21 @@ def process_stdin_records() -> int:
                 plugin_name = str(record.get("plugin") or "")
                 archiveresult = None
                 if not snapshot_id and record_id:
-                    archiveresult = ArchiveResult.objects.filter(_uuid_ref_query("id", str(record_id))).select_related("snapshot").first()
+                    archiveresult = (
+                        cli_queryset(ArchiveResult).filter(_uuid_ref_query("id", str(record_id))).select_related("snapshot").first()
+                    )
                     if archiveresult:
                         snapshot_id = str(archiveresult.snapshot_id)
                         plugin_name = plugin_name or archiveresult.plugin
-                snapshot = Snapshot.objects.filter(id=snapshot_id).first() if snapshot_id else None
+                snapshot = cli_action_record(Snapshot, id=snapshot_id) if snapshot_id else None
 
                 if snapshot:
-                    snapshot.queue_for_extraction()
-                    crawl_id = str(snapshot.crawl_id)
-                    snapshot_ids_by_crawl[crawl_id].add(str(snapshot.id))
-                    if plugin_name:
-                        plugin_names_by_crawl[crawl_id].add(str(plugin_name))
+                    plugins_by_snapshot[snapshot].add(plugin_name.strip())
                     output_records.append(archiveresult.to_json() if archiveresult else record)
                     queued_count += 1
 
             elif record_type in {TYPE_BINARYREQUEST, TYPE_BINARY}:
+                require_cli_superuser()
                 if record_id:
                     try:
                         binary = Binary.objects.get(id=record_id)
@@ -189,11 +198,7 @@ def process_stdin_records() -> int:
                     binary = Binary.from_json(record)
 
                 if binary:
-                    binary.retry_at = timezone.now()
-                    if binary.status != Binary.StatusChoices.INSTALLED:
-                        binary.status = Binary.StatusChoices.QUEUED
-                    binary.save()
-                    binary_ids.append(str(binary.id))
+                    binaries.append(binary)
                     output_records.append(binary.to_json())
                     queued_count += 1
 
@@ -201,9 +206,29 @@ def process_stdin_records() -> int:
                 # Unknown type - pass through
                 output_records.append(record)
 
+        except Snapshot.DoesNotExist:
+            continue
+        except click.ClickException:
+            raise
         except Exception as e:
             logger.exception("Error processing record: %s", e)
             continue
+
+    # A replacement worker needs the same plugins for each snapshot. Merge
+    # before scheduling so a full Snapshot wins in either input order.
+    for snapshot, plugins in plugins_by_snapshot.items():
+        crawl_id, snapshot_id = str(snapshot.crawl_id), str(snapshot.id)
+        if snapshot_id in snapshot_ids_by_crawl.get(crawl_id, ()):
+            continue
+        # An unnamed result alone requests the configured capture.
+        plugins.discard("")
+        try:
+            queued = snapshot.schedule_plugin_run(plugins) if plugins else snapshot.queue_for_extraction(overwrite=True)
+        except (Snapshot.DoesNotExist, RuntimeError) as error:
+            raise click.ClickException(f"Could not queue snapshot {snapshot_id}: {error}") from error
+        if not queued:
+            raise click.ClickException(f"Snapshot {snapshot_id} changed before it could be queued.")
+        snapshot_ids_by_crawl[crawl_id].add(snapshot_id)
 
     # Output all processed records (for chaining)
     if not is_tty:
@@ -216,8 +241,8 @@ def process_stdin_records() -> int:
 
     logger.info("Processing %s records...", queued_count)
 
-    for binary_id in binary_ids:
-        run_binary(binary_id)
+    for binary in binaries:
+        run_due_binary(binary, lock_seconds=60, explicit=True)
 
     from archivebox.crawls.affinity import matches_current_machine
 
@@ -238,7 +263,6 @@ def process_stdin_records() -> int:
                 run_crawl(
                     crawl_id,
                     snapshot_ids=None if crawl_id in full_crawl_ids else sorted(snapshot_ids_by_crawl[crawl_id]),
-                    selected_plugins=None if crawl_id in run_all_plugins_for_crawl else sorted(plugin_names_by_crawl[crawl_id]),
                 )
     return 0
 
@@ -262,7 +286,8 @@ def run_runner(
     from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
     from archivebox.machine.models import Machine, Process
     from archivebox.core.takeover_util import runner_gate, foreground_runner
-    from archivebox.core.recovery_util import is_postgres_disconnect, recover_orchestrator_state
+    from archivebox.core.recovery_util import recover_orchestrator_state
+    from django_supervisord_takeover.supervisord_util import is_postgres_disconnect
     from archivebox.workers.runner import run_pending_crawls
     from archivebox.crawls.locks import renew_queued_crawls
 
@@ -303,7 +328,7 @@ def run_runner(
         from archivebox.crawls.affinity import matches_current_machine
         from archivebox.crawls.locks import owned_crawl_ids
 
-        requested = Crawl.objects.filter(id=crawl_id, status__in=Crawl.RUNNABLE_STATES)
+        requested = cli_queryset(Crawl, "change").filter(id=crawl_id, status__in=Crawl.RUNNABLE_STATES)
         requested = requested.exclude(pk__in=owned_crawl_ids())
         now = timezone.now()
         # Local takeover cannot displace a process on another machine.
@@ -440,6 +465,21 @@ def main(
     """
     from django_supervisord_takeover.shutdown_util import foreground_parent_watchdog, foreground_shutdown_signals
 
+    if cli_user_is_restricted():
+        from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
+
+        # Check the target before claiming the global runner or doing recovery.
+        if binary_id or maintenance_only or daemon or (not snapshot_id and not crawl_id and (no_stdin or sys.stdin.isatty())):
+            require_cli_superuser()
+        try:
+            if snapshot_id and cli_action_record(Snapshot, pk=snapshot_id) is None:
+                return
+            if crawl_id and cli_action_record(Crawl, pk=crawl_id) is None:
+                return
+        except (Snapshot.DoesNotExist, Crawl.DoesNotExist) as error:
+            raise click.ClickException("Run target not found.") from error
+
     if daemon and not snapshot_id and not binary_id and not crawl_id:
         try:
             os.environ[RUNNER_DAEMON_ENV] = "1"
@@ -508,7 +548,7 @@ def run_snapshot_worker(snapshot_id: str, *, daemon: bool = False) -> int:
     try:
         with foreground_shutdown_signals(), foreground_parent_watchdog():
             for _ in range(10):
-                snapshot = Snapshot.objects.select_related("crawl").get(id=snapshot_id)
+                snapshot = cli_queryset(Snapshot, "change").select_related("crawl").get(id=snapshot_id)
                 if not matches_current_machine((snapshot.crawl.config or {}).get("CRAWL_AFFINITY")):
                     break
                 if snapshot.retry_at is None:
@@ -524,7 +564,7 @@ def run_snapshot_worker(snapshot_id: str, *, daemon: bool = False) -> int:
             if snapshot is not None:
                 snapshot.refresh_from_db()
             else:
-                snapshot = Snapshot.objects.filter(id=snapshot_id).first()
+                snapshot = cli_queryset(Snapshot, "change").filter(id=snapshot_id).first()
             if snapshot is not None and snapshot.status != Snapshot.StatusChoices.SEALED:
                 snapshot.update_and_requeue(retry_at=timezone.now())
         except Exception:

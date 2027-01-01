@@ -21,6 +21,8 @@ html[data-theme="dark"] {
     --archivebox-accent: #ef91a6;
     --abx-muted: var(--muted);
     --abx-accent: var(--blue);
+    --schedule-accent: var(--abx-accent);
+    --schedule-line: var(--abx-line);
     --abx-line: var(--line);
     --breadcrumbs-bg: var(--paper);
     --breadcrumbs-fg: var(--ink);
@@ -3039,26 +3041,6 @@ body.model-snapshot.change-list #changelist-form > .results {
     .model-snapshot.change-list #toolbar .search-mode-selector label span[aria-hidden="true"] {
         display: none;
     }
-}
-
-.model-snapshot.change-list #content #changelist #toolbar .search-input-wrap .search-input-addon label[for="searchbar"] {
-    position: static !important;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center !important;
-    width: 16px !important;
-    min-width: 16px !important;
-    height: 16px !important;
-    margin: 0 !important;
-    transform: none !important;
-    opacity: 0.72;
-    pointer-events: none;
-}
-
-.model-snapshot.change-list #content #changelist #toolbar .search-input-wrap .search-input-addon label[for="searchbar"] img {
-    display: block;
-    width: 16px;
-    height: 16px;
 }
 
 #toolbar .search-mode-select {

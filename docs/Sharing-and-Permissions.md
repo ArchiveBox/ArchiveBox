@@ -13,6 +13,14 @@ Only give **Staff status** to people you trust with the server. For example, sta
 
 ArchiveBox assumes **Superusers** already have root access to the machine. Run ArchiveBox itself as an [unprivileged user](https://archivebox.io/docs/dev/Security-Overview/#run-archivebox-as-an-unprivileged-user).
 
+## Local CLI access
+
+Collection commands run as unrestricted `system` by default. Pass `--user=USERNAME` to apply an active account’s permissions to a command. A superuser still has unrestricted access. The CLI includes public and unlisted snapshots, private snapshots the account can access, and direct and inherited shares. A visible snapshot can be read-only.
+
+For example, `archivebox list --user="$ARCHIVEBOX_USERNAME" 'tag:docs'` previews the account’s selection. Use the same option on subsequent commands. Writes skip visible rows without the required permission and report the count once on stderr. Hidden rows are excluded from that count.
+
+Anyone with shell access to the collection can omit the flag. Use the authenticated Web UI or REST API when you need to enforce an account’s permissions.
+
 ## Staff permissions
 
 In **Admin → Admin Users**, select a user and check **Staff status**. Under **User permissions**, select **View**, **Add**, **Edit** or **Delete** for each model. **All** selects or clears all four permissions for that model.

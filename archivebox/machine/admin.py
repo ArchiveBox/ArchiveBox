@@ -1,5 +1,6 @@
 __package__ = "archivebox.machine"
 
+from collections.abc import Sequence
 from typing import cast
 from django.contrib.auth.models import User
 from archivebox.core.models import ArchiveResult
@@ -76,108 +77,31 @@ class ProcessChangeList(machine_admin.ProcessChangeList):
         return filters
 
 
+def _process_fields[T](fields: Sequence[T], *, links_after: str = "machine_info") -> tuple[T | str, ...]:
+    # Anchor extra fields to named columns so changes to the shared process
+    # layout reach both the list and edit pages without copying either layout.
+    result: list[T | str] = []
+    for field in fields:
+        if field == "binary_info":
+            result.append("output_summary")
+        result.append(field)
+        if field == links_after:
+            result.extend(("archiveresult_link", "snapshot_link", "crawl_link"))
+        elif field == "stderr_display":
+            result.append("archiveresult_output_display")
+    return tuple(result)
+
+
 class ProcessAdmin(SuperuserAdminMixin, machine_admin.ProcessAdmin, BaseModelAdmin):
     change_form_template = BaseModelAdmin.change_form_template
     list_related = ("archiveresult__snapshot__crawl",)
     list_deferred = ("archiveresult__snapshot__crawl__urls", "archiveresult__snapshot__crawl__config")
     env_to_dotenv_text = staticmethod(env_to_dotenv_text)
-    list_display = (
-        "id",
-        "created_at",
-        "machine_info",
-        "archiveresult_link",
-        "snapshot_link",
-        "crawl_link",
-        "cmd_str",
-        "status_badge",
-        "duration_display",
-        "exit_code",
-        "pid",
-        "output_summary",
-        "binary_info",
-    )
-    sort_fields = (
-        "id",
-        "created_at",
-        "machine_info",
-        "archiveresult_link",
-        "snapshot_link",
-        "crawl_link",
-        "cmd_str",
-        "status_badge",
-        "duration_display",
-        "exit_code",
-        "pid",
-        "output_summary",
-        "binary_info",
-    )
-    readonly_fields = (
-        "created_at",
-        "modified_at",
-        "machine",
-        "machine_info",
-        "binary_link",
-        "iface_link",
-        "archiveresult_link",
-        "snapshot_link",
-        "crawl_link",
-        "cmd_display",
-        "env_display",
-        "stdout_display",
-        "stderr_display",
-        "archiveresult_output_display",
-        "timeout",
-        "pid",
-        "exit_code",
-        "url",
-        "started_at",
-        "ended_at",
-        "duration_display",
-    )
-
-    fieldsets = (
-        (
-            "Process Info",
-            {
-                "fields": ("machine_info", "archiveresult_link", "snapshot_link", "crawl_link", "status", "retry_at"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Execution",
-            {
-                "fields": ("binary_link", "iface_link", "pid", "exit_code", "url"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Command",
-            {
-                "fields": ("cmd_display", "pwd", "env_display", "timeout"),
-                "classes": ("card", "wide"),
-            },
-        ),
-        (
-            "Timing",
-            {
-                "fields": ("started_at", "ended_at", "duration_display"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Timestamps",
-            {
-                "fields": ("created_at", "modified_at"),
-                "classes": ("card",),
-            },
-        ),
-        (
-            "Output",
-            {
-                "fields": ("stdout_display", "stderr_display", "archiveresult_output_display"),
-                "classes": ("card", "wide", "collapse"),
-            },
-        ),
+    list_display = _process_fields(machine_admin.ProcessAdmin.list_display)
+    sort_fields = _process_fields(machine_admin.ProcessAdmin.sort_fields)
+    readonly_fields = _process_fields(machine_admin.ProcessAdmin.readonly_fields, links_after="iface_link")
+    fieldsets = tuple(
+        (title, {**options, "fields": _process_fields(options["fields"])}) for title, options in machine_admin.ProcessAdmin.fieldsets or ()
     )
 
     def get_changelist(self, request, **kwargs):

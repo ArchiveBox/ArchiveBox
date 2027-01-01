@@ -82,7 +82,7 @@ class KeyValueWidget(key_value.KeyValueWidget):
         # remain in render(); only public schema metadata is shared here.
         from archivebox.config.common import config_field_metadata, get_live_config_url
         from archivebox.plugins.forms import config_field_label
-        from django_abxconfig.forms import config_quantity_unit
+        from django_abx_config.forms import config_quantity_unit
 
         metadata = config_field_metadata()
         properties = {}

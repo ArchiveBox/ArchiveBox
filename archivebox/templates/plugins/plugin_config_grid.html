@@ -1,8 +1,8 @@
-{% extends 'django_abxconfig/plugin_config_grid.html' %}
+{% extends 'django_abx_config/plugin_config_grid.html' %}
 
 {% block preview %}
 {% include 'plugins/config_preview.html' %}
-{% if plugin.provider_key_panel %}<div class="plugin-settings-links"><a data-provider-keys-link href="{{ plugin.provider_key_panel }}">Edit LLM Provider API Keys →</a></div>{% endif %}
+{% if plugin.provider_key_panel %}<div class="plugin-settings-links"><a href="{{ plugin.provider_key_panel }}">Edit LLM Provider API Keys →</a></div>{% endif %}
 {% if plugin.name == "opencode_providers" %}
     {% url 'opencode-agent' as agent_url %}
     {% if agent_url %}<a class="button" href="{{ agent_url }}" target="_blank" rel="noopener noreferrer">Test the configuration <span aria-hidden="true">↗</span></a>{% endif %}

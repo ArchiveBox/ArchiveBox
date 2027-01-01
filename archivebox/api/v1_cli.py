@@ -16,6 +16,7 @@ from pydantic import Field, model_validator
 from archivebox.misc.util import ansi_to_html
 from archivebox.core.models import Folder, SnapshotQuerySet
 from archivebox.cli import cli_queryset
+from archivebox.cli.archivebox_snapshot import SnapshotFilterType
 
 
 # router for API that exposes archivebox cli subcommands as REST endpoints
@@ -25,7 +26,7 @@ router = Router(tags=["ArchiveBox CLI Sub-Commands"])
 # Schemas
 
 JSONType = list[Any] | dict[str, Any] | bool | int | str | None
-FILTER_PATTERNS_EXAMPLES = [["https://example.com"]]
+FILTER_PATTERNS_EXAMPLES = [["(site:python.org OR site:sqlite.org) AND ~url:csv"]]
 
 
 class CLICommandResponseSchema(Schema):
@@ -81,7 +82,15 @@ class SnapshotFilterCommandSchema(Schema):
     folder_id: UUID | None = None
     after: float | None = 0
     before: float | None = None
-    filter_patterns: list[str] | None = Field(default=None, examples=FILTER_PATTERNS_EXAMPLES)
+    filter_type: SnapshotFilterType | None = "query"
+    filter_patterns: list[str] | None = Field(
+        default=None,
+        examples=FILTER_PATTERNS_EXAMPLES,
+        description=(
+            "The default UI query joins these strings with spaces. Adjacent terms use AND. "
+            "Other filter types match any supplied pattern. Choose exact for literal URLs."
+        ),
+    )
     status: str | None = None
     url__icontains: str | None = None
     url__istartswith: str | None = None
@@ -89,11 +98,10 @@ class SnapshotFilterCommandSchema(Schema):
     crawl_id: str | None = None
     limit: int | None = None
     sort: str | None = None
-    search: str | None = None
+    search: str | None = Field(default=None, description="Optional search mode override, e.g. meta, url or contents.")
 
 
 class UpdateCommandSchema(SnapshotFilterCommandSchema):
-    filter_type: str | None = "substring"
     resume: str | None = None
     batch_size: int = 100
     continuous: bool = False
@@ -119,7 +127,6 @@ class ScheduleCommandSchema(Schema):
 
 
 class ListCommandSchema(SnapshotFilterCommandSchema):
-    filter_type: str | None = "substring"
     as_json: bool = True
     as_html: bool = False
     as_csv: str | None = "timestamp,url"
@@ -127,14 +134,13 @@ class ListCommandSchema(SnapshotFilterCommandSchema):
 
 
 class RemoveCommandSchema(SnapshotFilterCommandSchema):
-    filter_type: str = "exact"
     timeout: float = 60.0
 
 
-def snapshot_filter_kwargs(args: SnapshotFilterCommandSchema, *, default_filter_type: str) -> dict[str, Any]:
+def snapshot_filter_kwargs(args: SnapshotFilterCommandSchema) -> dict[str, Any]:
     kwargs = args.dict()
     kwargs["filter_patterns"] = kwargs.get("filter_patterns") or []
-    kwargs["filter_type"] = kwargs.get("filter_type") or default_filter_type
+    kwargs["filter_type"] = args.filter_type or "query"
     return kwargs
 
 
@@ -210,6 +216,7 @@ def cli_add(request: HttpRequest, args: AddCommandSchema):
 
 @router.post("/update", response=CLICommandResponseSchema, summary="archivebox update [args] [filter_patterns]")
 def cli_update(request: HttpRequest, args: UpdateCommandSchema):
+    """Apply an ArchiveBox query to snapshots the authenticated user can update. Set migrate_only to avoid recapturing."""
     from archivebox.cli.archivebox_update import _build_filtered_snapshots_queryset, update
     from archivebox.core.snapshot_status import normalize_snapshot_status
 
@@ -218,7 +225,7 @@ def cli_update(request: HttpRequest, args: UpdateCommandSchema):
     except ValueError as err:
         raise HttpError(400, str(err)) from err
 
-    update_kwargs = snapshot_filter_kwargs(args, default_filter_type="substring")
+    update_kwargs = snapshot_filter_kwargs(args)
     update_kwargs["user"] = request.user
     update_kwargs["status"] = status
     update_kwargs["stop_daemon_stack"] = False
@@ -228,9 +235,11 @@ def cli_update(request: HttpRequest, args: UpdateCommandSchema):
     )
     matched_snapshot_ids = []
     if is_filtered_update:
-        matched_snapshot_ids = [
-            str(snapshot_id) for snapshot_id in _build_filtered_snapshots_queryset(**update_kwargs).values_list("id", flat=True)
-        ]
+        try:
+            snapshots = _build_filtered_snapshots_queryset(**update_kwargs)
+        except ValueError as err:
+            raise HttpError(400, str(err)) from err
+        matched_snapshot_ids = [str(snapshot_id) for snapshot_id in snapshots.values_list("id", flat=True)]
 
     update(**update_kwargs)
     stdout = request.__dict__.get("stdout")
@@ -293,9 +302,10 @@ def cli_schedule(request: HttpRequest, args: ScheduleCommandSchema):
 
 @router.post("/search", response=CLICommandResponseSchema, summary="archivebox search [args] [filter_patterns]")
 def cli_search(request: HttpRequest, args: ListCommandSchema):
+    """Preview an ArchiveBox query. Send the expression as one string in filter_patterns. Access follows the authenticated user."""
     from archivebox.cli.archivebox_snapshot import build_snapshot_queryset
 
-    search_kwargs = snapshot_filter_kwargs(args, default_filter_type="substring")
+    search_kwargs = snapshot_filter_kwargs(args)
     as_json = search_kwargs.pop("as_json")
     as_html = search_kwargs.pop("as_html")
     as_csv = search_kwargs.pop("as_csv")
@@ -337,10 +347,11 @@ def cli_search(request: HttpRequest, args: ListCommandSchema):
 
 @router.post("/remove", response=CLICommandResponseSchema, summary="archivebox remove [args] [filter_patterns]")
 def cli_remove(request: HttpRequest, args: RemoveCommandSchema):
+    """Delete matching snapshots immediately. Preview with POST /api/v1/cli/search first. Use filter_type=exact for literal URLs."""
     from archivebox.cli.archivebox_remove import remove
     from archivebox.core.models import Snapshot
 
-    remove_kwargs = snapshot_filter_kwargs(args, default_filter_type="exact")
+    remove_kwargs = snapshot_filter_kwargs(args)
     timeout_arg = remove_kwargs.pop("timeout")
     timeout = min(float(timeout_arg if timeout_arg is not None else 60.0), 60.0)
     try:
@@ -350,6 +361,8 @@ def cli_remove(request: HttpRequest, args: RemoveCommandSchema):
     except ValueError as err:
         raise HttpError(400, str(err)) from err
 
+    if getattr(snapshots_to_remove, "search_partial", False):
+        raise HttpError(400, "Search incomplete. No snapshots removed.")
     result = remove(
         yes=True,  # no way to interactively ask for confirmation via API, so we force yes
         snapshots=snapshots_to_remove,

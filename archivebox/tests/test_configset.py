@@ -450,12 +450,16 @@ def test_configset_rollback_refuses_to_drop_saved_history(initialized_archive):
         assert Process.objects.get(pk=hook.pk).env == {"TITLE_TIMEOUT": "42", "TIMEOUT": "60"}
 
 
+@pytest.mark.django_db(transaction=True)
 def test_paused_crawl_does_not_record_unused_config(crawl):
-    from archivebox.workers.runner import CrawlRunner
+    from archivebox.workers.runner import run_crawl
 
     crawl.status = crawl.StatusChoices.PAUSED
     crawl.save(update_fields=["status"])
-    assert CrawlRunner(crawl).load_run_state() == []
+    run_crawl(str(crawl.pk), show_progress=False)
+    crawl.refresh_from_db()
+    assert crawl.status == crawl.StatusChoices.PAUSED
+    assert not crawl.snapshot_set.exists()
     assert not ConfigSet.objects.exists()
 
 

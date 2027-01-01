@@ -12,7 +12,7 @@
   {% if fieldset.name == "Binary Info" %}{% include "django_admin_change_form/fieldset_icon.html" with name="Package" %}
   {% elif fieldset.name == "Snapshot" %}{% include "django_admin_change_form/fieldset_icon.html" with name="URLs" %}
   {% elif fieldset.name == "Persona" %}{% include "django_admin_change_form/fieldset_icon.html" with name="User" %}
-  {% elif fieldset.name == "Browser state" or fieldset.name == "Browser Import" %}{% include "django_admin_change_form/fieldset_icon.html" with name="Browser" %}
+  {% elif fieldset.name == "Browser state" or fieldset.name == "Browser Import" %}<svg class="admin-action-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.1"/></svg>
   {% elif fieldset.name == "Archive Results" or fieldset.name == "Recent Snapshots" %}{% include "django_admin_change_form/fieldset_icon.html" with name="Checklist" %}
   {% else %}{{ block.super }}{% endif %}
 {% endblock %}

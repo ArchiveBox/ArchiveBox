@@ -2601,7 +2601,13 @@ for snapshot in Snapshot.objects.all():
     from sonic import IngestClient
 
     def update():
-        run_archivebox_cmd(["update", "--index-only", url], cwd=server.data_dir, env=server.env, check=True, timeout=120)
+        run_archivebox_cmd(
+            ["update", "--index-only", "--filter-type=exact", url],
+            cwd=server.data_dir,
+            env=server.env,
+            check=True,
+            timeout=120,
+        )
         after = dict(line.split() for line in _run_archivebox_manage_shell(peer, env, inspect).splitlines() if line.startswith("http"))
         assert before == after
 
@@ -2625,3 +2631,78 @@ for snapshot in Snapshot.objects.all():
     wait_for_search("preserving", contact, server.data_dir, server.env)
     assert len(search("preserving", environ=server.env)) == 1
     assert len(search("pomegranate", environ=server.env)) == 2
+
+
+def test_live_frame_transfer(pg_server, tmp_path):
+    env = pg_cli_env(pg_server, unique_dbname())
+    result = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=300)
+    assert result.returncode == 0, result.stderr
+    check = """
+import asyncio
+import hashlib
+import os
+from contextlib import suppress
+from pathlib import Path
+
+import psycopg
+from abx_dl.config import GlobalConfig, RuntimeConfig
+from abx_dl.models import Snapshot
+from abx_dl.orchestrator import create_bus
+from abx_dl.services.snapshot_service import SnapshotService
+from django.db import connection
+from uuid import uuid4
+
+from archivebox import tests
+from archivebox.plugins.discovery import get_plugin_catalog
+from archivebox.progressmonitor.frames import request_frame, serve_frames
+from archivebox.services.snapshot_preview import SnapshotPreview
+
+crawl, task = uuid4(), uuid4()
+frame = (Path(tests.__file__).parent / "fixtures/bablosoft-lazy-image/pic.jpg").read_bytes()
+assert len(frame) > 7800
+key = hashlib.sha256(os.path.abspath("archive").encode()).hexdigest()
+path = Path("chrome_screencast") / key / "latest.jpg"
+path.parent.mkdir(parents=True)
+path.write_bytes(frame)
+
+def receive():
+    try:
+        return request_frame(crawl, task, 0)
+    finally:
+        connection.close()
+
+async def exchange():
+    bus = create_bus(name="test_live_frame_transfer")
+    snapshot = Snapshot(id=task.hex, url="https://www.postgresql.org/docs/current/", crawl_id=crawl.hex)
+    service = SnapshotService(bus, url=snapshot.url, snapshot=snapshot, output_dir=Path("archive"),
+                              catalog=get_plugin_catalog(), config=RuntimeConfig(user=GlobalConfig(), derived={}))
+    listener = asyncio.create_task(serve_frames(crawl, {task.hex: SnapshotPreview(service)}, Path.cwd()))
+    try:
+        # LISTEN takes effect on commit. Wait for the subscribed
+        # connection before sending the first viewer request.
+        db = connection.settings_dict
+        async with await psycopg.AsyncConnection.connect(
+            dbname=db["NAME"], host=db["HOST"], port=db["PORT"], user=db["USER"], autocommit=True,
+        ) as observer:
+            while True:
+                row = await observer.execute(
+                    "SELECT 1 FROM pg_stat_activity WHERE query = %s AND state='idle'", (f'LISTEN "abx_frames_{crawl.hex}"',)
+                )
+                if await row.fetchone():
+                    break
+                if listener.done():
+                    await listener
+                    raise RuntimeError("Listener exited")
+        received = await asyncio.to_thread(receive)
+        assert received == frame
+    finally:
+        listener.cancel()
+        with suppress(asyncio.CancelledError):
+            await listener
+        service.close()
+        await bus.destroy()
+
+asyncio.run(asyncio.wait_for(exchange(), timeout=10))
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", check], cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr

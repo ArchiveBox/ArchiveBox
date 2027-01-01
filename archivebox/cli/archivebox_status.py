@@ -5,6 +5,8 @@ __package__ = "archivebox.cli"
 from pathlib import Path
 
 import rich_click as click
+
+from archivebox.cli import cli_queryset, cli_user_is_restricted
 from rich import print
 
 from archivebox.misc.util import enforce_types, docstring
@@ -27,6 +29,14 @@ def status(out_dir: Path = CONSTANTS.DATA_DIR) -> None:
     from django.db.models.functions import Coalesce
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.misc.checks import migration_notice
+
+    if cli_user_is_restricted():
+        # Filesystem totals, migration state and login history describe the
+        # entire collection and cannot be attributed to visible rows.
+        snapshots = cli_queryset(Snapshot)
+        click.echo(f"    > SQL Main Index: {snapshots.count()} links")
+        click.echo(f"    > Archive results: {cli_queryset(ArchiveResult).count()}")
+        return
 
     config = get_config()
     User = get_user_model()

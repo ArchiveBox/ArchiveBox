@@ -64,12 +64,6 @@ version = 2
 "bf36fb792ad39a09-1" = "illustration"
 "a1329054d2534da1-1" = "illustration"
 
-# skills/archivebox/SKILL.md
-"2695777473e3a217-2" = "run"
-"32aaffbac89e353c-2" = "run"
-"22db0fa36a0fc9f3-1" = "run"
-"4cd670c78bdfaee9-1" = "illustration"
-
 # docs/ArchiveBox-Architecture-Diagrams.md
 "8f729a017d821000-1" = "illustration"
 "a25b7310e07e52b7-1" = "illustration"
@@ -93,7 +87,7 @@ version = 2
 "0bae9e3131b106a0-1" = "illustration"
 "3a839ac7ff24b8a8-1" = "illustration"
 "1a6f74088e0d34a2-1" = "illustration"
-"01068968c6f253b7-1" = "illustration"
+"b235d1de0ed08ac1-1" = "illustration"
 "5090daa1775ef725-1" = "illustration"
 
 # docs/ArchiveBox-Query-Language.md
@@ -302,6 +296,7 @@ version = 2
 "4a08ffc142dc82c9-1" = "illustration"
 
 # docs/Usage.md
+"b03216c6fcd51a5f-1" = "run"
 "865eeba3c03d1e2d-1" = "run"
 "a336bc3a2b591f3b-1" = "run"
 "6611c2dee47b1092-1" = "illustration"
@@ -335,9 +330,6 @@ version = 2
 "32aaffbac89e353c-1" = "system"
 "a91635e812996fc5-1" = "collection"
 "2af9289bd35fe4f9-1" = "collection"
-"2695777473e3a217-2" = "project"
-"32aaffbac89e353c-2" = "system"
-"22db0fa36a0fc9f3-1" = "collection"
 "201988374bff6d14-1" = "collection"
 "e305c234db136566-1" = "collection"
 "798793d9d6b2e12e-1" = "collection"
@@ -383,6 +375,7 @@ version = 2
 "725a7a8c6f829ece-1" = "collection"
 "7658fabf90ed3c2e-1" = "collection"
 "0544d23307570dc3-1" = "collection"
+"b03216c6fcd51a5f-1" = "collection"
 "865eeba3c03d1e2d-1" = "collection"
 "a336bc3a2b591f3b-1" = "collection"
 "54ac31153db9d76d-1" = "collection"
@@ -408,9 +401,6 @@ version = 2
 "32aaffbac89e353c-1" = "ubuntu"
 "a91635e812996fc5-1" = "ubuntu"
 "2af9289bd35fe4f9-1" = "ubuntu"
-"2695777473e3a217-2" = "ubuntu"
-"32aaffbac89e353c-2" = "ubuntu"
-"22db0fa36a0fc9f3-1" = "ubuntu"
 "201988374bff6d14-1" = "ubuntu"
 "e305c234db136566-1" = "ubuntu"
 "798793d9d6b2e12e-1" = "ubuntu"
@@ -456,6 +446,7 @@ version = 2
 "725a7a8c6f829ece-1" = "ubuntu"
 "7658fabf90ed3c2e-1" = "ubuntu"
 "0544d23307570dc3-1" = "ubuntu"
+"b03216c6fcd51a5f-1" = "ubuntu"
 "865eeba3c03d1e2d-1" = "ubuntu"
 "a336bc3a2b591f3b-1" = "ubuntu"
 "54ac31153db9d76d-1" = "ubuntu"

@@ -819,6 +819,43 @@ def render_plugin_full_response(path: str, output_url: str, *, provider: str | N
     return None
 
 
+@lru_cache(maxsize=1)
+def snapshot_permissions() -> dict[str, set[str]]:
+    catalog = get_plugin_catalog()
+    catalogs = [catalog]
+    # User plugins replace the entire manifest. A local copy can tighten
+    # the built-in disclosure policy but cannot silently drop it.
+    if any(plugin.path.parent != BUILTIN_PLUGINS_DIR for plugin in catalog.values()):
+        catalogs.append(PluginCatalog.discover(plugins_dir=BUILTIN_PLUGINS_DIR, runtime="archivebox"))
+    restrictions: dict[str, set[str]] = {}
+    for source in catalogs:
+        for plugin in source.values():
+            if "snapshot_permissions" not in plugin.manifest:
+                continue
+            allowed = plugin.manifest["snapshot_permissions"]
+            if not isinstance(allowed, list) or not all(isinstance(item, str) and item for item in allowed):
+                raise ValueError(f"{plugin.name}: snapshot_permissions must be a list of permission names")
+            restrictions.setdefault(plugin.enabled_key, set(allowed)).intersection_update(allowed)
+    return restrictions
+
+
+def enable_requested_plugins(config: dict[str, Any], plugins: PluginCatalog) -> None:
+    # An explicit retry must still respect a worker's disabled plugins.
+    from archivebox.config.common import _environment_config
+
+    env = _environment_config()
+    for plugin in plugins.values():
+        if plugin.enabled_key not in env and plugin.enabled_key in plugin.config.properties:
+            config[plugin.enabled_key] = True
+
+
+def snapshot_attempt_timeout(plugins: PluginCatalog, config: dict[str, Any]) -> float:
+    # The hard ceiling the runner gives one complete capture attempt.
+    from abx_dl.orchestrator import compute_phase_timeout
+
+    return compute_phase_timeout(plugins.hooks("Snapshot"), config) + 120.0
+
+
 def get_enabled_plugins(config: ConfigLookup | None = None, **config_kwargs: Any) -> list[str]:
     """
     Get the list of enabled plugins based on config and available hooks.
@@ -956,6 +993,12 @@ def get_snapshot_file_views():
     return views
 
 
+def _strip_hook_order(plugin: str) -> str:
+    # Older results include the hook order before the plugin name.
+    prefix, separator, name = plugin.partition("_")
+    return name if separator and prefix.isdigit() else plugin
+
+
 # Use the catalog's validated paths and schemas for Django too. Rediscovery
 # would lose the collection's overrides and could load a different module.
 plugins = Plugins(
@@ -964,6 +1007,8 @@ plugins = Plugins(
     discover_plugin_configs(),
     aliases={alias: plugin.name for plugin in get_plugin_catalog().values() for alias in plugin.manifest.get("archive_result_aliases", [])},
     templates=DEFAULT_TEMPLATES,
+    icon_prefix="abx",
+    normalize_name=_strip_hook_order,
 )
 get_plugin_name = plugins.get_plugin_name
 plugin_module = plugins.plugin_module

@@ -438,7 +438,7 @@ def test_url_filter_on_rerun_does_not_reuse_previous_process(recursive_test_site
     if root.exists():
         root.rmdir()
     snapshot.refresh_from_db()
-    assert snapshot.archive(overwrite=True)
+    assert snapshot.queue_for_extraction(overwrite=True)
     crawl.refresh_from_db()
     asyncio.run(CrawlRunner(crawl, selected_plugins=plugins, show_progress=False).run())
     before = result.start_ts

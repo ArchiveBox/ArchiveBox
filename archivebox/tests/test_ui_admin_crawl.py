@@ -42,6 +42,8 @@ def test_crawl_config_links_and_save(admin_user, crawl, live_server, browser_run
         expect(section.locator("#plugin-settings")).to_be_visible()
         expect(section.locator(".plugin-config-meta summary").first).to_have_css("background-color", "rgba(0, 0, 0, 0)")
         expect(section.locator("#plugin-settings ~ .field-config .key-value-editor")).to_be_visible()
+        # Even a non-default limit already has its own control in Crawl Defaults.
+        expect(section.locator("#id_config_rows .key-value-row")).to_have_count(0)
         size = section.locator("#id_plugin_config__archivebox__SNAPSHOT_MAX_SIZE")
         expect(size).to_be_focused()
         size.locator("..").locator("select").select_option("MB")

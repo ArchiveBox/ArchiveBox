@@ -37,12 +37,35 @@ You can share a single archivebox data directory between Docker and non-Docker i
 
 For more examples see [README: Usage](https://github.com/ArchiveBox/ArchiveBox#%EF%B8%8F-cli-usage) and [Docker](https://github.com/ArchiveBox/ArchiveBox/wiki/Docker) pages.
 
+- [Filter snapshots](#filter-snapshots)
 - [Run ArchiveBox with configuration options](#run-archivebox-with-configuration-options)
 - [Import a single URL](#import-a-single-url)
 - [Import a list of URLs from a text file](#import-a-list-of-urls-from-a-text-file)
 - [Import list of links from browser history](#import-list-of-links-from-browser-history)
 
 ---
+
+### Filter snapshots
+
+`archivebox list`, `search`, `snapshot list`, `update` and `remove` use the [ArchiveBox query language](https://archivebox.io/docs/dev/ArchiveBox-Query-Language/) by default. Quote the expression so your shell preserves parentheses, spaces and `~`. Adjacent terms mean `AND`.
+
+Compare a query over two sites with a list of exact URLs.
+
+```bash
+archivebox list --csv=url '(site:python.org OR site:sqlite.org) AND ~url:csv'
+archivebox list --csv=url -f exact https://docs.python.org/3/library/json.html https://www.sqlite.org/lang.html
+```
+
+| Task | Command |
+| --- | --- |
+| Show URLs visible to an account | `archivebox search --user="$ARCHIVEBOX_USERNAME" --csv=url 'tag:docs'` |
+| Return the first ten matches sorted by URL | `archivebox snapshot list --sort=url --limit=10 'site:python.org'` |
+| Index the selected snapshots | `archivebox update --index-only '(site:python.org OR site:sqlite.org) AND ~url:csv'` |
+| Review matches before confirming deletion | `archivebox remove 'site:python.org AND tag:obsolete'` |
+
+If a script passes one or more literal URLs to `update` or `remove`, specify `-f exact` to match any of those URLs. A bare URL in a query can also match text on another page. To keep the previous `snapshot list` URL substring behavior, pass `-f substring`. The full set of `-f` / `--filter-type` choices is `query`, `exact`, `substring`, `regex`, `domain`, `tag` and `timestamp`.
+
+Local collection commands default to `--user=system`, which has unrestricted access. Set `ARCHIVEBOX_USERNAME` in the example above to an existing account. Each command in a pipeline needs its own `--user` option. Sorting and limits apply to visible rows first. Write commands skip rows the account cannot change or delete and print one warning with the skipped count on stderr. See [Sharing and Permissions](https://archivebox.io/docs/dev/Sharing-and-Permissions/).
 
 ### Run ArchiveBox with configuration options
 

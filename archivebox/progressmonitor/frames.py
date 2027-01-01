@@ -17,7 +17,7 @@ from django.db import connection
 
 def _cipher():
     # PostgreSQL notifications can be observed by other database clients.
-    # Both ends already share the collection secret. Keep private captures
+    # Both ends already share the Django secret. Keep private captures
     # authenticated and encrypted even in transit between trusted nodes.
     key = hashlib.sha256(f"archivebox.screencast:{settings.SECRET_KEY}".encode()).digest()
     return Fernet(base64.urlsafe_b64encode(key))
@@ -49,15 +49,51 @@ async def serve_frames(crawl_id, previews, tmp_dir):
         for filename in filenames:
             paths.setdefault(filename, (plugin, f"{plugin}/{filename}"))
 
+    async def read_frame(snapshot_id, source):
+        data = b""
+        preview = previews.get(snapshot_id)
+        # Resolve only the runner's own active snapshot, never an
+        # output path supplied by the requesting web process.
+        if preview and source == "cover":
+            # SnapshotPreview has already decoded and re-encoded
+            # this image. Never accept a file name from the viewer.
+            if preview.image.startswith("data:image/jpeg;base64,"):
+                data = base64.b64decode(preview.image.partition(",")[2])
+        elif preview and source in paths and paths[source][0] in icons:
+            # Use the same contained-file checks as snapshot cards.
+            # The admin has already checked the output manifest.
+            from abx_plugins.plugins.base.filesystem import resolve_contained_file
+
+            def read_icon():
+                with resolve_contained_file(preview.root, paths[source][1]) as (path, _), path.open("rb") as icon:
+                    return icon.read(512 * 1024 + 1)
+
+            data = await asyncio.to_thread(read_icon)
+        elif preview and source in paths:
+            # The worker may be the only node with the saved image
+            # until upload finishes. Resize off the capture loop.
+            from archivebox.misc.serve_static import screenshot_thumbnail
+
+            thumbnail = await asyncio.to_thread(screenshot_thumbnail, None, paths[source][1], preview.root)
+            if thumbnail is not None:
+                data = thumbnail.content
+        elif preview:
+            key = hashlib.sha256(os.path.abspath(preview.root).encode()).hexdigest()
+            frame = tmp_dir / "chrome_screencast" / key / "latest.jpg"
+            with frame.open("rb") as image:
+                if os.fstat(image.fileno()).st_mtime >= float(source):
+                    data = image.read(512 * 1024 + 1)
+        return data
+
     params = connection.settings_dict
     cipher = _cipher()
     try:
         async with await psycopg.AsyncConnection.connect(
             dbname=params["NAME"],
-            user=params["USER"],
+            user=params["USER"] or None,
             password=params["PASSWORD"] or None,
-            host=params["HOST"],
-            port=params["PORT"],
+            host=params["HOST"] or None,
+            port=params["PORT"] or None,
             autocommit=True,
             connect_timeout=3,
         ) as db:
@@ -76,42 +112,11 @@ async def serve_frames(crawl_id, previews, tmp_dir):
                     nonce, snapshot_id, source = request.decode().split(":")
                 except (ValueError, InvalidToken):
                     continue
-                # A running hook may not have a JPEG yet. Reply immediately
+                # A running task may not have a JPEG yet. Reply immediately
                 # so the viewer can try another tab without a peer timeout.
                 data = b""
                 try:
-                    preview = previews.get(snapshot_id)
-                    # Resolve only the runner's own active snapshot, never an
-                    # output path supplied by the requesting web process.
-                    if preview and source == "cover":
-                        # SnapshotPreview has already decoded and re-encoded
-                        # this image. Never accept a file name from the viewer.
-                        if preview.image.startswith("data:image/jpeg;base64,"):
-                            data = base64.b64decode(preview.image.partition(",")[2])
-                    elif preview and source in paths and paths[source][0] in icons:
-                        # Use the same contained-file checks as snapshot cards.
-                        # The admin has already checked the output manifest.
-                        from abx_plugins.plugins.base.filesystem import resolve_contained_file
-
-                        def read_icon():
-                            with resolve_contained_file(preview.root, paths[source][1]) as (path, _), path.open("rb") as icon:
-                                return icon.read(512 * 1024 + 1)
-
-                        data = await asyncio.to_thread(read_icon)
-                    elif preview and source in paths:
-                        # The worker may be the only node with the saved image
-                        # until upload finishes. Resize off the capture loop.
-                        from archivebox.misc.serve_static import screenshot_thumbnail
-
-                        thumbnail = await asyncio.to_thread(screenshot_thumbnail, None, paths[source][1], preview.root)
-                        if thumbnail is not None:
-                            data = thumbnail.content
-                    elif preview:
-                        key = hashlib.sha256(os.path.abspath(preview.root).encode()).hexdigest()
-                        frame = tmp_dir / "chrome_screencast" / key / "latest.jpg"
-                        with frame.open("rb") as image:
-                            if os.fstat(image.fileno()).st_mtime >= float(source):
-                                data = image.read(512 * 1024 + 1)
+                    data = await read_frame(snapshot_id, source)
                 except (OSError, ValueError):
                     pass
                 if len(data) > 512 * 1024:
@@ -129,12 +134,14 @@ async def serve_frames(crawl_id, previews, tmp_dir):
 
 def request_frame(crawl_id, snapshot_id, source: float | str):
     """Request a frame since a timestamp or a saved preview by filename."""
+    from psycopg import sql
+
     cipher = _cipher()
     nonce = uuid4().hex
     channel = f"abx_reply_{nonce}"
     request = cipher.encrypt(f"{nonce}:{snapshot_id.hex}:{source}".encode()).decode()
     with connection.cursor() as cursor:
-        cursor.execute(f"LISTEN {channel}")
+        cursor.execute(sql.SQL("LISTEN {}").format(sql.Identifier(channel)))
         try:
             cursor.execute("SELECT pg_notify(%s, %s)", [f"abx_frames_{crawl_id.hex}", request])
             deadline = time.monotonic() + 0.5
@@ -159,5 +166,5 @@ def request_frame(crawl_id, snapshot_id, source: float | str):
                         break
         finally:
             if not connection.connection.closed:
-                cursor.execute(f"UNLISTEN {channel}")
+                cursor.execute(sql.SQL("UNLISTEN {}").format(sql.Identifier(channel)))
     return None

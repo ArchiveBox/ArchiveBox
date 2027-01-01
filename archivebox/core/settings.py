@@ -87,6 +87,7 @@ INSTALLED_APPS = [
     # here starts Twisted even in the Uvicorn server, CLI and capture workers.
     "archivebox.workers",
     "django_migration_live_progress",
+    "django_live_progress",
     "django_machine_process",
     "django_admin_change_form",
     "django_abx_search.change_list",
@@ -95,7 +96,7 @@ INSTALLED_APPS = [
     "django_permission_grid",
     "django_tag_editor",
     "django_key_value_editor",
-    "django_abxconfig",
+    "django_abx_config",
     "django_url_rules",
     "django_abx_search",
     "django_folder_sidebar",
@@ -494,7 +495,7 @@ if _storage.get("remote"):
     STORAGES["archive_remote"] = _storage["remote"]
 
 try:
-    from django_abxconfig.configset import BaseConfigSet as _BaseConfigSet
+    from django_abx_config.configset import BaseConfigSet as _BaseConfigSet
 
     _persisted_keys = _BaseConfigSet.load_from_file(CONSTANTS.CONFIG_FILE)
     _secret_persisted = bool((_persisted_keys.get("SECRET_KEY") or "").strip())

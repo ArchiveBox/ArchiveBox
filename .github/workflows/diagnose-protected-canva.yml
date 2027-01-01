@@ -12,7 +12,12 @@ env:
   AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY_ARCHIVEBOX }}
 
 jobs:
+  django-packages:
+    if: github.ref == 'refs/heads/dev'
+    uses: ./.github/workflows/django-packages.yml
+
   capture:
+    needs: django-packages
     if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -49,6 +54,11 @@ jobs:
         with:
           version: "0.14.0"
           enable-cache: false
+
+      - name: Use this run's Django packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: django-packages-${{ github.sha }}
 
       - name: Install ArchiveBox and screenshot dependencies
         run: uv sync --no-cache --frozen

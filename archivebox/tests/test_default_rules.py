@@ -423,10 +423,12 @@ def test_discovery_rules_filter_children_and_can_be_disabled_individually(initia
     from textwrap import dedent
 
     script = dedent("""
+    import asyncio
     from django.contrib.auth import get_user_model
     from django.test import Client
     from archivebox.api.models import Rule
     from archivebox.crawls.models import Crawl
+    from archivebox.workers.runner import CrawlRunner
 
     user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
     client = Client()
@@ -448,13 +450,17 @@ def test_discovery_rules_filter_children_and_can_be_disabled_individually(initia
         "https://scholar.google.com/citations?user=qc6CJjYAAAAJ",
         "https://scholar.google.com/scholar?q=web+archiving",
     ]
-    from archivebox.workers.runner import CrawlRunner
 
     def start():
         crawl = Crawl.objects.create(urls=samples["GitHub-comparisons"], created_by=user, max_depth=1,
             config={"URL_DENYLIST": "archive.org", "DISCOVERED_URL_DENYLIST": "docs.archivebox.io",
                     "ONLY_NEW": False, "CRAWL_MAX_URLS": len(pages) + 1})
-        ids = CrawlRunner(crawl).load_run_state()
+        # Inspect the discovery rules while the parent still accepts new children.
+        runner = CrawlRunner(crawl)
+        try:
+            ids = asyncio.run(runner.load())
+        finally:
+            asyncio.run(runner.bus.destroy(clear=False))
         assert len(ids) == 1 and crawl.snapshot_set.get().url == crawl.urls
         assert not crawl.url_passes_filters("https://archive.org/", depth=1)
         assert not crawl.url_passes_filters("https://docs.archivebox.io/", depth=1)

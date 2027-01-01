@@ -31,6 +31,8 @@ def get_binary_url(name: str) -> str:
 
 plugin_admin = PluginAdmin(
     directories={"builtin": BUILTIN_PLUGINS_DIR, "user": USER_PLUGINS_DIR},
+    files_label="Hooks",
+    file_patterns=("on_*__*.sh", "on_*__*.py", "on_*__*.js"),
     docs_url=get_plugin_docs_url,
     source_url=get_plugin_hook_source_url,
     binary_url=get_binary_url,

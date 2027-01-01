@@ -2457,8 +2457,8 @@ def plugin_config_field(context, plugin, field):
 def snapshot_result_list(context, cl):
     from copy import copy
 
-    from django.contrib.admin.templatetags.admin_list import ResultList, result_list, results
-    from django.contrib.admin.utils import display_for_value
+    from django.contrib.admin.templatetags.admin_list import result_list
+    from django_abx_search.change_list.results import ResultRows, result_context
     from django.template.loader import get_template
 
     from archivebox.core.settings_stream import FIRST_SNAPSHOT_ROWS
@@ -2470,9 +2470,6 @@ def snapshot_result_list(context, cl):
         if cl.snapshot_page_key and sum(len(cell) for row in rows for cell in row) <= 1024 * 1024:
             save_snapshot_list(cl.snapshot_page_key, (cl.snapshot_page_ids, rows, cl.preserved_filters))
 
-    # The stock table consists entirely of HTML-producing admin methods.
-    # Django's generic lookup_field otherwise probes model metadata and raises
-    # FieldDoesNotExist for every cell. Bind the methods once for both chunks.
     # Mode comes from the template invoking this tag, never from the user's
     # login. Even an admin visiting /public/ gets the read-only columns.
     public = context.get("public", False)
@@ -2485,82 +2482,40 @@ def snapshot_result_list(context, cl):
         admin.request = context["request"]
         # The second stream chunk runs after the original context is popped.
         admin.public_context = context.new(context.flatten())
-        names = admin.public_list_display
-    else:
-        admin = cl.model_admin
-        names = tuple(cl.list_display)
-        if cl.formset or cl.is_popup or names not in (tuple(admin.list_display), ("action_checkbox", *admin.list_display)):
-            return result_list(cl)
-
-    # Django uses None to explicitly disable row links.
-    links = (admin.list_display_links if public else cl.list_display_links) or ()
-    columns = []
-    for name in names:
-        method = getattr(admin, name)
-        empty_value = getattr(method, "empty_value_display", admin.get_empty_value_display())
-        css = "action-checkbox" if name == "action_checkbox" else f"field-{name}"
-        if public and name == "preview_icon":
-            css += " snapshot-preview-cell"
-        columns.append((method, empty_value, css, name in links))
-
-    def render_rows(objects):
-        rows = []
-        for obj in objects:
-            row = ResultList(None)
-            for method, empty_value, css, link in columns:
-                value = display_for_value(method(obj), empty_value)
-                if link:
-                    if public:
-                        url = admin.get_snapshot_view_url(obj)
-                    else:
-                        url = cl.url_for_result(obj)
-                        if cl.preserved_filters:
-                            url += "?" + cl.preserved_filters
-                    row.append(format_html('<th class="{}"><a href="{}">{}</a></th>', css, url, value))
-                else:
-                    row.append(format_html('<td class="{}">{}</td>', css, value))
-            rows.append(row)
-        return rows
-
-    if public:
-        # Share the column descriptions and row partial. Only the admin has
-        # sortable headers, saved action selections and a rendered row cache.
+        table = ResultRows(
+            admin,
+            admin.public_list_display,
+            links=admin.list_display_links,
+            url_for_result=admin.get_snapshot_view_url,
+            classes={"preview_icon": "snapshot-preview-cell"},
+        )
         objects = cl["result_list"]
         data = {
             "public": True,
             "public_snapshot_count": context.get("public_snapshot_count"),
-            "result_headers": [
-                {"text": getattr(admin, name).short_description, "class_attrib": format_html(' class="column-{}"', name)} for name in names
-            ],
+            "result_headers": table.headers(),
         }
         if (defer := context.get("defer_snapshot_rows")) and len(objects) > FIRST_SNAPSHOT_ROWS:
             rest = objects[FIRST_SNAPSHOT_ROWS:]
             objects = objects[:FIRST_SNAPSHOT_ROWS]
             row_template = get_template("admin/change_list_results.html#snapshot_rows")
             data["snapshot_row_boundary"] = defer(
-                lambda: row_template.render({"public": True, "cl": {**cl, "result_list": rest}, "results": render_rows(rest)}),
+                lambda: row_template.render({"public": True, "cl": {**cl, "result_list": rest}, "results": table.render(rest)}),
             )
-        return {**data, "cl": cl, "results": render_rows(objects)}
+        return {**data, "cl": cl, "results": table.render(objects)}
 
-    # Keep Django's sort links and headers on every request.
-    empty = copy(cl)
-    empty.result_list = []
-    data = {**result_list(empty), "cl": cl}
+    admin = cl.model_admin
+    names = tuple(cl.list_display)
+    if cl.formset or cl.is_popup or names not in (tuple(admin.list_display), ("action_checkbox", *admin.list_display)):
+        return result_list(cl)
+    table = ResultRows(admin, names, links=cl.list_display_links, url_for_result=cl.url_for_result, preserved_filters=cl.preserved_filters)
     cached_rows = cl.snapshot_cached_rows
-    if cached_rows is not None:
-        # The date cell carries the return URL, including sidebar mode and
-        # sorting. Regenerate that one column when reusing a page across modes.
-        if cl.snapshot_cached_filters != cl.preserved_filters:
-            links = copy(cl)
-            links.list_display = cl.list_display_links
-            column = cl.list_display.index("created_at_display")
-            for row, link in zip(cached_rows, results(links), strict=True):
-                row[column] = link[0]
+    data = result_context(cl, cached_rows, cl.snapshot_cached_filters if cached_rows is not None else None)
 
     def buffered():
         rows = cached_rows
         if rows is None:
-            rows = render_rows(cl.result_list)
+            rows = table.render(cl.result_list)
             remember(rows)
         return {**data, "results": rows}
 
@@ -2597,10 +2552,10 @@ def snapshot_result_list(context, cl):
 
     # A hit still streams the first visible rows before the rest of the table.
     # Never extend the freshness window simply because a page was revisited.
-    head = cached_rows[:FIRST_SNAPSHOT_ROWS] if cached_rows is not None else render_rows(first.result_list)
+    head = cached_rows[:FIRST_SNAPSHOT_ROWS] if cached_rows is not None else table.render(first.result_list)
 
     def remaining_rows():
-        tail_rows = cached_rows[FIRST_SNAPSHOT_ROWS:] if cached_rows is not None else render_rows(rest.result_list)
+        tail_rows = cached_rows[FIRST_SNAPSHOT_ROWS:] if cached_rows is not None else table.render(rest.result_list)
         rendered = row_template.render({"cl": rest, "results": tail_rows})
         if cached_rows is None:
             remember(head + tail_rows)

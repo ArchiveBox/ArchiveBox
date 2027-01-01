@@ -3,13 +3,13 @@
 __package__ = "archivebox.cli"
 __command__ = "archivebox remove"
 
-from typing import cast, TYPE_CHECKING
 import time
 from pathlib import Path
 from collections.abc import Iterable
 
 import rich_click as click
 
+from django.core.exceptions import ValidationError
 from django.db.models import QuerySet
 
 from archivebox.config import CONSTANTS
@@ -23,16 +23,14 @@ from archivebox.misc.logging_util import (
     log_removal_finished,
     TimedProgress,
 )
-from archivebox.cli.archivebox_snapshot import snapshot_filter_options
-
-if TYPE_CHECKING:
-    from archivebox.core.models import SnapshotQuerySet
+from archivebox.cli import cli_action_queryset, cli_queryset
+from archivebox.cli.archivebox_snapshot import build_snapshot_queryset, snapshot_filter_options
 
 
 @enforce_types
 def remove(
     filter_patterns: Iterable[str] = (),
-    filter_type: str = "exact",
+    filter_type: str = "query",
     snapshots: QuerySet | None = None,
     after: float | None = None,
     before: float | None = None,
@@ -42,7 +40,7 @@ def remove(
     timeout: float | None = None,
     **kwargs,
 ) -> dict[str, object]:
-    """Remove the specified URLs from the archive"""
+    """Remove snapshots matching a query. Use -f exact for one or more literal URLs."""
 
     setup_django()
     check_data_folder()
@@ -63,21 +61,29 @@ def remove(
     timer = TimedProgress(360, prefix="      ")
     try:
         if snapshots is None:
-            snapshots = cast("SnapshotQuerySet", Snapshot.objects.order_by("-created_at")).search(**filter_kwargs)
+            try:
+                snapshots = build_snapshot_queryset(**filter_kwargs)
+            except (ValueError, ValidationError) as error:
+                raise click.UsageError(str(error)) from error
+            if getattr(snapshots, "search_partial", False):
+                raise click.ClickException("Search incomplete. No snapshots removed.")
         # Freeze the target set up-front so a concurrent daemon writing new
         # snapshots can't extend the deletion under us, and so the cursor isn't
         # held open across the per-row deletes below.
-        snapshot_pks = list(snapshots.values_list("pk", flat=True))
+        selected = cli_action_queryset(snapshots, "delete")
+        snapshot_pks = list(selected.values_list("pk", flat=True))
+        targets = cli_queryset(Snapshot, "delete").filter(pk__in=snapshot_pks)
     finally:
         timer.end()
 
-    if not snapshot_pks:
+    ctx = click.get_current_context(silent=True)
+    if not snapshot_pks and not (ctx and ctx.meta.get("archivebox.skipped")):
         log_removal_finished(0, 0)
         raise SystemExit(1)
 
-    if not yes:
-        log_list_finished(snapshots)
-        log_removal_started(snapshots, yes=False)
+    if snapshot_pks and not yes:
+        log_list_finished(targets)
+        log_removal_started(targets, yes=False)
 
     from archivebox.search.query import flush_search_index
 
@@ -86,7 +92,7 @@ def remove(
 
     # Search-index flush touches a separate backend, not the
     # main index.sqlite3 writer lock, so it's safe to do once up front.
-    flush_search_index(snapshots=snapshots)
+    flush_search_index(snapshots=targets)
 
     # Delete one snapshot at a time. Each ``.delete()`` is its own short
     # Django-atomic block, so the writer lock is released between rows and
@@ -102,11 +108,11 @@ def remove(
             timed_out = True
             timeout_error = f"Remove timed out after {timeout:g}s with {len(snapshot_pks) - index} snapshots remaining."
             break
-        deleted_count, _ = Snapshot.objects.filter(pk=pk).delete()
+        deleted_count, _ = cli_queryset(Snapshot, "delete").filter(pk=pk).delete()
         if deleted_count:
             deleted_snapshot_pks.append(pk)
 
-    all_snapshots = Snapshot.objects.all()
+    all_snapshots = cli_queryset(Snapshot)
     remaining_count = all_snapshots.count()
     deleted_snapshot_id_set = set(deleted_snapshot_pks)
     remaining_snapshot_pks = [snapshot_id for snapshot_id in snapshot_pks if snapshot_id not in deleted_snapshot_id_set]
@@ -124,14 +130,13 @@ def remove(
 
 
 @click.command()
-@click.option("--user", default="system", help="Username to record in deletion markers.")
 @click.option("--yes", is_flag=True, help="Remove links instantly without prompting to confirm")
 @click.option("--delete", is_flag=True, help="Compatibility no-op; archived content is deleted automatically")
 @click.option("--timeout", type=float, default=None, help="Maximum seconds to spend deleting snapshots")
-@snapshot_filter_options(default_filter_type="exact")
+@snapshot_filter_options
 @docstring(remove.__doc__)
-def main(user, **kwargs):
-    """Remove the specified URLs from the archive"""
+def main(**kwargs):
+    """Remove snapshots matching a query. Use -f exact for one or more literal URLs."""
     result = remove(**kwargs)
     if not result["success"]:
         raise SystemExit(124)

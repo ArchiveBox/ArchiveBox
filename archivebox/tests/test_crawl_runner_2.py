@@ -28,14 +28,16 @@ def test_pending_snapshots_keep_creation_order_when_timestamps_tie(crawl):
     # Both supported UUID7 generators preserve generation order, including
     # bulk submissions whose rows all have the same created_at timestamp.
     assert expected == sorted(expected)
-    runner = CrawlRunner(crawl)
-    try:
-        assert runner.load_run_state() == expected
-        # A subsequent interruption must not send that row behind its siblings.
-        Snapshot.objects.filter(id=snapshots[1].id).update(status="started")
-        assert runner.load_run_state() == expected
-    finally:
-        asyncio.run(runner.bus.destroy(clear=False))
+    # Restart with a fresh bus so each plugin subscribes only once. An
+    # interrupted snapshot must retain its place ahead of its siblings.
+    for interrupted in (False, True):
+        if interrupted:
+            Snapshot.objects.filter(id=snapshots[1].id).update(status="started")
+        runner = CrawlRunner(crawl)
+        try:
+            assert asyncio.run(runner.load()) == expected
+        finally:
+            asyncio.run(runner.bus.destroy(clear=False))
 
 
 @pytest.mark.django_db(transaction=True)
@@ -59,7 +61,7 @@ def test_breadth_first_fills_slots_from_different_hosts_at_the_same_depth(crawl)
     )
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": "urls-all-at-once"})
     try:
-        runner.load_run_state()
+        asyncio.run(runner.load())
         assert runner.pending([], 2) == [first, other]
         assert runner.pending([first], 1) == [other]
         assert runner.pending([first, other], 1) == [second]
@@ -69,7 +71,7 @@ def test_breadth_first_fills_slots_from_different_hosts_at_the_same_depth(crawl)
 
     runner = CrawlRunner(crawl, config_overrides={"CRAWL_ALGORITHM": "urls-one-by-one"})
     try:
-        runner.load_run_state()
+        asyncio.run(runner.load())
         assert runner.pending([], 2) == [first, second]
     finally:
         asyncio.run(runner.bus.destroy(clear=False))
@@ -90,7 +92,7 @@ def test_crawl_setup_includes_pending_snapshot_plugin_selections(crawl):
 
     runner = CrawlRunner(crawl)
     try:
-        assert len(runner.load_run_state()) == 2
+        assert len(asyncio.run(runner.load())) == 2
         assert runner.default_plugins == ["hashes"]
         assert set(require(runner.selected_plugins)) == {"hashes", "wget", "git"}
         assert require(runner.algorithm).initial == max(require(get_plugin_catalog()[name].config.concurrency) for name in ("wget", "git"))

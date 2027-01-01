@@ -10,7 +10,7 @@ import pytest
 from .conftest import run_archivebox_cmd, run_python_cwd
 
 
-@pytest.mark.parametrize("parser", ["json", "jsonl", "rss", "atom", "netscape", "html", "csv", "tsv", "url_list"])
+@pytest.mark.parametrize("parser", ["json", "jsonl", "rss", "atom", "wallabag_atom", "netscape", "html", "csv", "tsv", "url_list"])
 def test_explicit_import_parser_preserves_parentheses(initialized_archive, parser):
     urls = [
         "https://en.wikipedia.org/wiki/APL_(programming_language)",
@@ -26,7 +26,7 @@ def test_explicit_import_parser_preserves_parentheses(initialized_archive, parse
         source = '<rss version="2.0"><channel><title>URLs</title>'
         source += "".join(f"<item><title>URL</title><link>{escape(url)}</link></item>" for url in urls)
         source += "</channel></rss>"
-    elif parser == "atom":
+    elif parser in {"atom", "wallabag_atom"}:
         source = '<feed xmlns="http://www.w3.org/2005/Atom"><title>URLs</title>'
         source += "".join(
             f'<entry><id>{escape(url)}</id><title>URL</title><link href="{escape(url, quote=True)}"/></entry>' for url in urls
@@ -51,21 +51,20 @@ def test_explicit_import_parser_preserves_parentheses(initialized_archive, parse
     )
     assert added.returncode == 0, added.stdout + added.stderr
     script = """
-import asyncio, json, os
+import json, os
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'archivebox.core.settings')
 import django
 django.setup()
 from archivebox.crawls.models import Crawl
-from archivebox.workers.runner import CrawlRunner
+from archivebox.workers.runner import run_crawl
 crawl = Crawl.objects.get()
-runner = CrawlRunner(crawl, show_progress=False)
-try:
-    ids = runner.load_run_state()
-    print(json.dumps({'urls': list(crawl.snapshot_set.values_list('url', flat=True)),
-                      'depths': list(crawl.snapshot_set.values_list('depth', flat=True)),
-                      'max_depth': crawl.max_depth, 'source': crawl.urls}))
-finally:
-    asyncio.run(runner.bus.destroy(clear=False))
+# Intake must preserve each URL without a capture hook normalizing it later.
+run_crawl(str(crawl.pk), selected_plugins=[], show_progress=False)
+crawl.refresh_from_db()
+assert crawl.status == Crawl.StatusChoices.SEALED
+print(json.dumps({'urls': list(crawl.snapshot_set.values_list('url', flat=True)),
+                  'depths': list(crawl.snapshot_set.values_list('depth', flat=True)),
+                  'max_depth': crawl.max_depth, 'source': crawl.urls}))
 """
     stdout, stderr, code = run_python_cwd(script, cwd=initialized_archive, timeout=90)
     assert code == 0, stderr

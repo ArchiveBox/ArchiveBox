@@ -27,6 +27,11 @@ env:
   CI_PYTHON_VERSION: "3.13"
 
 jobs:
+  django-packages:
+    # A direct single-file dispatch has no parent CI prepare job.
+    if: github.workflow == 'Parallel Tests'
+    uses: ./.github/workflows/django-packages.yml
+
   discover-tests:
     permissions:
       actions: read
@@ -152,8 +157,8 @@ jobs:
       contents: read
       id-token: write
     name: ${{ matrix.test.name }}
-    needs: discover-tests
-    if: needs.discover-tests.outputs.tests != '[]'
+    needs: [discover-tests, django-packages]
+    if: "!cancelled() && !failure() && needs.discover-tests.outputs.tests != '[]'"
     # Opt in trusted branches only; PRs always use GitHub-hosted runners.
     # Ordinary Linux tests are eligible; # ci-runner: hosted declares exceptions.
     # The hosted discovery job falls back when workers are offline or the
@@ -279,6 +284,11 @@ jobs:
 
       - name: Install uv from the project lock
         run: bash .github/scripts/setup_locked_uv.sh
+
+      - name: Use this run's Django packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: django-packages-${{ github.sha }}
 
       # Chrome's --install-deps installs libraries into the runner container.
       # Its home survives jobs but, unlike the mounted tool cache, is replaced

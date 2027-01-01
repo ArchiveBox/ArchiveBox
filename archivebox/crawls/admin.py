@@ -469,18 +469,18 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
     permissions_config = forms.ChoiceField(choices=PERMISSIONS_CHOICES, widget=forms.HiddenInput, required=False)
     include_core_settings = True
     settings_scopes = {"crawl_frozen"}
+    # URL Filters and Share have their own controls outside the settings grid.
+    separate_fields = frozenset({"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW", "PERMISSIONS"})
     plugin_group_specs = (*PLUGIN_GROUPS, ("importers", "importers_plugins", "Importers"))
 
     def settings_schemas(self):
         schemas = super().settings_schemas()
         # Workers resolve execution settings from the machine and persona.
-        # The dedicated URL Filters editor already owns these three fields.
         core = schemas["archivebox"]
         core["properties"] = {
             key: prop
             for key, prop in core["properties"].items()
-            if ArchiveBoxConfig.scope_for_key(key) in (self.settings_scopes or ())
-            and key not in {"URL_ALLOWLIST", "URL_DENYLIST", "ONLY_NEW", "PERMISSIONS"}
+            if ArchiveBoxConfig.scope_for_key(key) in (self.settings_scopes or ()) and key not in self.separate_fields
         }
         return schemas
 
@@ -511,9 +511,10 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
             if not isinstance(config, dict):
                 self.add_error("config", "Enter a JSON object.")
             else:
-                # Masked settings can be objects. Restore their types before
-                # the shared settings editor validates the resolved config.
-                config = restore_masked_config_values(config, self.instance.config or {})
+                # Only the additional rows are serialized by the JSON editor.
+                # Keep untouched frozen values, including typed credentials, while
+                # allowing deleted custom rows to stay deleted.
+                config = self._frozen_settings | restore_masked_config_values(config, self.instance.config or {})
                 cleaned["config"] = self.merge_settings(config, get_config(persona=self.instance.persona))
         return cleaned
 
@@ -568,6 +569,11 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
             self.fields.pop("url_filters", None)
             return
         config = dict(self.instance.config or {}) if self.instance and self.instance.pk else {}
+        # Crawl.config is a full snapshot. Rendering the grid's keys again as
+        # additional rows gives each setting two competing inputs.
+        managed = self.separate_fields.union(*(schema["properties"] for schema in self.settings_schemas().values()))
+        self._frozen_settings = {key: value for key, value in config.items() if key in managed}
+        self.initial["config"] = {key: value for key, value in config.items() if key not in managed}
         effective_only_new = self.effective_only_new(self.instance if self.instance and self.instance.pk else None)
         self.initial["url_filters"] = {
             "allowlist": config.get("URL_ALLOWLIST", ""),
@@ -586,7 +592,8 @@ class CrawlAdminForm(PluginConfigFormMixin, forms.ModelForm):
 
     def inherited_only_new(self, crawl):
         crawl_without_only_new = copy(crawl)
-        config = restore_masked_config_values(crawl.config or {}, self.initial.get("config") or {})
+        # The additional rows omit credentials managed by the settings grid.
+        config = restore_masked_config_values(crawl.config or {}, self._plugin_grid_crawl.config or {})
         config.pop("ONLY_NEW", None)
         crawl_without_only_new.config = config
         return CrawlAdminForm.effective_only_new(crawl_without_only_new)
@@ -914,9 +921,21 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         actions.pop("delete_selected", None)
         return actions
 
+    def delete_model(self, request, obj):
+        selection = Crawl.objects.filter(pk=obj.pk)
+        if selection.active_for_delete().exists():
+            # Django wraps the confirmed delete in atomic(). The worker
+            # cannot observe its cancellation until that transaction commits.
+            transaction.on_commit(lambda: Crawl.delete_selected(selection))
+        else:
+            super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        Crawl.delete_selected(queryset)
+
     @admin.action(description="Delete", permissions=["delete"])
     def delete_selected_batched(self, request, queryset):
-        """Delete crawls in a single transaction to avoid SQLite concurrency issues."""
+        """Delete idle crawls together and stop active writers before removal."""
 
         # A Crawl may have captures that have since changed hands. Django's
         # cascade collector checks their permissions on the normal delete form.
@@ -924,12 +943,8 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             from django.contrib.admin.actions import delete_selected
 
             return delete_selected(self, request, queryset)
-        ids_to_delete = list(queryset.values_list("pk", flat=True))
-        total = len(ids_to_delete)
-
-        # Delete everything in a single atomic transaction
-        with transaction.atomic():
-            deleted_count, _ = Crawl.objects.filter(pk__in=ids_to_delete).delete()
+        deleted_count, counts = Crawl.delete_selected(queryset)
+        total = counts.get(Crawl._meta.label, 0)
 
         messages.success(request, f"Successfully deleted {total} crawls ({deleted_count} total objects including related records).")
 

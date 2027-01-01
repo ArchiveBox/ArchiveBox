@@ -173,4 +173,8 @@ def iter_external_snapshots(request, url=None, *, stop_event=None):
                     cache.set(key, hits, SEARCH_RESULT_CACHE_TTL)
             yield from hits
         except Exception:
+            # Explicit remote searches have no local results to fall back on.
+            # Keep the provider exception and any private URLs out of the stream.
+            if selected:
+                setattr(request, "_archivebox_external_error", True)
             logging.getLogger(__name__).exception("External search failed for %s", name)

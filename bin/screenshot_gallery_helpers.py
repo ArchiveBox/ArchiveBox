@@ -753,6 +753,19 @@ def prepare_library(evidence_dir, *, model=""):
             raise ValueError("Gallery AI captures require an explicitly configured OpenAI model.")
         configure_provider(model, CONSTANTS.DATA_DIR)
     urls = news_urls()
+    # Plain URL arguments bypass the parser. Feed the same candidates through
+    # stdin when a gallery recipe asks to exercise the saved import.
+    parser, saved_input = next(
+        (
+            (recipe["library"]["stdin_parser"], Path(path.name) / output["contentUrl"])
+            for path, (config, recipe) in screenshot_recipes().items()
+            if "stdin_parser" in recipe.get("library", {})
+            for output in config["canonical_outputs"]
+            if output.get("name") == "stdin"
+        ),
+        (None, None),
+    )
+    source_text = ("\n".join(urls) + "\n").encode() if parser else None
     (evidence / "hacker-news-candidates.json").write_text(json.dumps(urls, indent=2))
     # The existing supervisor does not adopt the shell's temporary env.
     # Persist the fixture preset until the foreground crawl has completed.
@@ -768,13 +781,16 @@ def prepare_library(evidence_dir, *, model=""):
                 "--no-only-new",
                 "--tag=screenshot-library",
                 "--max-urls=7",
-                *urls,
+                *([f"--parser={parser}"] if parser else urls),
             ],
+            input=source_text,
             cwd=CONSTANTS.DATA_DIR,
             env=capture_env,
             check=True,
         )
     crawl = Crawl.objects.filter(created_at__gte=started, urls__contains=urls[0]).latest("created_at")
+    if saved_input and (crawl.output_dir / "input" / saved_input).read_bytes() != source_text:
+        raise RuntimeError("Gallery crawl did not preserve the imported URL list.")
     snapshots = list(Snapshot.objects.filter(crawl=crawl))
     if {snapshot.url for snapshot in snapshots} != set(urls):
         raise RuntimeError("Gallery crawl did not create every requested real capture.")

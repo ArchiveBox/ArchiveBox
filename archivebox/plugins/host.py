@@ -963,11 +963,11 @@ class ArchiveBoxHost:
                 results = results.filter(pk__lt=UUID(before))
         return results
 
-    def hook_start_history(self, request, *, before=None, since=None, limit=2048):
+    def hook_start_history(self, request, *, before=None, since=None, limit=16384):
         """Ordered hook starts, grouped by the same public IP and site as admission."""
         from archivebox.core.domain_grouping import domain_label_from_key
 
-        limit = min(max(limit, 1), 2048)
+        limit = max(1, limit)
         results = self._result_history(request, before, since, starts=True)
         rows = list(
             results.values_list("pk", "start_ts", "process_id", "process__iface__ip_public", "snapshot__reversed_domain")[: limit + 1]
@@ -978,14 +978,14 @@ class ArchiveBoxHost:
             "cursor": str(rows[limit - 1][0]) if len(rows) > limit else None,
         }
 
-    def archive_result_sizes(self, request, *, before=None, since=None, limit=2048):
+    def archive_result_sizes(self, request, *, before=None, since=None, limit=16384):
         """Read one indexed page, including files retained after process cleanup."""
         from django.db.models.functions import Substr
         from archivebox.core.domain_grouping import domain_label_from_key
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
 
-        limit = min(max(limit, 1), 2048)
+        limit = max(1, limit)
         results = self._result_history(request, before, since)
         rows = list(
             results.values_list("pk", "start_ts", "snapshot_id", "plugin", "output_size", "end_ts", "hook_name", "process_id")[: limit + 1]
@@ -1051,7 +1051,7 @@ class ArchiveBoxHost:
         require_superuser(request)
         return {
             host: domain_suffixes()(host, include_psl_private_domains=False).top_domain_under_public_suffix or host
-            for host in hosts[:512]
+            for host in hosts
             if isinstance(host, str) and len(host) <= 253
         }
 

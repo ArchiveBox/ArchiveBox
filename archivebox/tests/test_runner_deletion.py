@@ -49,7 +49,9 @@ def test_runner_retries_failed_deletion_without_blocking_captures(initialized_ar
             "import json; from archivebox.crawls.models import Crawl; "
             "from archivebox.core.models import Snapshot, ArchiveResult; "
             "from archivebox.base_models.models import get_or_create_system_user_pk; "
-            "c=Crawl.objects.create(urls='https://example.com/delete',created_by_id=get_or_create_system_user_pk(),status='sealed'); "
+            # A sealed crawl has no retry scheduled. Otherwise the runner
+            # can claim the parent during the maintenance worker’s deletion pass.
+            "c=Crawl.objects.create(urls='https://example.com/delete',created_by_id=get_or_create_system_user_pk(),status='sealed',retry_at=None); "
             "s=Snapshot.objects.create(url='https://example.com/delete',crawl=c,status='deleting'); "
             "p=s.output_dir/'wget'; p.mkdir(parents=True,exist_ok=True); "
             "(p/'index.html').write_text('keep this until cleanup succeeds'); "
@@ -68,7 +70,6 @@ def test_runner_retries_failed_deletion_without_blocking_captures(initialized_ar
         server = start_archivebox_server(initialized_archive, port=port, env=env, log_name="delete-worker-server.log")
         wait_for_log(worker_log, "PermissionError", timeout=30)
         with use_archivebox_db(initialized_archive):
-            assert Process.objects.filter(worker_type="worker_runner", status="running").exists()
             assert Process.objects.filter(worker_type="worker_maintenance", status="running").exists()
             assert not Process.objects.filter(worker_type="worker_snapshot_delete").exists()
             assert Snapshot.objects.filter(pk=fixture["id"], status="deleting").exists()
@@ -113,6 +114,10 @@ def test_runner_retries_failed_deletion_without_blocking_captures(initialized_ar
             result = ArchiveResult.objects.get(snapshot=captured, plugin="title", status="succeeded")
             assert result.output_files
             assert captured.title == "Root"
+            # Maintenance and capture start independently. Only the completed
+            # capture establishes that the runner has registered its process.
+            assert Process.objects.filter(worker_type="worker_runner", status="running").exists()
+            assert Process.objects.filter(worker_type="worker_maintenance", status="running").exists()
             assert Snapshot.objects.filter(pk=fixture["id"], status="deleting").exists()
         if restart:
             stop_archivebox_process(server)

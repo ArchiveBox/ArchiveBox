@@ -31,6 +31,8 @@ __command__ = "archivebox binary"
 import sys
 
 import rich_click as click
+
+from archivebox.cli import cli_action_queryset, cli_action_record, cli_queryset, require_cli_superuser
 from rich import print as rprint
 
 from archivebox.cli.cli_util import apply_filters
@@ -58,6 +60,7 @@ def create_binary(
 
     is_tty = sys.stdout.isatty()
 
+    require_cli_superuser()
     if not name or not abspath:
         rprint("[red]Both --name and --abspath are required[/red]", file=sys.stderr)
         return 1
@@ -125,7 +128,7 @@ def list_binaries(
 
     is_tty = sys.stdout.isatty()
 
-    queryset = Binary.objects.all().order_by("name", "-modified_at", "-created_at")
+    queryset = cli_queryset(Binary).order_by("name", "-modified_at", "-created_at")
 
     # Apply filters
     filter_kwargs = {
@@ -183,7 +186,9 @@ def update_binaries(
             continue
 
         try:
-            binary = Binary.objects.get(id=binary_id)
+            binary = cli_action_record(Binary, id=binary_id)
+            if binary is None:
+                continue
 
             # Apply updates from CLI flags
             if version:
@@ -234,7 +239,7 @@ def delete_binaries(yes: bool = False, dry_run: bool = False) -> int:
         rprint("[yellow]No valid binary IDs in input[/yellow]", file=sys.stderr)
         return 1
 
-    binaries = Binary.objects.filter(id__in=binary_ids)
+    binaries = cli_action_queryset(cli_queryset(Binary).filter(id__in=binary_ids), "delete")
     count = binaries.count()
 
     if count == 0:
@@ -252,7 +257,8 @@ def delete_binaries(yes: bool = False, dry_run: bool = False) -> int:
         return 1
 
     # Perform deletion
-    deleted_count, _ = binaries.delete()
+    _, deleted = binaries.delete()
+    deleted_count = deleted.get(Binary._meta.label, 0)
     rprint(f"[green]Deleted {deleted_count} binaries[/green]", file=sys.stderr)
     return 0
 

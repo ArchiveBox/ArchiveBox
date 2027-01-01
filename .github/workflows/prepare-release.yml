@@ -114,3 +114,10 @@ jobs:
           branch: ${{ github.ref_name }}
           tag-prefix: v
           version-scheme: ${{ github.ref_name == 'main' && 'patch' || 'rc' }}
+
+  django-packages:
+    needs: prepare
+    if: needs.prepare.outputs.run_jobs == 'true' || needs.prepare.outputs.dev_image_only == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/django-packages.yml

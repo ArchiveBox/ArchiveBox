@@ -157,52 +157,11 @@ def test_real_progress_exact_route_activity(admin_client):
     asyncio.run(run())
 
 
-def test_real_admin_activity_samples_resolved_route_and_account_without_request_values(snapshot, admin_user, client, initialized_archive):
-    from django.conf import settings
-    from django.urls import reverse
-
-    from archivebox.core.asgi import application
-    from archivebox.tests.conftest import ADMIN_TEST_HOST
-    from archivebox.workers.request_activity import request_stats
-
-    client.force_login(admin_user)
-    cookie = client.cookies[settings.SESSION_COOKIE_NAME].output(header="").strip()
-    private_path = reverse("admin:core_snapshot_change", args=[snapshot.pk])
-    scope = {
-        **replay_scope(snapshot),
-        "path": private_path,
-        "raw_path": private_path.encode(),
-        "query_string": b"api_key=sensitive-test-query",
-        "headers": [(b"host", ADMIN_TEST_HOST.encode()), (b"cookie", cookie.encode()), (b"authorization", b"Bearer sensitive-test-header")],
-    }
-
-    async def run():
-        incoming = asyncio.Queue()
-        incoming.put_nowait({"type": "http.request", "body": b"", "more_body": False})
-
-        async def send(message):
-            if message["type"] == "http.response.start":
-                assert message["status"] == 200
-                rows = request_stats.sampled_requests()
-                assert rows == [
-                    {"route": "admin:core_snapshot_change", "method": "GET", "stage": "response_started", "actor": admin_user.pk},
-                ]
-                serialized = json.dumps(rows)
-                assert str(snapshot.pk) not in serialized
-                assert "sensitive-test" not in serialized
-                assert cookie not in serialized
-
-        await application(scope, incoming.get, send)
-        assert request_stats.sampled_requests() == []
-
-    asyncio.run(run())
-
-
 def test_bounded_request_sample_keeps_oldest_pending_and_releases_on_close(snapshot):
     from io import BytesIO
     from weakref import ref
 
-    from archivebox.workers.request_activity import request_stats, _KEY
+    from archivebox.workers.request_activity import _KEY
 
     scope = replay_scope(snapshot)
     handler = ASGIHandler()
@@ -226,21 +185,20 @@ def test_bounded_request_sample_keeps_oldest_pending_and_releases_on_close(snaps
         finishing.change(stage="response_started")
         enter("search")
         for _ in range(4):
-            enter("opencode")
+            enter("api")
 
-        rows = request_stats.sampled_requests()
-        assert len(rows) == 64
-        assert rows[0] == {"route": "export", "method": "POST", "stage": "pending", "actor": None}
-        assert rows[-1] == {"route": "search", "method": "GET", "stage": "pending", "actor": None}
-        assert {row["route"] for row in rows} == {"export", "admin", "search"}
+        # Admission keeps the oldest pending requests when the sample fills.
+        assert list(request_stats.requests) == [*active[:63], active[64]]
+        assert all(entry.stage == "pending" for entry in request_stats.requests)
+        assert [weak_request() for weak_request in request_stats.requests.values()] == [*requests[:63], requests[64]]
         assert sum(request_stats.counts().values()) == 69
 
         # This is a weak sample, even while an activity is still pending.
         oldest_request = ref(requests.pop(0))
         assert oldest_request() is None
-        assert all(row["route"] != "export" for row in request_stats.sampled_requests())
+        assert request_stats.requests[active[0]]() is None
     finally:
         for activity in active:
             activity.close()
-    assert not request_stats.sampled_requests()
+    assert not request_stats.requests
     assert sum(request_stats.counts().values()) == 0

@@ -12,8 +12,8 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import IncompleteSearch, query_search_index, url_search_q
-from django_abx_search.backends import filter_search_ids, ranked_page_ids
-from archivebox.search.views import get_cached_admin_search_state, normalize_search_result_id, snapshot_search_queryset
+from django_abx_search.backends import filter_search_ids, normalize_uuid, ranked_page_ids
+from archivebox.search.views import get_cached_search_state, snapshot_search_queryset
 
 
 def cached_search_rank_page(request, *, start, size):
@@ -21,7 +21,7 @@ def cached_search_rank_page(request, *, start, size):
     scope = getattr(request, "_archivebox_search_rank_scope", None)
     if scope is None or "o" in request.GET:
         return None
-    return ranked_page_ids(scope, request._archivebox_search_ranks, start=start, size=size, normalize=normalize_search_result_id)
+    return ranked_page_ids(scope, request._archivebox_search_ranks, start=start, size=size, normalize=normalize_uuid)
 
 
 class SearchResultsChangeList(ChangeList):
@@ -93,7 +93,7 @@ class SearchResultsAdminMixin(admin.ModelAdmin):
             # for the action. Pin one membership for both calls on this request.
             state: dict[str, Any] | None = getattr(request, "_archivebox_action_search", None)
             if state is None:
-                state = get_cached_admin_search_state(request)
+                state = get_cached_search_state(request, public=False)
             # SQL streams cache only a preview. An action can evaluate the full
             # predicate immediately, including when another node served the GET.
             settled = action or bool(state and state.get("done"))

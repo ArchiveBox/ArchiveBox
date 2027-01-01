@@ -36,16 +36,21 @@ def test_schedule_widget_preserves_field_and_media(form_class):
         field.clean("0 0 31 2 *")
     elements = Elements(str(form["schedule"])).elements
     inputs = [attrs for tag, attrs in elements if tag == "input"]
-    assert len(inputs) == 1
+    assert len(inputs) == 2
+    assert sum("name" in item for item in inputs) == 1
+    clock = next(item for item in inputs if item.get("type") == "time")
+    assert clock["list"] == "id_first-schedule_times"
+    inputs = [item for item in inputs if "name" in item]
     assert inputs[0]["name"] == "first-schedule"
     assert inputs[0]["id"] == "id_first-schedule"
     assert inputs[0]["value"] == "0 */6 * * *"
     assert inputs[0]["type"] == "text"
     buttons = [attrs for tag, attrs in elements if tag == "button"]
-    assert [b["data-schedule-preset"] for b in buttons] == ["daily", "weekly"]
-    assert all(b["type"] == "button" and b["aria-label"] for b in buttons)
+    assert len(buttons) == 1 and buttons[0]["type"] == "button" and buttons[0]["aria-expanded"] == "true"
+    assert [attrs["aria-label"] for tag, attrs in elements if tag == "select"] == ["Repeat interval", "Day of week"]
+    assert {"daily", "weekly"} <= {attrs["value"] for tag, attrs in elements if tag == "option"}
     ids = [attrs["id"] for _, attrs in elements if "id" in attrs]
-    assert ids == ["id_first-schedule"]
+    assert ids == ["id_first-schedule_times", "id_first-schedule"]
     media = str(form.media + form_class(prefix="second", **kwargs).media)
     assert media.count("schedule-presets.js") == 1
     assert media.count("schedule-presets.css") == 1
@@ -56,8 +61,8 @@ def test_schedule_routes_include_shortcuts_and_media(admin_client, url):
     response = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     html = response.content.decode()
-    assert 'data-schedule-preset="daily"' in html
-    assert 'data-schedule-preset="weekly"' in html
+    assert '<option value="daily">Daily</option>' in html
+    assert '<option value="weekly">Weekly</option>' in html
     assert html.count("schedule-presets.js") == 1
     assert html.count("schedule-presets.css") == 1
 
@@ -90,8 +95,8 @@ def test_schedule_admin_edit_route_keeps_media_and_native_input(admin_client, ad
     response = admin_client.get(schedule.admin_change_url, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
     html = response.content.decode()
-    assert 'data-schedule-preset="daily"' in html
-    assert 'data-schedule-preset="weekly"' in html
+    assert '<option value="daily">Daily</option>' in html
+    assert '<option value="weekly">Weekly</option>' in html
     assert html.count("schedule-presets.js") == 1
     assert html.count("schedule-presets.css") == 1
     assert 'name="schedule"' in html

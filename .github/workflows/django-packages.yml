@@ -1,0 +1,56 @@
+name: Resolve Django packages
+
+on:
+  workflow_call:
+    inputs:
+      source_ref:
+        description: ArchiveBox revision whose dependencies will be installed
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  lock:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.14.0"
+          enable-cache: false
+
+      # Resolve dependencies once for the entire matrix. A push halfway through CI
+      # must not change which packages go into the wheel or either image.
+      - name: Read ArchiveBox Django revisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api graphql --paginate -f query='
+            query($endCursor: String) {
+              organization(login: "ArchiveBox") {
+                repositories(first: 100, after: $endCursor, privacy: PUBLIC) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { name ref(qualifiedName: "refs/heads/main") { target { oid } } }
+                }
+              }
+            }' --jq '.data.organization.repositories.nodes[] | select(.name | startswith("django-")) | [.name,.ref.target.oid] | @tsv' > "$RUNNER_TEMP/heads"
+
+      - name: Lock the latest Django packages
+        run: |
+          uv run --no-project --python 3.13 .github/scripts/resolve_django_packages.py "$RUNNER_TEMP/heads"
+          uv lock --check --no-sources --python 3.13
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: django-packages-${{ inputs.source_ref || github.sha }}
+          path: |
+            pyproject.toml
+            uv.lock
+          if-no-files-found: error
+          overwrite: true

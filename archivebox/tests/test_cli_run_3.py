@@ -692,12 +692,64 @@ class TestRunDueCrawlState:
             retry_at=timezone.now(),
         )
 
-        snapshot.advance_lifecycle()
+        assert snapshot.advance_lifecycle()
         snapshot.refresh_from_db()
-
         assert snapshot.status == Snapshot.StatusChoices.STARTED
         assert snapshot.retry_at is not None
         assert snapshot.retry_at > timezone.now()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_run_due_snapshot_does_not_dispatch_another_workers_lease(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from django.db import connection
+        from django.utils import timezone
+
+        from archivebox.base_models.models import get_or_create_system_user_pk
+        from archivebox.core.models import Snapshot
+        from archivebox.crawls.models import Crawl
+        from archivebox.machine.models import Machine
+        from archivebox.workers.runner import run_due_snapshot
+
+        # Shared rate limits and browser sessions would switch dispatch
+        # to a parent claim instead of the single-snapshot path.
+        machine = Machine.current()
+        machine.config = {"DOMAIN_RATE_LIMITS": {"*": {"min:iface__ip_public": 0}}}
+        machine.save(update_fields=["config"])
+        crawl = Crawl.objects.create(
+            urls="https://spectrum.ieee.org/moon-radio-spectrum",
+            created_by_id=get_or_create_system_user_pk(),
+            status=Crawl.StatusChoices.STARTED,
+            config={"PLUGINS": "title", "CHROME_ISOLATION": "snapshot"},
+        )
+        snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, retry_at=timezone.now())
+
+        def take_over():
+            try:
+                peer = Snapshot.objects.get(pk=snapshot.pk)
+                assert peer.claim_processing_lock(refresh=True)
+                assert peer.advance_lifecycle()
+                return peer.retry_at
+            finally:
+                connection.close()
+
+        deadline = None
+
+        def race(execute, sql, params, many, context):
+            nonlocal deadline
+            # Expire the initial reservation immediately. Pause at the real
+            # UPDATE so a second connection can take over without a sleep.
+            if deadline is None and sql.startswith(f'UPDATE "{Snapshot._meta.db_table}"') and Snapshot.StatusChoices.STARTED in params:
+                deadline = pool.submit(take_over).result()
+            return execute(sql, params, many, context)
+
+        with ThreadPoolExecutor(max_workers=1) as pool, connection.execute_wrapper(race):
+            assert not run_due_snapshot(snapshot, lock_seconds=0)
+        assert deadline is not None
+        snapshot.refresh_from_db()
+        assert snapshot.status == Snapshot.StatusChoices.STARTED
+        assert snapshot.retry_at == deadline
+        assert snapshot.downloaded_at is None
+        assert not snapshot.archiveresult_set.exists()
 
     def test_due_started_snapshot_with_live_child_extends_lease_without_reset(self):
         import os
@@ -1246,7 +1298,8 @@ class TestRecoverOrchestratorStateRedFailureModes:
         assert result.status == ArchiveResult.StatusChoices.STARTED
         assert snapshot.retry_at is not None
 
-    def test_crawl_runner_load_run_state_does_not_return_future_retry_snapshots(self):
+    @pytest.mark.django_db(transaction=True)
+    def test_crawl_runner_does_not_start_future_retry_snapshots(self):
         from datetime import timedelta
 
         from django.utils import timezone
@@ -1254,7 +1307,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         from archivebox.base_models.models import get_or_create_system_user_pk
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
-        from archivebox.workers.runner import CrawlRunner
+        from archivebox.workers.runner import run_crawl
 
         future = timezone.now() + timedelta(days=1)
         crawl = Crawl.objects.create(
@@ -1263,13 +1316,17 @@ class TestRecoverOrchestratorStateRedFailureModes:
             status=Crawl.StatusChoices.STARTED,
             retry_at=future,
         )
-        Snapshot.objects.create(url="https://example.com", crawl=crawl, status=Snapshot.StatusChoices.QUEUED, retry_at=future)
+        snapshot = Snapshot.objects.create(url="https://example.com", crawl=crawl, status=Snapshot.StatusChoices.QUEUED, retry_at=future)
 
-        runner = CrawlRunner(crawl, selected_plugins=[])
+        run_crawl(str(crawl.pk), selected_plugins=[], show_progress=False)
 
-        assert runner.load_run_state() == []
+        snapshot.refresh_from_db()
+        assert snapshot.status == Snapshot.StatusChoices.QUEUED
+        assert snapshot.retry_at == future
+        assert snapshot.downloaded_at is None
 
-    def test_crawl_runner_finalize_run_state_preserves_next_future_snapshot_retry(self):
+    @pytest.mark.django_db(transaction=True)
+    def test_crawl_runner_preserves_next_future_snapshot_retry(self):
         from datetime import timedelta
 
         from django.utils import timezone
@@ -1277,7 +1334,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         from archivebox.base_models.models import get_or_create_system_user_pk
         from archivebox.core.models import Snapshot
         from archivebox.crawls.models import Crawl
-        from archivebox.workers.runner import CrawlRunner
+        from archivebox.workers.runner import run_crawl
 
         future = timezone.now() + timedelta(days=1)
         crawl = Crawl.objects.create(
@@ -1288,8 +1345,7 @@ class TestRecoverOrchestratorStateRedFailureModes:
         )
         Snapshot.objects.create(url="https://blog.sweeting.me", crawl=crawl, status=Snapshot.StatusChoices.QUEUED, retry_at=future)
 
-        runner = CrawlRunner(crawl, selected_plugins=[])
-        runner.crawl_service.release()
+        run_crawl(str(crawl.pk), selected_plugins=[], show_progress=False)
 
         crawl.refresh_from_db()
         assert crawl.status == Crawl.StatusChoices.QUEUED

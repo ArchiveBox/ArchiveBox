@@ -34,7 +34,6 @@ class ImporterSourceForm(forms.ModelForm):
         help_texts: ClassVar = {
             "limit": "Items per batch (1–500). Each import continues until the source is exhausted.",
             "tags": "Comma-separated tags to apply to imported captures.",
-            "schedule": "Leave blank for manual imports, or use hourly, daily, weekly, or a cron expression.",
         }
 
     def __init__(self, *args, definition, **kwargs):

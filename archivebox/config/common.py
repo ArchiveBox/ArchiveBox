@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from .schema import ArchiveBoxBaseConfig as ArchiveBoxBaseConfig
     from .schema import ArchiveBoxConfig as ArchiveBoxConfig
     from .schema import ArchivingConfig as ArchivingConfig
-    from django_abxconfig.configset import BaseConfigSet as BaseConfigSet
+    from django_abx_config.configset import BaseConfigSet as BaseConfigSet
     from .schema import DatabaseConfig as DatabaseConfig
     from .schema import GeneralConfig as GeneralConfig
     from .schema import LDAPConfig as LDAPConfig
@@ -287,7 +287,7 @@ def normalize_runtime_config(
     json_safe: bool = True,
 ) -> dict[str, Any]:
     """Return config filtered for runtime/frozen usage, optionally JSON-safe."""
-    from django_abxconfig.configset import BaseConfigSet
+    from django_abx_config.configset import BaseConfigSet
     from .schema import ArchiveBoxConfig
 
     if config is None:
@@ -491,7 +491,7 @@ def __getattr__(name: str):
 
         return getattr(configset, name)
     if name == "BaseConfigSet":
-        from django_abxconfig.configset import BaseConfigSet
+        from django_abx_config.configset import BaseConfigSet
 
         return BaseConfigSet
     if name == "CONSTANTS":
@@ -551,7 +551,7 @@ def load_source_config(*, include_file: bool = True) -> archivebox.config.common
     """Bootstrap from the file and process before Machine is available."""
     from pydantic_settings import BaseSettings
 
-    from django_abxconfig.configset import IniConfigSettingsSource
+    from django_abx_config.configset import IniConfigSettingsSource
     from .schema import ArchiveBoxConfig
 
     file_values = IniConfigSettingsSource(cast(type[BaseSettings], ArchiveBoxConfig))() if include_file else {}
@@ -731,7 +731,7 @@ def _config_source_inputs(
 ) -> tuple[tuple[str, Mapping[str, Any]], ...]:
     from django_machine_process.models import sanitize_machine_config
 
-    from django_abxconfig.configset import BaseConfigSet
+    from django_abx_config.configset import BaseConfigSet
     from .constants import CONSTANTS
 
     if machine is None:
@@ -868,7 +868,7 @@ def get_config(
     """
     from pydantic._internal._utils import deep_update
     from archivebox.plugins.discovery import get_plugin_config_resolver, plugins
-    from django_abxconfig.configset import BaseConfigSet, decode_config_inputs
+    from django_abx_config.configset import BaseConfigSet, decode_config_inputs
     from .configset import RUNTIME_REPORTING_CONFIG_KEYS
     from .constants import CONSTANTS
     from .schema import _BOOL_ADAPTER, ArchiveBoxBaseConfig, ArchiveBoxConfig

@@ -764,7 +764,7 @@ Bases: {py:obj}`archivebox.base_models.models.PagedQuerySet`
 ````{py:attribute} FILTER_TYPE_CHOICES
 :canonical: archivebox.core.models.SnapshotQuerySet.FILTER_TYPE_CHOICES
 :value: >
-   'tuple(...)'
+   ('query', 'exact', 'substring', 'regex', 'domain', 'tag', 'timestamp')
 
 ```{autodoc2-docstring} archivebox.core.models.SnapshotQuerySet.FILTER_TYPE_CHOICES
 ```
@@ -791,7 +791,7 @@ Bases: {py:obj}`archivebox.base_models.models.PagedQuerySet`
 
 ````
 
-````{py:method} filter_by_patterns(patterns: list[str], filter_type: str = 'exact') -> archivebox.core.models.SnapshotQuerySet
+````{py:method} filter_by_patterns(patterns: list[str], filter_type: str = 'query') -> archivebox.core.models.SnapshotQuerySet
 :canonical: archivebox.core.models.SnapshotQuerySet.filter_by_patterns
 
 ```{autodoc2-docstring} archivebox.core.models.SnapshotQuerySet.filter_by_patterns

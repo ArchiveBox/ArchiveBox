@@ -73,6 +73,7 @@ from django_compact_uuid import CompactUUIDField, UUIDSuffix, compact_uuid, uuid
 from archivebox.workers.models import ACTIVE_STATE_LEASE_SECONDS, RETRY_AT_MAX, ModelWithQueue
 
 if TYPE_CHECKING:
+    from django.contrib.auth.models import User
     from django.db.models.fields.related_descriptors import RelatedManager
     from archivebox.importers.models import ImporterSource
     from archivebox.config.common import ArchiveBoxBaseConfig
@@ -517,6 +518,15 @@ class SnapshotTag(models.Model):
         app_label = "core"
         db_table = "core_snapshot_tags"
         unique_together: ClassVar[list[tuple[str, str]]] = [("snapshot", "tag")]
+
+    @classmethod
+    def add_links(cls, snapshot_ids, tag_id) -> None:
+        """Bulk assignment when no per-snapshot tag events are needed."""
+        cls.objects.bulk_create(
+            [cls(snapshot_id=pk, tag_id=tag_id) for pk in snapshot_ids],
+            ignore_conflicts=True,
+            batch_size=1000,
+        )
 
     @classmethod
     def remove_links(cls, links, tag_ids, *, snapshot=None) -> int:
@@ -1132,7 +1142,7 @@ class SnapshotQuerySet(PagedQuerySet):
         "tag": lambda pattern: models.Q(tags__name=pattern),
         "timestamp": lambda pattern: models.Q(timestamp=pattern),
     }
-    FILTER_TYPE_CHOICES = tuple(FILTER_TYPES)
+    FILTER_TYPE_CHOICES = ("query", *FILTER_TYPES)
     FILTER_ARG_KEYS = (
         "after",
         "before",
@@ -1150,9 +1160,12 @@ class SnapshotQuerySet(PagedQuerySet):
     )
     SPECIAL_FILTER_ARG_KEYS = frozenset({"filter_patterns", "filter_type", "query", "search", "tag", "before", "after", "limit", "sort"})
 
-    def filter_by_patterns(self, patterns: list[str], filter_type: str = "exact") -> "SnapshotQuerySet":
-        """Filter snapshots by URL patterns using specified filter type"""
+    def filter_by_patterns(self, patterns: list[str], filter_type: str = "query") -> "SnapshotQuerySet":
+        """Apply the UI query language or match any of the supplied legacy patterns."""
         from archivebox.misc.logging import stderr
+
+        if filter_type == "query":
+            return self.search(filter_patterns=patterns, filter_type=filter_type)
 
         q_filter = models.Q()
         for pattern in patterns:
@@ -1171,11 +1184,15 @@ class SnapshotQuerySet(PagedQuerySet):
 
         queryset = self
         filter_patterns = tuple(str(pattern) for pattern in kwargs.get("filter_patterns") or ())
-        filter_type = kwargs.get("filter_type") or "substring"
+        filter_type = kwargs.get("filter_type") or "query"
         query = kwargs.get("query")
         if isinstance(query, (list, tuple)):
             query = " ".join(str(part) for part in query)
         query = (query or (" ".join(filter_patterns) if kwargs.get("search") or filter_type == "query" else "")).strip()
+
+        # A blank positional query must never become an unrestricted write.
+        if filter_patterns and filter_type == "query" and not query:
+            raise ValueError("Provide a nonempty query.")
 
         field_names = {field.name for field in self.model._meta.get_fields()}
         field_names.update(field.attname for field in self.model._meta.fields)
@@ -1400,7 +1417,7 @@ class SnapshotManager(models.Manager.from_queryset(SnapshotQuerySet)):  # ty: ig
         # Django forwards the public SnapshotQuerySet methods to this manager.
         def in_folder(self, folder_id, *, folders=None) -> SnapshotQuerySet: ...
         def filter_by_domain(self, pattern: str) -> SnapshotQuerySet: ...
-        def filter_by_patterns(self, patterns: list[str], filter_type: str = "exact") -> SnapshotQuerySet: ...
+        def filter_by_patterns(self, patterns: list[str], filter_type: str = "query") -> SnapshotQuerySet: ...
         def domain_children_page(self, parent, *, sort="domain", cursor=None, limit=50) -> tuple: ...
         def domain_rule_q(self, lookup, value) -> Q: ...
         def domain_q(self, pattern: str) -> Q: ...
@@ -1897,23 +1914,22 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             return False
 
         next_status = kwargs.get("status", self.status)
-        if next_status not in (self.StatusChoices.QUEUED, self.StatusChoices.STARTED) or not self.crawl_id:
-            return True
-
-        crawl = self.crawl
-        crawl_status = crawl.StatusChoices.STARTED if crawl.status == crawl.StatusChoices.STARTED else crawl.StatusChoices.QUEUED
-        crawl.update_and_requeue(
-            status=crawl_status,
-            retry_at=kwargs.get("retry_at") or timezone.now(),
-        )
+        if next_status in self.RUNNABLE_STATES and self.crawl_id:
+            self.crawl.requeue_for_snapshot(when=kwargs.get("retry_at") or timezone.now())
         return True
 
-    def queue_for_extraction(self, *, when=None) -> bool:
-        """Queue this Snapshot for the runner using the normal state path."""
-        return self.update_and_requeue(
-            status=self.StatusChoices.QUEUED,
-            retry_at=when or timezone.now(),
-        )
+    def queue_for_extraction(self, *, when: datetime | None = None, overwrite: bool = False) -> bool:
+        """Queue this snapshot for capture or request a full overwrite."""
+        updates: dict[str, Any] = {"status": self.StatusChoices.QUEUED, "retry_at": when or timezone.now()}
+        if overwrite:
+            updates["downloaded_at"] = None
+            # A pending extract --plugins must not narrow a full overwrite.
+            if "RETRY_PLUGINS" in self.config:
+                updates["config"] = {key: value for key, value in self.config.items() if key != "RETRY_PLUGINS"}
+        updated = self.update_and_requeue(**updates)
+        if updated and overwrite:
+            self.clear_retry_tags()
+        return updated
 
     def retry_tag_ids(self, explicit, plugins=None):
         from archivebox.plugins.discovery import get_plugin_apps
@@ -1970,8 +1986,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         self.refresh_from_db()
         if self.crawl_id:
             self.clear_retry_tags(plugin_names)
-            crawl_status = crawl.StatusChoices.STARTED if crawl.status == crawl.StatusChoices.STARTED else crawl.StatusChoices.QUEUED
-            crawl.update_and_requeue(status=crawl_status, retry_at=retry_at)
+            crawl.requeue_for_snapshot(when=retry_at)
         return True
 
     def resume(self, *, when: datetime | None = None, save: bool = True) -> bool:
@@ -2107,7 +2122,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             )
         )
         self.refresh_from_db()
-        return updated == 1
+        return updated == 1 and self.status == self.StatusChoices.STARTED and self.retry_at == lease_until
 
     def seal(self, *, modified_at: datetime | None = None) -> bool:
         """Project a terminal snapshot state after its lifecycle has settled.
@@ -3817,21 +3832,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     def output_dir_name(self) -> str:
         return str(self.timestamp)
 
-    def archive(self, overwrite=False, methods=None):
-        updates = {
-            "status": self.StatusChoices.QUEUED,
-            "retry_at": timezone.now(),
-        }
-        if overwrite:
-            updates["downloaded_at"] = None
-            # A pending extract --plugins must not narrow a full overwrite.
-            if "RETRY_PLUGINS" in self.config:
-                updates["config"] = {key: value for key, value in self.config.items() if key != "RETRY_PLUGINS"}
-        updated = self.update_and_requeue(**updates)
-        if updated and overwrite:
-            self.clear_retry_tags()
-        return int(updated)
-
     @admin.display(description="Tags")
     def tags_str(self) -> str | None:
         if "_tags_str_cached" in self.__dict__:
@@ -4306,13 +4306,20 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     def archive_size(self):
         return int(self.output_size or 0)
 
-    def save_tags(self, tags: Iterable[str] = (), *, created_by: Any = None) -> None:
+    def save_tags(self, tags: Iterable[str] = (), *, created_by: "User | int | None" = None, append: bool = False) -> None:
         from archivebox.core.tag_util import get_or_create_tag
 
         tag_ids = {get_or_create_tag(tag, created_by=created_by)[0].pk for tag in tags if tag.strip()}
-        existing_tag_ids = set(SnapshotTag.objects.filter(snapshot_id=self.pk).values_list("tag_id", flat=True))
-        self.remove_tag_ids(existing_tag_ids - tag_ids)
-        self.add_tag_ids(tag_ids - existing_tag_ids)
+        links = SnapshotTag.objects.filter(snapshot_id=self.pk)
+        if append:
+            # Imports and CLI additions must preserve unrelated links without
+            # reading or re-normalizing their stored names.
+            links = links.filter(tag_id__in=tag_ids)
+        existing_tag_ids = set(links.values_list("tag_id", flat=True))
+        if not append:
+            self.remove_tag_ids(existing_tag_ids - tag_ids)
+        if added := tag_ids - existing_tag_ids:
+            self.add_tag_ids(added)
 
     def finalize_output_metadata(self, *, cancelled=False):
         """Settle late and shared outputs once after all snapshot writers exit."""
@@ -4424,28 +4431,39 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         if explicit_status is not None and explicit_status not in Snapshot.StatusChoices.values:
             raise ValueError(f"Invalid snapshot status: {explicit_status}")
 
+        # Snapshot.save copies crawl defaults only on creation. Rediscovery
+        # can supply explicit metadata, but must not restore removed defaults.
+        tags_raw = record.get("tags", "")
+        tag_list = []
+        if isinstance(tags_raw, list):
+            tag_list.extend(tag.strip() for tag in tags_raw if tag.strip())
+        elif tags_raw:
+            tag_list.extend(tag.strip() for tag in re.split(config.TAG_SEPARATOR_PATTERN, tags_raw) if tag.strip())
+        tag_list = list(dict.fromkeys(tag_list))
+
         # If 'id' is provided, lookup and patch that specific snapshot
         snapshot_id = record.get("id")
         if snapshot_id:
             try:
                 snapshot = Snapshot.objects.get(id=snapshot_id)
 
-                # Generically update all fields present in record
+                # CLI exports also include derived fields such as created_by_id
+                # from the crawl. Only write columns owned by this snapshot.
                 update_fields = []
-                for field_name, value in record.items():
-                    # Skip internal fields
-                    if field_name in ("id", "type") or (explicit_status is not None and field_name in ("status", "retry_at")):
+                for field in Snapshot._meta.concrete_fields:
+                    field_name = field.attname
+                    value = record.get(field_name)
+                    if value is None or field.primary_key or field.generated:
                         continue
-
-                    # Skip if field doesn't exist on model
-                    if not hasattr(snapshot, field_name):
+                    if explicit_status is not None and field_name in ("status", "retry_at"):
                         continue
-
-                    # Special parsing for date fields
-                    if field_name in ("bookmarked_at", "retry_at", "created_at", "modified_at") and value and isinstance(value, str):
+                    if isinstance(field, models.DateTimeField) and value and isinstance(value, str):
                         value = parse_date(value)
+                    elif field.is_relation:
+                        # UUIDs in JSONL are strings. Compare their stored values
+                        # to avoid rewriting an unchanged foreign key.
+                        value = field.to_python(value)
 
-                    # Update field if value is provided and different
                     if value is not None and getattr(snapshot, field_name) != value:
                         setattr(snapshot, field_name, value)
                         update_fields.append(field_name)
@@ -4453,6 +4471,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 if update_fields:
                     snapshot.save(update_fields=update_fields + ["modified_at"])
 
+                if tag_list:
+                    snapshot.save_tags(tag_list, created_by=overrides.get("created_by_id"), append=True)
                 apply_explicit_status(snapshot, explicit_status)
                 return snapshot
             except Snapshot.DoesNotExist:
@@ -4505,16 +4525,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                     created_by_id=created_by_id,
                 )
                 rprint(f"[red]⚠️  Snapshot.from_json auto-created new crawl {crawl.id} for url={url}[/red]", file=sys.stderr)
-
-        # Snapshot.save copies crawl defaults only on creation. Rediscovery
-        # can supply explicit metadata, but must not restore removed defaults.
-        tags_raw = record.get("tags", "")
-        tag_list = []
-        if isinstance(tags_raw, list):
-            tag_list.extend(tag.strip() for tag in tags_raw if tag.strip())
-        elif tags_raw:
-            tag_list.extend(tag.strip() for tag in re.split(config.TAG_SEPARATOR_PATTERN, tags_raw) if tag.strip())
-        tag_list = list(dict.fromkeys(tag_list))
 
         # Check for existing snapshot with same URL in same crawl
         # (URLs can exist in multiple crawls, but should be unique within a crawl).
@@ -4570,12 +4580,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             snapshot = Snapshot.objects.create(**create_kwargs)
 
         if tag_list:
-            # Import is additive. Re-normalizing stored names can resolve a
-            # different tag, so only canonicalize the incoming names.
-            tag_ids = {Tag.get_or_create_by_name(tag)[0].pk for tag in tag_list}
-            existing_tag_ids = SnapshotTag.objects.filter(snapshot_id=snapshot.pk, tag_id__in=tag_ids).values_list("tag_id", flat=True)
-            if added_tag_ids := tag_ids.difference(existing_tag_ids):
-                snapshot.add_tag_ids(added_tag_ids)
+            snapshot.save_tags(tag_list, created_by=overrides.get("created_by_id"), append=True)
 
         # Queue for extraction and update additional fields
         update_fields = []
@@ -4658,7 +4663,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # Successful consumers may have seen incomplete inputs. Running the
         # normal schedule keeps parsers, hashes and search in the same order.
         if self.archiveresult_set.filter(status=ArchiveResult.StatusChoices.FAILED).exists():
-            return self.archive(overwrite=True)
+            return int(self.queue_for_extraction(overwrite=True))
         return 0
 
     # =========================================================================

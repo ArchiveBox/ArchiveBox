@@ -34,7 +34,7 @@ from archivebox.base_models.models import (
 )
 from archivebox.workers.models import RETRY_AT_MAX, ModelWithQueue
 from django_schedule_presets.schedule_util import next_run_for_schedule, validate_schedule
-from archivebox.misc.util import equivalent_urls, htmldecode, htmlencode, iri_to_uri, parse_date, sanitize_html_text, validate_url
+from archivebox.misc.util import equivalent_urls, htmlencode, iri_to_uri, parse_date, sanitize_html_text, validate_url
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
@@ -179,6 +179,16 @@ class CrawlSchedule(ModelWithUUID, ModelWithNotes):
 
 
 class CrawlQuerySet(PagedQuerySet):
+    def active_for_delete(self):
+        from archivebox.core.models import Snapshot
+
+        # A paused or cancelled crawl can still have a writer winding down.
+        writers = Snapshot.objects.filter(
+            crawl_id=models.OuterRef("pk"),
+            status__in=[Snapshot.StatusChoices.STARTED, Snapshot.DELETING_STATE],
+        )
+        return self.filter(Q(status=Crawl.StatusChoices.STARTED) | models.Exists(writers))
+
     def pause(self) -> int:
         # Admin changelist actions must stay set-based. Calling crawl.pause()
         # here fans out into per-crawl and per-snapshot writes and can
@@ -367,6 +377,12 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                     modified_at=now,
                 )
 
+    def requeue_for_snapshot(self, *, when: datetime) -> None:
+        # Scheduling a child must wake a stopped crawl without restarting
+        # an active one or replacing a newer owner's lease.
+        status = self.StatusChoices.STARTED if self.status == self.StatusChoices.STARTED else self.StatusChoices.QUEUED
+        self.update_and_requeue(status=status, retry_at=when)
+
     def start_now(self) -> bool:
         """Give a queued crawl the same priority as a new submission."""
         from archivebox.core.models import Snapshot
@@ -420,6 +436,56 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             children = set(executions.filter(parent_id__in=children).values_list("pk", flat=True)) - ids
             ids.update(children)
         return executions.filter(pk__in=ids).only("pk")
+
+    @classmethod
+    def delete_selected(cls, queryset: models.QuerySet["Crawl"]) -> tuple[int, dict[str, int]]:
+        from archivebox.misc.db import sqlite_immediate_transaction_mode
+
+        # Lock only the authorized selection in a stable order. The runner
+        # must not claim an idle sibling while we wait for an active writer.
+        with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+            selected = cls.objects.filter(pk__in=queryset.order_by().values("pk"))
+            ids = list(selected.order_by("pk").select_for_update().values_list("pk", flat=True))
+            selected = cls.objects.filter(pk__in=ids)
+            active = list(selected.active_for_delete().only("pk"))
+            total, counts = selected.exclude(pk__in=[crawl.pk for crawl in active]).delete()
+
+        # The runner must see cancellation before we wait for its lease.
+        for crawl in active:
+            crawl.stop_for_delete()
+            deleted, details = crawl.delete()
+            total += deleted
+            for label, count in details.items():
+                counts[label] = counts.get(label, 0) + count
+        return total, counts
+
+    def stop_for_delete(self) -> int:
+        from django.db import connections
+        from archivebox.core.models import Snapshot
+        from archivebox.misc.db import sqlite_immediate_transaction_mode
+
+        if connections["default"].in_atomic_block:
+            raise RuntimeError("Crawl cancellation must commit before waiting for active writers")
+        crawl_id_str = str(self.pk)
+        # request_delete reads folder membership before its UPDATE. Reserve the
+        # SQLite writer first so a concurrent runner can't invalidate that read.
+        with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+            # The runner must stop these output writers before normal cancellation
+            # cleanup, or DELETE waits for their graceful shutdown under the crawl lock.
+            snapshots = Snapshot.objects.filter(crawl_id=self.pk)
+            snapshots.filter(status=Snapshot.StatusChoices.STARTED).request_delete()
+            # Include requests already pending when the worker starts draining.
+            requested = snapshots.filter(status=Snapshot.DELETING_STATE).count()
+            self.cancel()
+
+        from archivebox.crawls.locks import crawl_lifecycle_lock
+        from archivebox.workers.runner import run_pending_crawls
+
+        with crawl_lifecycle_lock(crawl_id_str):
+            # Cancellation still needs to settle open children, but a sealed
+            # child awaiting a plugin retry is already safe to remove.
+            run_pending_crawls(crawl_id=crawl_id_str, daemon=False, skip_sealed_snapshot_maintenance=True)
+        return requested
 
     def delete(self, using=None, keep_parents=False):
         from django.db import connections, router
@@ -591,11 +657,13 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
     @staticmethod
     def parse_tag_names(tags: Iterable[str] | str, *, pattern: str = r",") -> list[str]:
+        from archivebox.core.models import Tag
+
         raw_tags = re.split(pattern, tags) if isinstance(tags, str) else tags
         tag_names: list[str] = []
         seen: set[str] = set()
         for raw_tag in raw_tags:
-            tag_name = htmldecode(sanitize_html_text(raw_tag)).strip()
+            tag_name = Tag.normalize_name(raw_tag)
             if not tag_name:
                 continue
             lowered = tag_name.lower()

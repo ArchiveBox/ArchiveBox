@@ -11,8 +11,6 @@ from ipaddress import IPv6Address, ip_address
 import uvicorn
 from uvicorn.supervisors import Multiprocess
 
-from archivebox.workers.memory_observer import MemoryObserver
-
 
 def _check_postgres_writer(conn):
     # Replace the pool's empty-query ping with one round trip that also
@@ -28,8 +26,6 @@ def _check_postgres_writer(conn):
 
 
 class WorkerApplication(BaseWorkerApplication):
-    observer = MemoryObserver
-
     @staticmethod
     def admission():
         # Wait until load() selects the worker's database settings.

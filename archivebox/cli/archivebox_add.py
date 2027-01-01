@@ -15,7 +15,7 @@ from typing import Any, TYPE_CHECKING
 
 import rich_click as click
 
-from archivebox.cli import cli_queryset, get_cli_user_pk
+from archivebox.cli import cli_queryset, cli_user_is_restricted, get_cli_user_pk, require_cli_add
 from archivebox.config import CONSTANTS
 from archivebox.misc.util import enforce_types, docstring
 from archivebox.misc.util import parse_filesize_to_bytes
@@ -135,6 +135,7 @@ def add(
 
     if folder_id is not None and not cli_queryset(Folder, "change").filter(pk=folder_id).exists():
         raise ValueError("Folder does not exist")
+    require_cli_add(Crawl)
     created_by_id = created_by_id or get_cli_user_pk()
     started_at = timezone.now()
 
@@ -146,7 +147,12 @@ def add(
         source_text = "\n".join(validate_url(str(url)) for url in urls)
 
     persona_name = (persona or "Default").strip() or "Default"
-    persona_obj = Persona.get_or_create_named(persona_name)
+    if cli_user_is_restricted():
+        persona_obj = Persona.find_named(persona_name)
+        if persona_obj is None or not cli_queryset(Persona).filter(pk=persona_obj.pk).exists():
+            raise click.ClickException("Persona unavailable.")
+    else:
+        persona_obj = Persona.get_or_create_named(persona_name)
     effective_persona_config = get_config(persona=persona_obj)
 
     # 2. Create a new Crawl with inline URLs
@@ -251,9 +257,6 @@ def add(
         if command is not None:
             command.mark_exited(exit_code=1)
         raise
-    if command is not None:
-        command.url = first_url
-        command.save(update_fields=["url", "modified_at"])
 
     print(f"[green]\\[+] Created Crawl {crawl.id} with max_depth={depth}[/green]")
     print(f"    [dim]First URL: {first_url}[/dim]")

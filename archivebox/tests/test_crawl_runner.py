@@ -204,7 +204,7 @@ def test_snapshot_preflight_keeps_database_on_orm_thread_and_preparation_closes_
             workers.append(kwargs["connection"])
 
     try:
-        runner.load_run_state()
+        async_to_sync(runner.load)()
         # async_to_sync runs Django's thread-sensitive work on this thread.
         # Resolving the output path must not reconnect from asyncio's file pool.
         connection_created.connect(opened)
@@ -236,7 +236,7 @@ def test_snapshot_payload_keeps_unbounded_content_out_of_hook_environment():
     Snapshot.objects.filter(id=snapshot.id).update(title=title)
     runner = CrawlRunner(crawl)
     try:
-        runner.load_run_state()
+        async_to_sync(runner.load)()
         payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
         context = json.loads(payload.config["EXTRA_CONTEXT"])
         assert context == {"snapshot_id": str(snapshot.id)}
@@ -253,14 +253,11 @@ def test_snapshot_payload_keeps_unbounded_content_out_of_hook_environment():
 def test_crawl_runner_creates_progress_reporter_without_a_tty(crawl):
     from archivebox.workers.runner import CrawlRunner
 
-    runner = CrawlRunner(crawl)
-    runner.load_run_state()
+    runner = CrawlRunner(crawl, selected_plugins=[])
+    asyncio.run(runner.run())
 
-    live_ui = runner._create_live_ui()
-
-    assert live_ui is not None
-    assert live_ui.interactive_tty is False
-    asyncio.run(runner.bus.destroy(clear=False))
+    assert runner._live_ui is not None
+    assert runner._live_ui.interactive_tty is False
 
 
 @pytest.mark.django_db(transaction=True)
@@ -333,7 +330,7 @@ def test_snapshot_payload_uses_crawl_chrome_dirs_by_default():
     other_snapshot.save()
 
     runner = CrawlRunner(crawl)
-    runner.load_run_state()
+    async_to_sync(runner.load)()
     crawl_downloads_sentinel = persona.runtime_downloads_dir_for_crawl(crawl) / "keep.txt"
     crawl_downloads_sentinel.write_text("keep")
     payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
@@ -380,7 +377,7 @@ def test_snapshot_payload_uses_snapshot_chrome_dirs_when_snapshot_isolated():
     other_snapshot.save()
 
     runner = CrawlRunner(crawl)
-    runner.load_run_state()
+    async_to_sync(runner.load)()
     payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id))
     other_payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(other_snapshot.id))
     config = payload.config
@@ -716,7 +713,7 @@ def test_machine_service_persists_only_derived_config_events(tmp_path, hermetic_
 
 
 @pytest.mark.django_db(transaction=True)
-def test_load_run_state_uses_real_lib_dir_for_machine_binary_config(tmp_path, hermetic_lib_dir):
+def test_crawl_runner_uses_real_lib_dir_for_machine_binary_config(tmp_path, hermetic_lib_dir):
     import archivebox.machine.models as machine_models
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.config.common import get_config
@@ -761,8 +758,8 @@ def test_load_run_state_uses_real_lib_dir_for_machine_binary_config(tmp_path, he
         created_by_id=get_or_create_system_user_pk(),
     )
 
-    runner = CrawlRunner(crawl)
-    snapshot_ids = runner.load_run_state()
+    runner = CrawlRunner(crawl, show_progress=False)
+    asyncio.run(runner.run())
 
     # Existing external binary overrides survive alongside managed binaries.
     # Missing paths and broken symlinks must not leak into runner config.
@@ -777,7 +774,7 @@ def test_load_run_state_uses_real_lib_dir_for_machine_binary_config(tmp_path, he
     assert runner.base_config["ABXPKG_LIB_DIR"] == resolved_lib_dir
     assert runner.base_config["CHROME_KEEPALIVE"] is False
     assert runner.selected_plugins == ["__archivebox_test_no_plugins__"]
-    assert Snapshot.objects.filter(id__in=snapshot_ids, crawl=crawl, url="https://example.com").count() == 1
+    assert Snapshot.objects.get(crawl=crawl, url="https://example.com").status == Snapshot.StatusChoices.SEALED
 
 
 @pytest.mark.django_db(transaction=True)
@@ -944,32 +941,49 @@ def test_crawl_setup_failure_preserves_unattempted_snapshots(tmp_path):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_crawl_runner_preflights_plugins_before_crawl_lifecycle(tmp_path):
-    from abx_dl.events import CrawlEvent, CrawlSetupEvent, InstallEvent
-    from archivebox.base_models.models import get_or_create_system_user_pk
+@pytest.mark.parametrize("algorithm", ["urls-one-by-one", "urls-all-at-once"])
+def test_crawl_runner_installs_plugins_in_crawl_setup(client, api_headers, recursive_test_site, cached_abxpkg_lib_dir, algorithm):
+    from abx_dl.events import CrawlEvent, InstallEvent
+    from abxpkg.binary_service import BinaryRequestEvent
     from archivebox.crawls.models import Crawl
     from archivebox.workers.runner import CrawlRunner
 
-    crawl = Crawl.objects.create(
-        urls="https://example.com",
-        config={
-            "ABXPKG_LIB_DIR": str(tmp_path / "lib"),
-            "PLUGINS": "base",
-            "CHROME_BINARY": "",
+    response = client.post(
+        "/api/v1/crawls/crawls",
+        data={
+            "urls": [recursive_test_site["root_url"]],
+            "config": {
+                "PLUGINS": "chrome,wget,screenshot",
+                "CRAWL_ALGORITHM": algorithm,
+                "ABXPKG_LIB_DIR": str(cached_abxpkg_lib_dir),
+                "CHROME_HEADLESS": True,
+                "CHROME_SANDBOX": False,
+                "CHROME_ISOLATION": "crawl",
+            },
         },
-        created_by_id=get_or_create_system_user_pk(),
+        content_type="application/json",
+        **api_headers,
     )
-    runner = CrawlRunner(crawl)
-    event_order = []
-    runner.bus.on(InstallEvent, lambda _event: event_order.append(InstallEvent))
-    runner.bus.on(CrawlEvent, lambda _event: event_order.append(CrawlEvent))
-    runner.bus.on(CrawlSetupEvent, lambda _event: event_order.append(CrawlSetupEvent))
+    assert response.status_code == 200, response.content
+    crawl = Crawl.objects.get(pk=response.json()["id"])
+    runner = CrawlRunner(crawl, show_progress=False)
+    requests = []
+    runner.bus.on(BinaryRequestEvent, lambda event: requests.append(event))
+    events = []
+    for event_type in (CrawlEvent, CrawlSetupEvent, InstallEvent, CrawlStartEvent):
+        runner.bus.on(event_type, lambda event: events.append(event))
 
     asyncio.run(runner.run())
 
-    assert event_order.count(InstallEvent) == 1
-    assert event_order.index(InstallEvent) < event_order.index(CrawlEvent)
-    assert event_order.index(InstallEvent) < event_order.index(CrawlSetupEvent)
+    # Both algorithms must finish one installation inside setup before
+    # admitting snapshots. A separate installation can outlive its crawl.
+    assert [type(event) for event in events] == [CrawlEvent, CrawlSetupEvent, InstallEvent, CrawlStartEvent]
+    execution, setup, install, start = events
+    assert setup.event_parent_id == start.event_parent_id == execution.event_id
+    assert install.event_parent_id == setup.event_id
+    assert requests
+    assert all(request.event_parent_id == install.event_id and request.auto_install for request in requests)
+    assert {"chrome", "wget"} <= {request.extra_context["plugin_name"] for request in requests}
 
 
 @pytest.mark.django_db(transaction=True)

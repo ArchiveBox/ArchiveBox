@@ -206,26 +206,39 @@ def snapshot_access(user, *, write=False, snapshot=None) -> Q:
     return access | Q(folder_id__in=accessible_folders(user, write=write, folder_id=snapshot.folder_id if snapshot is not None else None))
 
 
-def scoped_records(user, queryset, action="view"):
+def scoped_records(user, queryset, action="view", *, direct=False):
     """Django checks the model permission. Limit admin lists, choices and actions to authorized rows."""
-    if not (user.is_active and user.is_staff):
+    if not user.is_active:
+        return queryset.none()
+    model = queryset.model._meta.model_name
+    write = action != "view"
+    if direct and not write:
+        # Local CLI selections can include everything accessible by direct
+        # reference, even for readers without Django admin access.
+        if model == "snapshot":
+            return queryset.filter(visible_snapshots(user, direct=True))
+        if model == "crawl":
+            access = Q(permissions__in=[PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED]) | Q(created_by=user)
+            if user.is_staff and user.has_perm("crawls.view_crawl"):
+                access |= Q(folder_id__in=accessible_folders(user))
+            return queryset.filter(access)
+    if not user.is_staff:
         return queryset.none()
     if user.is_superuser:
         return queryset
-    model = queryset.model._meta.model_name
-    write = action != "view"
     if model == "tag" and not write:
         from archivebox.core.models import Snapshot
 
         # Retain the creator's own unused names. Other tags become visible
         # through an assignment, so a revoked share removes its suggestions.
         access = Q(created_by=user)
-        assignments = scoped_records(user, Snapshot.objects.filter(tags=OuterRef("pk")))
+        assignments = scoped_records(user, Snapshot.objects.filter(tags=OuterRef("pk")), direct=direct)
         return queryset.filter(access | Q(Exists(assignments)))
     if model == "archiveresult":
         from archivebox.core.models import Snapshot
 
-        return queryset.filter(snapshot_id__in=Snapshot.objects.filter(snapshot_access(user, write=write)))
+        access = visible_snapshots(user, direct=True) if direct and not write else snapshot_access(user, write=write)
+        return queryset.filter(snapshot_id__in=Snapshot.objects.filter(access))
     if model == "snapshot":
         access = snapshot_access(user, write=write)
     elif model == "folder":
@@ -302,7 +315,11 @@ def discoverable_snapshots_queryset(request: HttpRequest | None, queryset: Query
     # Only a complete, direct reference includes unlisted captures. Local exports have no request.
     if request is None or (is_admin_user(request) and cast("User", request.user).is_superuser):
         return queryset
+    return queryset.filter(visible_snapshots(request.user, direct=direct))
+
+
+def visible_snapshots(user, *, direct=False):
     visible = Q(permissions__in=[PERMISSIONS_PUBLIC, PERMISSIONS_UNLISTED]) if direct else Q(permissions=PERMISSIONS_PUBLIC)
-    if request.user.is_active:
-        visible |= snapshot_access(request.user)
-    return queryset.filter(visible)
+    if user.is_active:
+        visible |= snapshot_access(user)
+    return visible

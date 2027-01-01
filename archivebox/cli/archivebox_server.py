@@ -417,7 +417,7 @@ def server(
     print()
 
     _print_server_startup_warnings(runtime_config, host, port)
-    command = runtime_stack().current_command(Process.TypeChoices.SERVER, url=bind_url, worker_type=RUNTIME_STACK_STARTING)
+    command = runtime_stack().current_command(Process.TypeChoices.SERVER, worker_type=RUNTIME_STACK_STARTING)
 
     def workers_started() -> None:
         command.worker_type = ""

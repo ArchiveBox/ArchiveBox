@@ -47,15 +47,16 @@ def deletion_marker(when=None, request=None):
             cmd = f"{request.method} {request.path}"
         elif ctx and (ctx.info_name in ("remove", "delete") or get_cli_user()):
             user = get_cli_user()
-            api = "mcp" if user else "cli"
+            api = "mcp" if ctx.find_object(get_user_model()) else "cli"
             cmd = ctx.command_path
             if ctx.params.get("yes"):
                 cmd += " --yes"
-            if not user:
-                username = ctx.params.get("user") or "system"
+            if api == "cli":
+                username = ctx.meta.get("archivebox.username", "system")
                 if username != "system":
                     cmd += f" --user={username}"
-                user = get_user_model().objects.filter(username=username).only("pk", "username").first()
+                if user is None:
+                    user = get_user_model().objects.filter(username=username).only("pk", "username").first()
         machine = Machine.current_readonly(fields=("pk", "hostname"))
     except Exception:
         # Diagnostic attribution must never prevent a deletion.

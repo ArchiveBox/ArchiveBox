@@ -1,63 +1,15 @@
+{% extends "django_live_progress/progress_monitor.html" %}
 {% load static core_tags %}
-{% plugin_ui "chrome" "browser_style" %}
-<div id="progress-monitor" class="{% if not progress_auto_expand %}collapsed{% endif %}{% if not progress_standalone and not progress_scope %} empty{% endif %}"
-     data-progress-endpoint="{{ progress_endpoint|default:'/progress.json' }}"
-     data-progress-scope="{{ progress_scope|default:'global' }}"
-     data-auto-expand="{% if progress_auto_expand %}1{% else %}0{% endif %}">
-    <div class="header-bar">
-        <div class="metric-strip">
-            <div class="progress-summary">
-                <div class="orchestrator-status metric-badge" id="metric-status" tabindex="0">
-                    <svg class="status-icon" id="orchestrator-dot" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
-                    <span id="orchestrator-text">Loading status…</span>
-                </div>
-                <span class="metric-badge" id="metric-storage" hidden>
-                    <span id="metric-nodes" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h2M6 17.5h2"/></svg><span class="metric-text"></span></span>
-                    <span id="metric-size" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></svg><span class="metric-text"></span></span>
-                </span>
-            </div>
-            <div class="telemetry" id="progress-telemetry" aria-label="Capture and server metrics" hidden>
-                <span class="metric-badge" id="metric-throughput" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 6-6 4 4 8-10M15 5h6v6"/></svg><span class="metric-text">URLs/hr —</span></span>
-                <span class="metric-badge" id="metric-cpu" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/><path d="M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3M19 8h3m-3 4h3m-3 4h3"/></svg><span class="metric-text"></span></span>
-                <span class="metric-badge" id="metric-ram" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="11" rx="2"/><path d="M6 10v3m4-3v3m4-3v3m4-3v3M6 17v2m4-2v2m4-2v2m4-2v2"/></svg><span class="metric-text"></span></span>
-                <span class="metric-badge" id="metric-disk" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="1.5" width="18" height="21" rx="2"/><path d="M13 16a6 6 0 1 1 4.6-3.8"/><circle cx="12" cy="10" r="1" fill="currentColor"/><path d="m14 12 4 5a1.5 1.5 0 1 1-2.6 1.4Z" fill="currentColor" stroke-width="1"/></svg><span class="metric-text"></span></span>
-                <span class="metric-badge" id="metric-iops" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4"/></svg><span class="metric-text"></span></span>
-                <span class="metric-badge" id="metric-io-delay" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="metric-text"></span></span>
-                <span class="metric-badge" id="metric-web" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg><span class="metric-text"></span></span>
-            </div>
-            <span class="metric-badge" id="metric-indexing" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h1m-1 6h1m-1 6h1"/></svg><span class="metric-text">Indexing —</span></span>
-        </div>
-        <div class="header-right">
-            <button class="toggle-btn" id="progress-collapse" title="Toggle details" disabled aria-expanded="{% if progress_auto_expand %}true{% else %}false{% endif %}">
-                {% if progress_auto_expand %}Hide{% else %}Details{% endif %}
-            </button>
-        </div>
-    </div>
-
-    <div class="progress-content">
-        <div class="tree-container" id="tree-container">
-            <div class="idle-message" id="idle-message">Loading crawl progress…</div>
-            <div id="crawl-tree"></div>
-        </div>
-        {% include "progressmonitor/browser.html" %}
-    </div>
-</div>
-
-{% if not progress_standalone %}
-<script>
-    // Restore the chosen height before painting the table. Polling and tree
-    // controls can load independently from the versioned script.
-    (() => {
-        const monitor = document.getElementById('progress-monitor');
-        let saved;
-        try { saved = localStorage.getItem('progress-monitor-collapsed'); } catch (e) {}
-        if (saved == null || monitor.classList.contains('collapsed') === (saved === 'true')) return;
-        const collapsed = saved === 'true';
-        monitor.classList.toggle('collapsed', collapsed);
-        const button = monitor.querySelector('#progress-collapse');
-        button.textContent = collapsed ? 'Details' : 'Hide';
-        button.setAttribute('aria-expanded', String(!collapsed));
-    })();
-</script>
-{% endif %}
-<script defer src="{% static 'progress-monitor.js' %}"></script>
+{% block styles %}{% plugin_ui "chrome" "browser_style" %}{% endblock %}
+{% block visibility %}{% if not progress_standalone and not progress_scope and not progress_active %} empty{% endif %}{% endblock %}
+{% block attributes %}{% if progress_scope == "snapshot" %}data-read-only {% endif %}{% endblock %}
+{% block metrics_label %}Capture and server metrics{% endblock %}
+{% block rate_label %}URLs/hr{% endblock %}
+{% block metrics %}
+<span class="metric-badge" id="metric-indexing" tabindex="0" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h1m-1 6h1m-1 6h1"/></svg><span class="metric-text">Indexing —</span></span>
+{% endblock %}
+{% block loading %}Loading crawl progress…{% endblock %}
+{% block tree_id %}crawl-tree{% endblock %}
+{% block panel %}{% include "progressmonitor/browser.html" %}{% endblock %}
+{% block start %}{% endblock %}
+{% block scripts %}<script defer src="{% static 'progress-monitor.js' %}"></script>{% endblock %}

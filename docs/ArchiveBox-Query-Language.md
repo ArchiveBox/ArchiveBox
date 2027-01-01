@@ -127,13 +127,22 @@ Use metadata filters for Smart Folders and [Rules](https://archivebox.io/docs/de
 
 ## ⌨️ CLI and REST API
 
-Quote the full query in `archivebox list` or `archivebox search` to preserve spaces and parentheses.
+The CLI uses this language by default in `archivebox list`, `search`, `snapshot list`, `update` and `remove`. Quote the full query to preserve spaces and parentheses. Preview matches with `list` before using the same expression with `update` or `remove`.
 
 ```bash
 archivebox list 'site:*.nasa.gov (title:Webb OR title:Hubble)'
 ```
 
-For the [REST API](https://archivebox.io/reference/rest-api/), set `search_mode=query` and send the expression as `search`. `--data-urlencode` preserves the spaces, parentheses and wildcard.
+Use `--user=USERNAME` for a local account’s scope. Omitting it gives unrestricted `system` access. For literal URLs use `-f exact`. See [CLI filters](https://archivebox.io/docs/dev/Usage/#filter-snapshots) for all matching modes.
+
+The [REST API](https://archivebox.io/reference/rest-api/) accepts the same expression in two forms. Both use the authenticated account’s permissions.
+
+| Endpoint | How to send the expression |
+| --- | --- |
+| `POST /api/v1/cli/search`, `/api/v1/cli/update`, `/api/v1/cli/remove` | Send JSON such as `{"filter_patterns":["site:*.nasa.gov (title:Webb OR title:Hubble)"]}`. The default `filter_type` is `query`. |
+| `GET /api/v1/core/snapshots` | Pass the expression in `search` with `search_mode=query`. |
+
+For the GET request, `--data-urlencode` preserves the spaces, parentheses and wildcard.
 
 ```bash
 curl --get 'http://api.archivebox.localhost:5797/api/v1/core/snapshots' \

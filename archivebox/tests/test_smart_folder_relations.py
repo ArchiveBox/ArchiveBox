@@ -93,6 +93,8 @@ def test_smart_folder_selects_m2m_and_fk_values_by_name(browser_runtime, live_se
             page.locator("#id_password").fill("testpassword")
             page.get_by_role("button", name="Log in", exact=True).click()
             row = page.locator(f'.folder-row[data-folder-id="{folder.pk}"]')
+            # The first progress update can move this row below the pointer, hiding its actions.
+            expect(page.locator("#metric-status[aria-label]")).to_have_count(1)
             row.hover()
             row.get_by_role("button", name="Actions for Fixture folder", exact=True).click()
             row.get_by_role("menuitem", name="Edit Rules", exact=True).click()

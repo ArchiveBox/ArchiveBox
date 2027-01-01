@@ -115,14 +115,14 @@ def browser_settings_to_config(extension_persona_id: str, settings: PersonaBrows
     }
 
     if "user_agent" in settings.model_fields_set:
-        config.update(
-            {
-                "USER_AGENT": settings.user_agent,
-                "CHROME_USER_AGENT": settings.user_agent,
-                "WGET_USER_AGENT": settings.user_agent,
-                "CURL_USER_AGENT": settings.user_agent,
-            },
-        )
+        from archivebox.plugins.discovery import get_plugin_config_resolver
+
+        # A saved override takes precedence over its fallback. Sync the declared
+        # overrides too so changing or clearing the identity reaches every hook.
+        config["USER_AGENT"] = settings.user_agent
+        for key, prop in get_plugin_config_resolver().properties.items():
+            if prop.get("x-fallback") == "USER_AGENT":
+                config[key] = settings.user_agent
     if "viewport_size" in settings.model_fields_set:
         config.update(
             {

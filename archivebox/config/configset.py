@@ -1,7 +1,7 @@
 """ArchiveBox-specific computed and runtime settings."""
 
 # Historical migrations import the base settings type from this module.
-from django_abxconfig.configset import BaseConfigSet as BaseConfigSet
+from django_abx_config.configset import BaseConfigSet as BaseConfigSet
 
 RUNTIME_REPORTING_CONFIG_KEYS = frozenset(
     {"IS_TTY", "IN_DOCKER", "IN_QEMU", "ANSI", "ABX_RUNTIME", "DATA_DIR"},

@@ -1219,8 +1219,11 @@ print(local)
         assert not any('AS "bytes"' in query["sql"] for query in queries)
         print(f"cached progress response: median={sorted(timings)[10]:.1f}ms max={max(timings):.1f}ms")
 
-    def test_collection_refresh_is_not_starved_by_crawl_totals(self, client, admin_user, snapshot, monkeypatch):
+    def test_collection_refresh_is_not_starved_by_crawl_totals(self, client, admin_user, snapshot):
+        from threading import current_thread
+
         from django.core.cache import caches
+        from django.db.backends.signals import connection_created
 
         cache = caches["progress"]
 
@@ -1233,25 +1236,30 @@ print(local)
         cache.clear()
         client.force_login(admin_user)
 
-        # Model a busy scheduler: a queued stats worker cannot finish before
-        # the current HTTP response. The same caller must not give that slot
-        # to crawl detail before servicing its explicitly requested total.
+        # Hold the first real worker at its database connection so it cannot
+        # release the shared refresh slot before the HTTP response arrives.
+        connected, release = Event(), Event()
         workers = []
 
-        class DeferredThread(Thread):
-            def start(self):
-                workers.append(self)
+        def wait_for_response(**kwargs):
+            worker = current_thread()
+            if worker.name in {"collection-summary", "crawl-summary"}:
+                workers.append(worker)
+                connected.set()
+                release.wait(timeout=10)
 
-        monkeypatch.setattr(collection, "Thread", DeferredThread)
+        connection_created.connect(wait_for_response)
         try:
             response = client.get(reverse("live_progress"), {"collection": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
             assert response.status_code == 200, response.content
             assert response.json()["crawls_active"] == 1
             assert response.json()["collection"] is None
+            assert connected.wait(timeout=5)
             assert [worker.name for worker in workers] == ["collection-summary"]
         finally:
+            connection_created.disconnect(wait_for_response)
+            release.set()
             for worker in workers:
-                Thread.start(worker)
                 worker.join(timeout=5)
                 assert not worker.is_alive()
 
@@ -1453,6 +1461,8 @@ print(local)
         tmp_path,
     ):
         import hashlib
+        import json
+        import psutil
         import sys
         import time
 
@@ -1504,23 +1514,25 @@ print(local)
 
         runner = Thread(target=run_snapshot, name="archivebox-test-screencast-runner")
         runner.start()
-        writer = None
+        browser = None
         try:
             assert painted_http_server.request_started.wait(timeout=60)
             deadline = time.monotonic() + 90
             while time.monotonic() < deadline:
                 assert errors == []
                 assert not list(durable_dir.glob("*.jpg")), "Live frames must not churn durable archive storage"
-                if writer is None and frame.is_file():
+                if browser is None and frame.is_file():
                     assert frame.read_bytes().startswith(b"\xff\xd8\xff")
                     process = Process.objects.get(pwd=str(durable_dir), status=Process.StatusChoices.RUNNING)
                     assert process.pid and process.started_at
-                    # The producer now samples even static pages. Pause the real
-                    # writer to exercise serving an aged frame while it is alive.
                     writer = process.proc
                     assert writer is not None
                     assert any("chrome_screencast" in arg for arg in writer.cmdline())
-                    writer.suspend()
+                    # Pause Chrome so the live writer stops receiving fresh frames.
+                    # Suspending the writer itself can block asyncio in waitpid on macOS.
+                    pid = json.loads((Path(snapshot.output_dir) / "chrome/browser.json").read_text())["pid"]
+                    browser = next(child for child in psutil.Process().children(recursive=True) if child.pid == pid)
+                    browser.suspend()
                 if frame.is_file() and time.time() - frame.stat().st_mtime > 16:
                     break
                 time.sleep(0.1)
@@ -1556,8 +1568,8 @@ print(local)
             assert b"".join(image_response.streaming_content) == frame.read_bytes()
         finally:
             try:
-                if writer is not None and writer.is_running():
-                    writer.resume()
+                if browser is not None and browser.is_running():
+                    browser.resume()
             finally:
                 runner.join(timeout=120)
         assert not runner.is_alive()
@@ -2018,7 +2030,7 @@ print(local)
             process_probes = [
                 stats[0]
                 for (source, _line, function), stats in profile_stats(profile).items()
-                if source.endswith("machine/models.py") and function == "proc"
+                if source.endswith("django_machine_process/models.py") and function == "proc"
             ]
             assert process_probes == [1]
         finally:
@@ -2533,8 +2545,10 @@ print(local)
                 get_plugin_icon("chrome"),
             )
             page.wait_for_timeout(1500)
-            labels = page.locator("#progress-monitor .extractor-badge .badge-label").all_text_contents()
-            assert labels == ["parse txt urls", "chrome wait"]
+            labels = page.locator("#progress-monitor .extractor-badge .badge-label")
+            assert labels.all_text_contents() == ["parse txt urls", "chrome wait"]
+            # A hidden label still has text, but leaves only the elapsed time on the page.
+            assert all(label.is_visible() for label in labels.all())
 
             # The completion is recorded after the hook already exited, as it is
             # when the bus event lands after the browser's last extrapolation.
@@ -2833,6 +2847,12 @@ class TestLiveProgressDisplayWindow:
                     expect(eta).to_be_visible()
                     expect(row.locator(".status-badge.queued")).to_be_visible()
                     assert previous.evaluate("el => el.scrollWidth <= el.clientWidth")
+                    # The retry label can fit in its own box and still overlap
+                    # the favicon when the URL runs out of space.
+                    assert previous.evaluate(
+                        """el => el.parentElement.querySelector('.snapshot-favicon').getBoundingClientRect().right
+                            <= el.getBoundingClientRect().left""",
+                    )
                     assert require(row.bounding_box())["height"] <= require(other.bounding_box())["height"]
                     if width == 320:
                         expect(card.locator(".crawl-stats time")).to_be_hidden()
@@ -2916,6 +2936,84 @@ class TestLiveProgressDisplayWindow:
         payload = client.get(reverse("live_progress"), HTTP_HOST=ADMIN_TEST_HOST).json()
         assert [crawl["id"] for crawl in payload["active_crawls"]] == queued[:3]
         assert payload["hidden_crawls"] == []
+
+    def test_library_progress_uses_the_viewers_queue_before_the_first_poll(self, client, admin_user, crawl, django_assert_num_queries):
+        from django.core.cache import cache
+        from lxml.html import fromstring
+
+        from archivebox.progressmonitor.views import has_live_progress
+
+        cache.clear()
+        # A queued crawl has no snapshots during setup. The first response
+        # needs only its existence, and subsequent pages can share the poll.
+        with django_assert_num_queries(1):
+            assert has_live_progress(admin_user)
+        client.force_login(admin_user)
+        library = client.get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST)
+        assert library.status_code == 200
+        monitor = fromstring(library.content).get_element_by_id("progress-monitor")
+        assert "empty" not in monitor.classes
+        assert "data-hide-when-idle" in monitor.attrib
+        payload = client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()
+        assert payload["crawls_queued"] == 1
+        with django_assert_num_queries(0):
+            assert has_live_progress(admin_user)
+
+        # Both staff members can view the Library, but the other one has no
+        # permission to see this private crawl, even with a warm admin sample.
+        other = user_manager().create_user(username="staff", is_staff=True)
+        grant(other, "core.view_snapshot", "crawls.view_crawl")
+        assert other.has_perm("crawls.view_crawl")
+        with django_assert_num_queries(1):
+            assert not has_live_progress(other)
+        client.force_login(other)
+        library = client.get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST)
+        assert library.status_code == 200
+        monitor = fromstring(library.content).get_element_by_id("progress-monitor")
+        assert "empty" in monitor.classes
+        assert "data-hide-when-idle" in monitor.attrib
+        payload = client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()
+        assert payload["crawls_queued"] == 0
+        with django_assert_num_queries(0):
+            assert not has_live_progress(other)
+            assert has_live_progress(admin_user)
+        cache.clear()
+
+    def test_library_hides_progress_for_a_started_snapshot_after_its_hook_exits(
+        self,
+        client,
+        admin_user,
+        snapshot,
+        real_snapshot_hook_projection,
+    ):
+        from django.core.cache import cache
+        from lxml.html import fromstring
+
+        from archivebox.machine.models import Process
+
+        # The snapshot remains started until finalization. This viewer can see
+        # the snapshot, but its parent crawl must not keep the strip open.
+        process, _ = real_snapshot_hook_projection
+        assert process.status == Process.StatusChoices.EXITED
+        assert process.exit_code == 0
+        snapshot.refresh_from_db()
+        assert snapshot.status == snapshot.StatusChoices.STARTED
+        admin_user.is_superuser = False
+        admin_user.save(update_fields=["is_superuser"])
+        grant(admin_user, "core.view_snapshot")
+        client.force_login(admin_user)
+        cache.clear()
+        library = client.get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST)
+        assert library.status_code == 200
+        document = fromstring(library.content)
+        assert document.xpath("//tr[@data-snapshot-id=$id]", id=str(snapshot.pk))
+        monitor = document.get_element_by_id("progress-monitor")
+        assert "empty" in monitor.classes
+        assert "data-hide-when-idle" in monitor.attrib
+        payload = client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()
+        assert payload["snapshots_active"] == payload["snapshots_queued"] == 0
+        assert "crawls_queued" not in payload
+        cache.clear()
 
     def test_live_progress_hidden_crawl_links_are_scoped_to_staff_owner(self, client, admin_user):
         from archivebox.crawls.models import Crawl
@@ -3098,6 +3196,8 @@ class TestLiveProgressDisplayWindow:
         cache.clear()
         collapsed = client.get(reverse("live_progress"), {"poll": 1, "tree": 0}, HTTP_HOST=ADMIN_TEST_HOST).json()
         assert collapsed["snapshots_active"] == 1
+        assert collapsed["crawls_active"] == 4
+        assert collapsed["crawls_queued"] == 1
         assert "active_crawls" not in collapsed
         full_response = client.get(reverse("live_progress"), HTTP_HOST=ADMIN_TEST_HOST)
         assert full_response.status_code == 200, full_response.content

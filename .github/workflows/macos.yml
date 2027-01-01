@@ -19,6 +19,11 @@ env:
   AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY_ARCHIVEBOX }}
 
 jobs:
+  django-packages:
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
+    uses: ./.github/workflows/django-packages.yml
+
   changes:
     runs-on: ubuntu-26.04
     outputs:
@@ -33,7 +38,7 @@ jobs:
       actions: read
       contents: read
       id-token: write
-    needs: changes
+    needs: [changes, django-packages]
     if: needs.changes.outputs.changed == 'true'
     uses: ./.github/workflows/test.yml
     with:
@@ -45,7 +50,7 @@ jobs:
       actions: read
       contents: read
       id-token: write
-    needs: changes
+    needs: [changes, django-packages]
     if: needs.changes.outputs.changed == 'true'
     uses: ./.github/workflows/pip.yml
     with:

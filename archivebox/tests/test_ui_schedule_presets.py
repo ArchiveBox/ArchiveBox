@@ -21,30 +21,39 @@ def test_schedule_shortcuts_overwrite_without_submitting(live_server, admin_user
         page.get_by_label("Username:", exact=True).fill(admin_user.username)
         page.get_by_label("Password:", exact=True).fill("testpassword")
         page.get_by_role("button", name="Log in", exact=True).click()
+        # The native disclosure works before the deferred schedule script has registered its click handler.
+        page.wait_for_url(url, wait_until="domcontentloaded")
         page.get_by_text("Advanced options", exact=True).click()
         field = page.get_by_label("Schedule:", exact=True)
+        repeat = page.get_by_label("Repeat interval")
+        advanced = page.get_by_role("button", name="Advanced", exact=True)
+        expect(field).to_be_hidden()
+        advanced.click()
+        expect(field).to_be_focused()
         field.fill("0 */6 * * *")
-        daily = page.get_by_role("button", name="Set schedule to daily", exact=True)
-        weekly = page.get_by_role("button", name="Set schedule to weekly", exact=True)
-        daily.click()
+        repeat.select_option(label="Daily")
         expect(field).to_have_value("daily")
-        expect(field).to_be_focused()
-        weekly.press("Enter")
+        repeat.focus()
+        repeat.press("w")
         expect(field).to_have_value("weekly")
-        expect(field).to_be_focused()
-        daily.click()
+        expect(repeat).to_be_focused()
+        repeat.select_option(label="Daily")
         expect(field).to_have_value("daily")
+        advanced.click()
+        expect(field).to_be_hidden()
+        advanced.click()
+        expect(field).to_be_focused()
         field.fill("0 3 * * 1")
         expect(field).to_have_value("0 3 * * 1")
         assert page.url == url
         geometry = page.locator(".schedule-presets").evaluate("""element => {
-            const input = element.querySelector('input').getBoundingClientRect();
-            const buttons = element.querySelector('.schedule-presets-shortcuts').getBoundingClientRect();
-            return {inputTop: input.top, inputRight: input.right, buttonsBottom: buttons.bottom,
-                    buttonsRight: buttons.right, buttonsLeft: buttons.left, viewport: innerWidth};
+            const input = element.querySelector('input[type=text]').getBoundingClientRect();
+            const row = element.querySelector('.schedule-presets-row').getBoundingClientRect();
+            return {inputTop: input.top, inputRight: input.right, rowBottom: row.bottom,
+                    rowRight: row.right, rowLeft: row.left, viewport: innerWidth};
         }""")
-        assert geometry["buttonsBottom"] <= geometry["inputTop"]
-        assert geometry["buttonsRight"] <= geometry["inputRight"]
-        assert 0 <= geometry["buttonsLeft"] < geometry["buttonsRight"] <= geometry["viewport"]
+        assert geometry["rowBottom"] <= geometry["inputTop"]
+        assert geometry["rowRight"] <= geometry["inputRight"]
+        assert 0 <= geometry["rowLeft"] < geometry["rowRight"] <= geometry["viewport"]
         browser.close()
     assert not ImporterSource.objects.exists()

@@ -16,7 +16,7 @@ def test_readwise_importer_preserves_metadata_and_password(initialized_archive, 
     example["nextPageCursor"] = None
     (root / "reader.json").write_text(json.dumps(example))
     script = """
-import asyncio, json, os, re
+import json, os, re
 from html import unescape
 from lxml.html import fromstring
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "archivebox.core.settings")
@@ -30,7 +30,7 @@ from archivebox.crawls.models import Crawl
 from archivebox.importers.models import ImporterSource
 from archivebox.importers.service import run_next_importer
 from archivebox.plugins.discovery import get_plugin_catalog
-from archivebox.workers.runner import CrawlRunner
+from archivebox.workers.runner import run_crawl
 
 user = get_user_model().objects.create_superuser(username="reader-test", password="readwise-test-password")
 client = Client(HTTP_HOST="admin.archivebox.localhost:5797")
@@ -62,11 +62,10 @@ assert run_next_importer()
 run = source.runs.get(action="import")
 assert run.status == "succeeded", run.message
 assert run.crawl.config["PARSER"] == "jsonl"
-runner = CrawlRunner(run.crawl, show_progress=False)
-try:
-    runner.load_run_state()
-finally:
-    asyncio.run(runner.bus.destroy(clear=False))
+# Verify the imported metadata survives completion without recapturing the original pages.
+run_crawl(str(run.crawl_id), selected_plugins=[], show_progress=False)
+run.crawl.refresh_from_db()
+assert run.crawl.status == Crawl.StatusChoices.SEALED
 examples = json.loads((get_plugin_catalog()["importer_readwise"].path / "examples/reader-list.json").read_text())["results"]
 assert Snapshot.objects.count() == len(examples)
 for document in examples:

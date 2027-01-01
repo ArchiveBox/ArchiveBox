@@ -3,6 +3,7 @@ from __future__ import annotations
 __package__ = "archivebox.machine"
 
 import platform
+import signal
 import sys
 from pathlib import Path
 from django_compact_uuid import CompactUUIDField, uuid7
@@ -478,7 +479,9 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
     )
 
     unmanaged_types = (TypeChoices.SERVER, TypeChoices.ADD, TypeChoices.UPDATE)
+    timeout_types = (TypeChoices.HOOK, TypeChoices.BINARY)
     archiveresult: ArchiveResult
+    export_report: dict
 
     delete_after_final_statuses = (machine_models.Process.StatusChoices.EXITED,)
 
@@ -506,6 +509,10 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
                 name="single_active_runner_per_data_dir",
             ),
         ]
+
+    def unowned_exit_code(self) -> int:
+        # A hook without a recorded exit code must not count as a successful result.
+        return 128 + signal.SIGTERM if self.process_type == self.TypeChoices.HOOK else 0
 
     def save(self, *args, hook_subscribed=None, **kwargs):
         fields = kwargs.get("update_fields")

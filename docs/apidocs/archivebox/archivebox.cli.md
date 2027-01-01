@@ -67,6 +67,54 @@ archivebox.cli.archivebox_manage
 :class: autosummary longtable
 :align: left
 
+* - {py:obj}`get_cli_user <archivebox.cli.get_cli_user>`
+  - ```{autodoc2-docstring} archivebox.cli.get_cli_user
+    :summary:
+    ```
+* - {py:obj}`cli_user_is_restricted <archivebox.cli.cli_user_is_restricted>`
+  - ```{autodoc2-docstring} archivebox.cli.cli_user_is_restricted
+    :summary:
+    ```
+* - {py:obj}`require_cli_superuser <archivebox.cli.require_cli_superuser>`
+  - ```{autodoc2-docstring} archivebox.cli.require_cli_superuser
+    :summary:
+    ```
+* - {py:obj}`require_cli_add <archivebox.cli.require_cli_add>`
+  - ```{autodoc2-docstring} archivebox.cli.require_cli_add
+    :summary:
+    ```
+* - {py:obj}`_select_cli_user <archivebox.cli._select_cli_user>`
+  - ```{autodoc2-docstring} archivebox.cli._select_cli_user
+    :summary:
+    ```
+* - {py:obj}`_add_user_option <archivebox.cli._add_user_option>`
+  - ```{autodoc2-docstring} archivebox.cli._add_user_option
+    :summary:
+    ```
+* - {py:obj}`get_cli_user_pk <archivebox.cli.get_cli_user_pk>`
+  - ```{autodoc2-docstring} archivebox.cli.get_cli_user_pk
+    :summary:
+    ```
+* - {py:obj}`cli_queryset <archivebox.cli.cli_queryset>`
+  - ```{autodoc2-docstring} archivebox.cli.cli_queryset
+    :summary:
+    ```
+* - {py:obj}`_report_skipped <archivebox.cli._report_skipped>`
+  - ```{autodoc2-docstring} archivebox.cli._report_skipped
+    :summary:
+    ```
+* - {py:obj}`cli_action_queryset <archivebox.cli.cli_action_queryset>`
+  - ```{autodoc2-docstring} archivebox.cli.cli_action_queryset
+    :summary:
+    ```
+* - {py:obj}`cli_action_record <archivebox.cli.cli_action_record>`
+  - ```{autodoc2-docstring} archivebox.cli.cli_action_record
+    :summary:
+    ```
+* - {py:obj}`cli_can_create_record <archivebox.cli.cli_can_create_record>`
+  - ```{autodoc2-docstring} archivebox.cli.cli_can_create_record
+    :summary:
+    ```
 * - {py:obj}`cli <archivebox.cli.cli>`
   - ```{autodoc2-docstring} archivebox.cli.cli
     :summary:
@@ -115,12 +163,102 @@ archivebox.cli.archivebox_manage
 
 ````
 
-`````{py:class} ArchiveBoxGroup
+````{py:function} get_cli_user()
+:canonical: archivebox.cli.get_cli_user
+
+```{autodoc2-docstring} archivebox.cli.get_cli_user
+```
+````
+
+````{py:function} cli_user_is_restricted()
+:canonical: archivebox.cli.cli_user_is_restricted
+
+```{autodoc2-docstring} archivebox.cli.cli_user_is_restricted
+```
+````
+
+````{py:function} require_cli_superuser()
+:canonical: archivebox.cli.require_cli_superuser
+
+```{autodoc2-docstring} archivebox.cli.require_cli_superuser
+```
+````
+
+````{py:function} require_cli_add(model)
+:canonical: archivebox.cli.require_cli_add
+
+```{autodoc2-docstring} archivebox.cli.require_cli_add
+```
+````
+
+````{py:function} _select_cli_user(ctx, param, value)
+:canonical: archivebox.cli._select_cli_user
+
+```{autodoc2-docstring} archivebox.cli._select_cli_user
+```
+````
+
+````{py:function} _add_user_option(command)
+:canonical: archivebox.cli._add_user_option
+
+```{autodoc2-docstring} archivebox.cli._add_user_option
+```
+````
+
+````{py:function} get_cli_user_pk()
+:canonical: archivebox.cli.get_cli_user_pk
+
+```{autodoc2-docstring} archivebox.cli.get_cli_user_pk
+```
+````
+
+````{py:function} cli_queryset(model, action='view', *, user=None)
+:canonical: archivebox.cli.cli_queryset
+
+```{autodoc2-docstring} archivebox.cli.cli_queryset
+```
+````
+
+````{py:function} _report_skipped(count)
+:canonical: archivebox.cli._report_skipped
+
+```{autodoc2-docstring} archivebox.cli._report_skipped
+```
+````
+
+````{py:function} cli_action_queryset(rows, action='change', *, user=None)
+:canonical: archivebox.cli.cli_action_queryset
+
+```{autodoc2-docstring} archivebox.cli.cli_action_queryset
+```
+````
+
+````{py:function} cli_action_record(model, action='change', **lookup)
+:canonical: archivebox.cli.cli_action_record
+
+```{autodoc2-docstring} archivebox.cli.cli_action_record
+```
+````
+
+````{py:function} cli_can_create_record(model, record)
+:canonical: archivebox.cli.cli_can_create_record
+
+```{autodoc2-docstring} archivebox.cli.cli_can_create_record
+```
+````
+
+`````{py:class} ArchiveBoxGroup(name: str | None = None, commands: collections.abc.MutableMapping[str, click.core.Command] | collections.abc.Sequence[click.core.Command] | None = None, invoke_without_command: bool = False, no_args_is_help: bool | None = None, subcommand_metavar: str | None = None, chain: bool = False, result_callback: typing.Callable[..., typing.Any] | None = None, **kwargs: typing.Any)
 :canonical: archivebox.cli.ArchiveBoxGroup
 
 Bases: {py:obj}`rich_click.Group`
 
 ```{autodoc2-docstring} archivebox.cli.ArchiveBoxGroup
+```
+
+```{rubric} Initialization
+```
+
+```{autodoc2-docstring} archivebox.cli.ArchiveBoxGroup.__init__
 ```
 
 ````{py:attribute} meta_commands
@@ -212,9 +350,6 @@ Bases: {py:obj}`rich_click.Group`
 
 ````{py:method} get_command(ctx, cmd_name)
 :canonical: archivebox.cli.ArchiveBoxGroup.get_command
-
-```{autodoc2-docstring} archivebox.cli.ArchiveBoxGroup.get_command
-```
 
 ````
 

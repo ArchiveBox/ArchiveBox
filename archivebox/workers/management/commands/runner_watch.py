@@ -6,11 +6,6 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument(
-            "--bind-url",
-            default="",
-            help="Runserver bind URL to watch, e.g. http://127.0.0.1:5797",
-        )
-        parser.add_argument(
             "--interval",
             type=float,
             default=1.0,
@@ -29,13 +24,11 @@ class Command(BaseCommand):
         from archivebox.workers.supervisord_util import RUNNER_WORKER, supervisord
         from django_supervisord_takeover.supervisord_util import SupervisordConnectionCache, get_worker, stop_worker
 
-        bind_url = kwargs.get("bind_url") or os.environ.get("ARCHIVEBOX_RUNSERVER_BIND_URL") or ""
         current = Process.current()
         current.mark_running(
             process_type=Process.TypeChoices.WORKER,
             worker_type="worker_runner_watch",
             pwd=str(CONSTANTS.DATA_DIR),
-            url=bind_url,
             timeout=CONSTANTS.MAX_HOOK_RUNTIME_SECONDS,
         )
 
@@ -62,7 +55,6 @@ class Command(BaseCommand):
                 process_type=Process.TypeChoices.WORKER,
                 worker_type="worker_runserver",
                 pwd=str(CONSTANTS.DATA_DIR),
-                url=bind_url,
             ).order_by("-started_at", "-created_at"):
                 if proc.is_running and (local_process := proc.proc) is not None:
                     try:

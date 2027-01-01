@@ -22,7 +22,7 @@ from archivebox.core.models import Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Binary, Machine
 from archivebox.personas.models import Persona
-from archivebox.workers.runner import CrawlRunner
+from archivebox.workers.runner import CrawlRunner, run_crawl
 from archivebox.workers.models import RETRY_AT_MAX
 
 pytestmark = pytest.mark.django_db
@@ -479,6 +479,44 @@ def test_add_view_rejects_fractional_crawl_size_before_creation(client, admin_us
     assert Crawl.objects.count() == count
 
 
+def test_add_view_previews_feed_items(client, admin_user):
+    client.force_login(admin_user)
+    # The feed URL and the comments link are both in the source. Only the
+    # article link is a Snapshot emitted by the feed parser.
+    source = """<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hacker News -->
+<rss version="2.0">
+<channel>
+<title>Hacker News</title>
+<link>https://news.ycombinator.com/</link>
+<description>Links for the intellectually curious, ranked by readers.</description>
+<item>
+<title>River-1-Base: 2.66T-parameter open-weight model</title>
+<link>https://river.ai/river-1-base</link>
+<pubDate>Thu, 31 Dec 2026 18:35:42 +0000</pubDate>
+<comments>https://news.ycombinator.com/item?id=51136885</comments>
+<description>
+<![CDATA[<a href="https://news.ycombinator.com/item?id=51136885">Comments</a>]]>
+</description>
+</item>
+</channel>
+</rss>"""
+    preview = client.post(reverse("add"), {"preview": "1", "url": source}, HTTP_HOST=ADMIN_HOST)
+    assert preview.json() == {"format": "rss", "urls": ["https://river.ai/river-1-base"]}
+    assert not Crawl.objects.exists()
+
+
+def test_add_view_preserves_escaped_json_urls(client, admin_user):
+    client.force_login(admin_user)
+    url = "https://www.brendangregg.com/blog//2026-12-29/performance-prompts.html"
+    source = json.dumps([{"title": "Performance Prompts", "url": url, "tags": ["performance engineering"]}]).replace("/", r"\/")
+    preview = client.post(reverse("add"), {"preview": "1", "url": source}, HTTP_HOST=ADMIN_HOST)
+    assert preview.json()["urls"] == [url]
+    response = client.post(reverse("add"), {**ADD_FORM_DEFAULTS, "url": source, "permissions": "private"}, HTTP_HOST=ADMIN_HOST)
+    assert response.status_code == 302
+    assert Crawl.objects.get().urls == source
+
+
 def test_add_view_creates_crawl_with_tag_and_url_filter_overrides(client, admin_user):
     client.force_login(admin_user)
 
@@ -878,8 +916,9 @@ def test_add_view_local_path_tokens_never_import_file_contents(client, admin_use
     assert response.status_code == 302, response.content
     crawl = Crawl.objects.latest("created_at")
     assert crawl.urls == submitted
-    runner = CrawlRunner(crawl, selected_plugins=["parse_txt_urls"], show_progress=False)
-    runner.load_run_state()
+    run_crawl(str(crawl.pk), selected_plugins=["parse_txt_urls"], show_progress=False)
+    crawl.refresh_from_db()
+    assert crawl.status == Crawl.StatusChoices.SEALED
     assert set(crawl.snapshot_set.values_list("url", flat=True)) == {"https://example.com/safe"}
     source = crawl.output_dir / "input" / "staticfile" / "stdin.txt"
     assert source.read_text() == submitted
@@ -919,7 +958,7 @@ def test_add_view_selected_persona_wins_over_stale_config_override(client, admin
     assert "ACTIVE_PERSONA" not in crawl.config
     assert crawl.resolve_persona() == private_persona
     runner = CrawlRunner(crawl, selected_plugins=["title"], show_progress=False)
-    snapshot_ids = runner.load_run_state()
+    snapshot_ids = async_to_sync(runner.load)()
     snapshot = crawl.snapshot_set.get(id=snapshot_ids[0], url="https://example.com/private")
     runtime_config = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.id)).config
     assert crawl.permissions == snapshot.permissions == "unlisted"

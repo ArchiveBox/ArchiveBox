@@ -4,13 +4,19 @@
 
 See [ArchiveBox Query Language](https://archivebox.io/docs/dev/ArchiveBox-Query-Language/) for search operators, examples and advanced filters.
 
+### Search from the CLI
+
+`archivebox search 'site:python.org AND (url:json OR url:csv)'` uses the same syntax as the search box. The same query works with `list`, `snapshot list`, `update` and `remove` without `-f query`. Use `--user=USERNAME` to scope each command to an account. Local commands default to unrestricted `system`.
+
+Use `-f exact` for a literal URL or `-f substring` for a fragment of a URL. The separate `--search` option selects a search mode such as `meta`, `url` or `contents` and overrides query parsing. See [CLI filters](https://archivebox.io/docs/dev/Usage/#filter-snapshots) for examples.
+
 ### Results, ranking and limits
 
 Search streams confirmed matches. For text searches, a literal substring in the domain ranks first, followed by the URL, title, other matching metadata and finally indexed content. Content results use provider order or available scores. An explicit column sort takes precedence. Existing `deep:` queries use ordinary text search.
 
 Sonic is enabled by default. An empty index, a timeout or a connection failure does not enable filesystem scanning. To use the Ripgrep fallback, disable Sonic and any other content index and enable the Ripgrep plugin. For example, set `SEARCH_BACKEND_SONIC_ENABLED=False`, `SEARCH_BACKEND_SQLITE_ENABLED=False` and `SEARCH_BACKEND_RIPGREP_ENABLED=True`. An enabled SQLite index also takes precedence over Ripgrep. The fallback verifies only unresolved candidates in the current scope, with a shared two-second scan budget, up to 96 files, 512 directory entries and 4 MiB total (512 KiB per file). These limits apply to connected searches too.
 
-A missing index entry, unreadable file or exhausted budget can leave membership unknown, including under negation. Editing the query or leaving the page cancels the stream. REST search and metadata export responses carry `X-ArchiveBox-Search-Partial: 1` when coverage is incomplete. The CLI reports partial coverage on stderr.
+A missing index entry, unreadable file or exhausted budget can leave membership unknown, including under negation. Editing the query or leaving the page cancels the stream. REST search and metadata export responses carry `X-ArchiveBox-Search-Partial: 1` when coverage is incomplete. The CLI reports partial coverage on stderr. A partial search can display confirmed matches, but `update` and `remove` stop if the selection is incomplete. Use `-f exact` to select known URLs without consulting the content index.
 
 Smart Folders accept database-backed search expressions and the Advanced rule builder. Their saved sort and limit apply to the combined membership. Persistent membership must be decidable from database rows because moves and webhooks use it during writes. Full-text, file and link searches are available in the ordinary search field. Copied export URLs replay the expression and filters against current, authorized rows.
 

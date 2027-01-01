@@ -16,33 +16,21 @@
 :align: left
 
 * - {py:obj}`CLICommandResponseSchema <archivebox.api.v1_cli.CLICommandResponseSchema>`
-  - ```{autodoc2-docstring} archivebox.api.v1_cli.CLICommandResponseSchema
-    :summary:
-    ```
+  -
 * - {py:obj}`AddCommandSchema <archivebox.api.v1_cli.AddCommandSchema>`
   - ```{autodoc2-docstring} archivebox.api.v1_cli.AddCommandSchema
     :summary:
     ```
 * - {py:obj}`SnapshotFilterCommandSchema <archivebox.api.v1_cli.SnapshotFilterCommandSchema>`
-  - ```{autodoc2-docstring} archivebox.api.v1_cli.SnapshotFilterCommandSchema
-    :summary:
-    ```
+  -
 * - {py:obj}`UpdateCommandSchema <archivebox.api.v1_cli.UpdateCommandSchema>`
-  - ```{autodoc2-docstring} archivebox.api.v1_cli.UpdateCommandSchema
-    :summary:
-    ```
+  -
 * - {py:obj}`ScheduleCommandSchema <archivebox.api.v1_cli.ScheduleCommandSchema>`
-  - ```{autodoc2-docstring} archivebox.api.v1_cli.ScheduleCommandSchema
-    :summary:
-    ```
+  -
 * - {py:obj}`ListCommandSchema <archivebox.api.v1_cli.ListCommandSchema>`
-  - ```{autodoc2-docstring} archivebox.api.v1_cli.ListCommandSchema
-    :summary:
-    ```
+  -
 * - {py:obj}`RemoveCommandSchema <archivebox.api.v1_cli.RemoveCommandSchema>`
-  - ```{autodoc2-docstring} archivebox.api.v1_cli.RemoveCommandSchema
-    :summary:
-    ```
+  -
 ````
 
 ### Functions
@@ -95,10 +83,6 @@
   - ```{autodoc2-docstring} archivebox.api.v1_cli.FILTER_PATTERNS_EXAMPLES
     :summary:
     ```
-* - {py:obj}`FilterTypeChoices <archivebox.api.v1_cli.FilterTypeChoices>`
-  - ```{autodoc2-docstring} archivebox.api.v1_cli.FilterTypeChoices
-    :summary:
-    ```
 ````
 
 ### API
@@ -126,20 +110,17 @@
 ````{py:data} FILTER_PATTERNS_EXAMPLES
 :canonical: archivebox.api.v1_cli.FILTER_PATTERNS_EXAMPLES
 :value: >
-   [['https://example.com']]
+   [['(site:python.org OR site:sqlite.org) AND ~url:csv']]
 
 ```{autodoc2-docstring} archivebox.api.v1_cli.FILTER_PATTERNS_EXAMPLES
 ```
 
 ````
 
-`````{py:class} CLICommandResponseSchema
+`````{py:class} CLICommandResponseSchema(/, **data: typing.Any)
 :canonical: archivebox.api.v1_cli.CLICommandResponseSchema
 
 Bases: {py:obj}`ninja.Schema`
-
-```{autodoc2-docstring} archivebox.api.v1_cli.CLICommandResponseSchema
-```
 
 ````{py:attribute} success
 :canonical: archivebox.api.v1_cli.CLICommandResponseSchema.success
@@ -209,22 +190,18 @@ Bases: {py:obj}`ninja.Schema`
 
 `````
 
-````{py:data} FilterTypeChoices
-:canonical: archivebox.api.v1_cli.FilterTypeChoices
-:value: >
-   'Enum(...)'
-
-```{autodoc2-docstring} archivebox.api.v1_cli.FilterTypeChoices
-```
-
-````
-
-`````{py:class} AddCommandSchema
+`````{py:class} AddCommandSchema(/, **data: typing.Any)
 :canonical: archivebox.api.v1_cli.AddCommandSchema
 
 Bases: {py:obj}`ninja.Schema`
 
 ```{autodoc2-docstring} archivebox.api.v1_cli.AddCommandSchema
+```
+
+```{rubric} Initialization
+```
+
+```{autodoc2-docstring} archivebox.api.v1_cli.AddCommandSchema.__init__
 ```
 
 ````{py:method} unwrap_notification(value, handler)
@@ -412,13 +389,10 @@ Bases: {py:obj}`ninja.Schema`
 
 `````
 
-`````{py:class} SnapshotFilterCommandSchema
+`````{py:class} SnapshotFilterCommandSchema(/, **data: typing.Any)
 :canonical: archivebox.api.v1_cli.SnapshotFilterCommandSchema
 
 Bases: {py:obj}`ninja.Schema`
-
-```{autodoc2-docstring} archivebox.api.v1_cli.SnapshotFilterCommandSchema
-```
 
 ````{py:attribute} folder_id
 :canonical: archivebox.api.v1_cli.SnapshotFilterCommandSchema.folder_id
@@ -455,9 +429,9 @@ Bases: {py:obj}`ninja.Schema`
 
 ````{py:attribute} filter_type
 :canonical: archivebox.api.v1_cli.SnapshotFilterCommandSchema.filter_type
-:type: str | None
+:type: archivebox.cli.archivebox_snapshot.SnapshotFilterType | None
 :value: >
-   None
+   'query'
 
 ```{autodoc2-docstring} archivebox.api.v1_cli.SnapshotFilterCommandSchema.filter_type
 ```
@@ -556,7 +530,7 @@ Bases: {py:obj}`ninja.Schema`
 :canonical: archivebox.api.v1_cli.SnapshotFilterCommandSchema.search
 :type: str | None
 :value: >
-   None
+   'Field(...)'
 
 ```{autodoc2-docstring} archivebox.api.v1_cli.SnapshotFilterCommandSchema.search
 ```
@@ -565,13 +539,10 @@ Bases: {py:obj}`ninja.Schema`
 
 `````
 
-`````{py:class} UpdateCommandSchema
+`````{py:class} UpdateCommandSchema(/, **data: typing.Any)
 :canonical: archivebox.api.v1_cli.UpdateCommandSchema
 
 Bases: {py:obj}`archivebox.api.v1_cli.SnapshotFilterCommandSchema`
-
-```{autodoc2-docstring} archivebox.api.v1_cli.UpdateCommandSchema
-```
 
 ````{py:attribute} resume
 :canonical: archivebox.api.v1_cli.UpdateCommandSchema.resume
@@ -630,13 +601,10 @@ Bases: {py:obj}`archivebox.api.v1_cli.SnapshotFilterCommandSchema`
 
 `````
 
-`````{py:class} ScheduleCommandSchema
+`````{py:class} ScheduleCommandSchema(/, **data: typing.Any)
 :canonical: archivebox.api.v1_cli.ScheduleCommandSchema
 
 Bases: {py:obj}`ninja.Schema`
-
-```{autodoc2-docstring} archivebox.api.v1_cli.ScheduleCommandSchema
-```
 
 ````{py:attribute} folder_id
 :canonical: archivebox.api.v1_cli.ScheduleCommandSchema.folder_id
@@ -793,13 +761,10 @@ Bases: {py:obj}`ninja.Schema`
 
 `````
 
-`````{py:class} ListCommandSchema
+`````{py:class} ListCommandSchema(/, **data: typing.Any)
 :canonical: archivebox.api.v1_cli.ListCommandSchema
 
 Bases: {py:obj}`archivebox.api.v1_cli.SnapshotFilterCommandSchema`
-
-```{autodoc2-docstring} archivebox.api.v1_cli.ListCommandSchema
-```
 
 ````{py:attribute} as_json
 :canonical: archivebox.api.v1_cli.ListCommandSchema.as_json
@@ -847,24 +812,10 @@ Bases: {py:obj}`archivebox.api.v1_cli.SnapshotFilterCommandSchema`
 
 `````
 
-`````{py:class} RemoveCommandSchema
+`````{py:class} RemoveCommandSchema(/, **data: typing.Any)
 :canonical: archivebox.api.v1_cli.RemoveCommandSchema
 
 Bases: {py:obj}`archivebox.api.v1_cli.SnapshotFilterCommandSchema`
-
-```{autodoc2-docstring} archivebox.api.v1_cli.RemoveCommandSchema
-```
-
-````{py:attribute} filter_type
-:canonical: archivebox.api.v1_cli.RemoveCommandSchema.filter_type
-:type: str
-:value: >
-   None
-
-```{autodoc2-docstring} archivebox.api.v1_cli.RemoveCommandSchema.filter_type
-```
-
-````
 
 ````{py:attribute} timeout
 :canonical: archivebox.api.v1_cli.RemoveCommandSchema.timeout
@@ -879,7 +830,7 @@ Bases: {py:obj}`archivebox.api.v1_cli.SnapshotFilterCommandSchema`
 
 `````
 
-````{py:function} snapshot_filter_kwargs(args: archivebox.api.v1_cli.SnapshotFilterCommandSchema, *, default_filter_type: str) -> dict[str, typing.Any]
+````{py:function} snapshot_filter_kwargs(args: archivebox.api.v1_cli.SnapshotFilterCommandSchema) -> dict[str, typing.Any]
 :canonical: archivebox.api.v1_cli.snapshot_filter_kwargs
 
 ```{autodoc2-docstring} archivebox.api.v1_cli.snapshot_filter_kwargs

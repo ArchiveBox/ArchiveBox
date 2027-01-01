@@ -69,9 +69,14 @@ jobs:
       - id: check
         uses: ArchiveBox/monorepo/.github/actions/changed-scheduled-inputs@main
 
+  django-packages:
+    needs: changes
+    if: github.ref == 'refs/heads/dev' && (needs.changes.outputs.changed == 'true' || inputs.plugin_revision != '' || inputs.plugins != '')
+    uses: ./.github/workflows/django-packages.yml
+
   public_recipes:
     name: Gallery public recipe /${{ matrix.lane }}
-    needs: changes
+    needs: [changes, django-packages]
     if: needs.changes.outputs.changed == 'true' && github.ref == 'refs/heads/dev' && inputs.plugin_revision == '' && inputs.plugins == ''
     runs-on: ubuntu-26.04
     permissions:
@@ -156,6 +161,11 @@ jobs:
         with:
           version: '0.14.0'
           enable-cache: false
+      - name: Use this run's Django packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: django-packages-${{ github.sha }}
+
       - name: Install locked gallery dependencies
         run: uv sync --no-cache --frozen
       # All public recipes use this same managed Chrome bootstrap.
@@ -275,7 +285,7 @@ jobs:
   # captures, without waiting for or loading the protected provider persona.
   twocaptcha:
     name: Gallery public recipe /twocaptcha
-    needs: changes
+    needs: [changes, django-packages]
     if: github.ref == 'refs/heads/dev' && (inputs.plugins == 'twocaptcha' || (needs.changes.outputs.changed == 'true' && inputs.plugin_revision == '' && inputs.plugins == ''))
     runs-on: ubuntu-26.04
     permissions:
@@ -291,7 +301,7 @@ jobs:
 
   provider_recipes:
     name: Gallery provider recipe /${{ matrix.lane }}
-    needs: changes
+    needs: [changes, django-packages]
     if: needs.changes.outputs.changed == 'true' && github.ref == 'refs/heads/dev' && inputs.plugin_revision == '' && (inputs.plugins == '' || inputs.plugins == 'canva')
     # Match the passing headed Canva tests. Stock runner containers prohibit
     # Chrome's sandbox namespaces; hosted runners support the installed helper.
@@ -316,7 +326,7 @@ jobs:
     steps: *gallery-recipe-steps
 
   deploy:
-    needs: changes
+    needs: [changes, django-packages]
     # All automatic/manual/plugin captures share the provider persona serially.
     # Keep explicitly requested pending jobs instead of replacing them.
     concurrency:
@@ -372,6 +382,11 @@ jobs:
         with:
           version: "0.14.0"
           enable-cache: false
+
+      - name: Use this run's Django packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: django-packages-${{ github.sha }}
 
       - name: Install ArchiveBox and screenshot dependencies
         run: uv sync --no-cache --frozen

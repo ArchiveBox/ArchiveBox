@@ -97,7 +97,7 @@ from archivebox.core.routes_util import (
 )
 from archivebox.core.replay_timing import mark_replay_phase, measure_replay_io, measure_replay_phase
 from archivebox.crawls.models import Crawl
-from django_abx_search.pagination.paginators import AcceleratedPaginator, queryset_page, queryset_page_count
+from django_abx_search.pagination.paginators import AcceleratedPaginator, hydrate_page, queryset_page, queryset_page_count
 from archivebox.misc.serve_static import (
     FAVICON_CACHE_CONTROL,
     _resolve_archive_path,
@@ -142,11 +142,10 @@ from archivebox.search.config import (
     get_search_mode_options,
 )
 from archivebox.search.query import url_search_q
-from django_abx_search.backends import ranked_page_ids
+from django_abx_search.backends import normalize_uuid, ranked_page_ids
 from django_abx_search.stream import search_row_cursor
 from archivebox.search.views import (
-    get_cached_public_search_state,
-    normalize_search_result_id,
+    get_cached_search_state,
     snapshot_search_queryset,
     streamed_page_ids,
 )
@@ -2156,7 +2155,7 @@ class PublicIndexView(ListView):
             # Counting the full cached membership would repeat the search
             # before the first row could be rendered.
             hydration = self.public_rank_scope
-            page_ids = ranked_page_ids(hydration, state["ids"], start=start, size=limit, normalize=normalize_search_result_id)
+            page_ids = ranked_page_ids(hydration, state["ids"], start=start, size=limit, normalize=normalize_uuid)
         elif page_ids is None and self.public_search_uses_sql:
             # SQLite can otherwise sort every match before applying LIMIT.
             page_ids = queryset_page(
@@ -2166,12 +2165,7 @@ class PublicIndexView(ListView):
                 size=limit,
             )
         if page_ids is not None:
-            # Recheck visibility and the complete expression on just these rows.
-            page_ids = page_ids[:limit]
-            hydration = hydration.filter(pk__in=page_ids).order_by()
-            setattr(hydration.query, "_candidate_row", True)
-            by_id = {snapshot.pk: snapshot for snapshot in hydration}
-            snapshots = [by_id[pk] for pk in page_ids if pk in by_id]
+            snapshots = hydrate_page(hydration, page_ids[:limit], candidate_row=True)
         elif query or self.request.user.is_authenticated:
             snapshots = list(queryset[start : start + limit])
         else:
@@ -2395,7 +2389,7 @@ class PublicIndexView(ListView):
         search_mode = get_search_mode(self.request.GET.get("search_mode") or "query", config=getattr(self.request, "archivebox_config"))
         if search_mode == "url":
             return qs.filter(url_search_q(query))
-        cached_state = get_cached_public_search_state(self.request)
+        cached_state = get_cached_search_state(self.request, public=True)
         self.public_search_state = cached_state
         settled = bool(cached_state and cached_state.get("done"))
         filtered = snapshot_search_queryset(
@@ -2669,7 +2663,9 @@ class AddView(UserPassesTestMixin, FormView):
         return redirect(build_snapshot_detail_url(snapshot, request=request))
 
     def preview_input(self, request, *args, **kwargs):
-        from itertools import islice
+        from tempfile import TemporaryDirectory
+
+        from archivebox.workers.runner import parse_crawl_input
 
         if workbook := request.FILES.get("workbook"):
             return self.preview_workbook(request, workbook)
@@ -2693,7 +2689,7 @@ class AddView(UserPassesTestMixin, FormView):
             if len(request.FILES.getlist("url")) != 1:
                 return JsonResponse({}, status=400)
             if source.size > limit + 3:
-                raise RequestDataTooBig("Bookmark preview exceeded DATA_UPLOAD_MAX_MEMORY_SIZE.")
+                raise RequestDataTooBig("URL preview exceeded DATA_UPLOAD_MAX_MEMORY_SIZE.")
 
             # Match the textarea and multipart text's UTF-8 and newline handling.
             parts = []
@@ -2702,21 +2698,20 @@ class AddView(UserPassesTestMixin, FormView):
                     chunk = chunk.replace("\n", "\r\n")
                     limit -= len(chunk.encode())
                     if limit < 0:
-                        raise RequestDataTooBig("Bookmark preview exceeded DATA_UPLOAD_MAX_MEMORY_SIZE.")
+                        raise RequestDataTooBig("URL preview exceeded DATA_UPLOAD_MAX_MEMORY_SIZE.")
                     parts.append(chunk)
             text = "".join(parts)
 
-        # Keep format detection and record decoding with the same importer.
-        for module in plugin_modules("bookmarks").values():
-            detect = getattr(module, "bookmark_input_format", None)
-            if detect and (input_format := detect(text)):
-                entries = (
-                    entry
-                    for record in module.iter_json_records(text)
-                    if isinstance(record, dict) and (entry := module.json_object_to_entry(record))
-                )
-                return JsonResponse({"format": input_format, "urls": [entry["url"] for entry in islice(entries, 101)]})
-        return JsonResponse({"format": None, "urls": []})
+        if not text.strip():
+            return JsonResponse({"format": None, "urls": []})
+
+        # Ask the hooks for one more URL than the Add form displays. Let
+        # them stop on record boundaries, including multiline CSV fields.
+        with TemporaryDirectory() as directory:
+            snapshots = parse_crawl_input(text, Path(directory), settings.CONFIG, limit=101)
+        input_format = next((item.format for item in snapshots if getattr(item, "format", None)), None)
+        urls = list(dict.fromkeys(item.url for item in snapshots))[:101]
+        return JsonResponse({"format": input_format, "urls": urls})
 
     def preview_workbook(self, request, workbook):
         from tempfile import NamedTemporaryFile

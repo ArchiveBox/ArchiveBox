@@ -68,7 +68,7 @@ class CrawlService(BaseService):
                     modified_at=timezone.now(),
                 )
             )
-        if crawl.is_paused or crawl.status == Crawl.StatusChoices.SEALED:
+        if crawl.status in Crawl.INACTIVE_STATES:
             return
         is_finished = not await crawl.snapshot_set.filter(status__in=Snapshot.OPEN_STATES).aexists()
         await self.active.aupdate(
@@ -82,22 +82,16 @@ class CrawlService(BaseService):
         from archivebox.core.models import Snapshot
 
         crawl = Crawl.objects.get(id=self.crawl_id)
-        if crawl.status == Crawl.StatusChoices.SEALED:
-            return
-        if crawl.is_paused:
+        if crawl.status in Crawl.INACTIVE_STATES:
             return
         # An empty/deduplicated intake never started an execution lifecycle.
         # Retire that queue row without preparing a browser. For actual captures,
         # only the CrawlCompleted projector may seal, never this shutdown path.
         if not crawl.snapshot_set.exists():
-            if crawl.status != Crawl.StatusChoices.SEALED:
-                if crawl.status == Crawl.StatusChoices.STARTED:
-                    crawl.seal()
-                else:
-                    crawl.update_and_requeue(
-                        status=Crawl.StatusChoices.SEALED,
-                        retry_at=None,
-                    )
+            if crawl.status == Crawl.StatusChoices.STARTED:
+                crawl.seal()
+            else:
+                crawl.update_and_requeue(status=Crawl.StatusChoices.SEALED, retry_at=None)
             return
         # This attempt is over. Keep the next child's deadline, including
         # server cooldowns, instead of leaving the parent's processing lease.

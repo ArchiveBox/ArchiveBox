@@ -11,7 +11,6 @@ from operator import and_
 from django.contrib import admin
 from django.contrib.admin.actions import delete_selected
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
-from django.contrib.admin.views.main import ChangeList
 from django.core.exceptions import PermissionDenied, SuspiciousOperation, ValidationError
 from django.db.models import Min, Prefetch, Q, TextField
 from django.db.models.functions import Cast
@@ -39,25 +38,19 @@ from archivebox.crawls.models import Crawl
 from archivebox.machine.env_util import env_to_shell_exports
 from archivebox.machine.models import Process
 from archivebox.misc.logging_util import printable_filesize
-from django_abx_search.pagination.paginators import AcceleratedPaginator, queryset_page
+from django_abx_search.change_list.pagination import PagedChangeList
+from django_abx_search.pagination.paginators import AcceleratedPaginator
 from archivebox.plugins.discovery import get_plugin_catalog, get_plugin_icon, get_plugin_name
 from archivebox.plugins.documentation import get_plugin_documentation
 from archivebox.plugins.views import get_plugin_admin_url
 
 
-def _get_replay_source_url(result: ArchiveResult) -> str:
-    process = result.process_record
-    return str((process.url if process else None) or result.snapshot.url or "")
-
-
 def build_abx_dl_display_command(result: ArchiveResult) -> str:
-    source_url = _get_replay_source_url(result)
     plugin_name = str(result.plugin or "").strip()
     cmd = ["abx-dl"]
     if plugin_name:
         cmd.append(f"--plugins={plugin_name}")
-    if source_url:
-        cmd.append(source_url)
+    cmd.append(result.snapshot.url)
     return shlex.join(cmd)
 
 
@@ -402,42 +395,15 @@ class ArchiveResultInline(admin.TabularInline):
             return []
 
 
-class ArchiveResultChangeList(ChangeList):
+class ArchiveResultChangeList(PagedChangeList):
     def get_results(self, request):
-        from django.contrib.admin.options import IncorrectLookupParameters
         from archivebox.progressmonitor.collection import snapshot_list_count
 
-        start = (self.page_num - 1) * self.list_per_page
-        size = self.list_max_show_all if self.show_all else self.list_per_page
-        queryset_ids = self.queryset.values_list("pk", flat=True)
-        root_ids = self.root_queryset.values_list("pk", flat=True)
-        page_ids = queryset_page(
-            queryset_ids,
-            base_queryset=root_ids,
-            start=0 if self.show_all else start,
-            size=size + 1,
-        )
-        if self.show_all and len(page_ids) > size:
-            self.show_all = False
-            size = self.list_per_page
-            page_ids = queryset_page(queryset_ids, base_queryset=root_ids, start=start, size=size + 1) if start else page_ids[: size + 1]
-        elif self.show_all:
-            start = 0
-            self.page_num = 1
-        if not page_ids and start:
-            raise IncorrectLookupParameters
-        observed = start + len(page_ids)
-        self.result_count_exact = len(page_ids) <= size
-        self.queryset.query._count_hint = observed
-        super().get_results(request)
-        # Sort only IDs, then load payloads and related rows for this page.
-        rows = {row.pk: row for row in self.queryset.filter(pk__in=page_ids[:size]).order_by()}
-        self.result_list = [rows[pk] for pk in page_ids[:size] if pk in rows]
+        self.load_page(request)
         summary = None if self.result_count_exact else snapshot_list_count(self.queryset)
-        self.display_result_count = max(observed, summary["count"]) if summary else observed
+        self.display_result_count = max(self.observed_count, summary["count"]) if summary else self.observed_count
         self.result_count_cached = summary is not None
-        self.next_page_url = self.get_query_string({"p": self.page_num + 1}, remove=["all"]) if len(page_ids) > size else None
-        self.previous_page_url = self.get_query_string({"p": self.page_num - 1}, remove=["all"]) if self.page_num > 1 else None
+        self.set_page_links(has_next=self.has_next_page, numbered=False)
 
 
 class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
@@ -588,7 +554,6 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
                 "process__env",
                 "process__config_set_id",
                 "process__pwd",
-                "process__url",
             ),
             pk=object_id,
         )

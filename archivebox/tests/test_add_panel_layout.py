@@ -77,6 +77,8 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         # An existing custom exclusion can cover many URLs. Jump to the
         # matching line so the user can decide how to change its scope.
         editor.fill("https://news.ycombinator.com/private")
+        # The previous URL has the same button until the next animation frame.
+        expect(panel.locator(".detected-url-denied .detected-url-value")).to_have_text("https://news.ycombinator.com/private")
         panel.get_by_role("button", name="Edit exclusion", exact=True).click()
         raw = limits.locator("#id_url_filters_denylist + [data-rule-regex]")
         expect(raw).to_be_focused()
@@ -157,8 +159,16 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         page.goto(f"{origin}/add/?url=https://news.ycombinator.com/&depth=2&max_urls=17#schedule")
         expect(page.locator("#filter-summary")).to_have_text("2 hops")
         expect(page.locator("#limit-summary")).to_contain_text("17 URLs")
+        schedule = page.locator("#schedule")
+        expect(schedule.get_by_label("Repeat interval")).to_be_visible()
+        expect(page.locator("#id_schedule")).to_be_hidden()
+        schedule.get_by_label("Repeat interval").select_option(label="Weekly")
+        expect(schedule.get_by_label("Day of week")).to_have_value("0")
+        expect(schedule.get_by_label("Time of day")).to_have_value("00:00")
+        schedule.get_by_role("button", name="Advanced").click()
         expect(page.locator("#id_schedule")).to_be_visible()
-        page.get_by_role("button", name="Set schedule to weekly").click()
+        expect(schedule.get_by_role("link", name="Cron Format Helper")).to_have_attribute("href", "https://crontab.guru/")
+        schedule.get_by_role("button", name="Advanced").click()
         expect(page.locator("#schedule-summary")).to_have_text("weekly")
         expect(page.locator("#id_start_paused")).to_be_hidden()
         page.locator("#more-options > summary").click()
@@ -170,5 +180,9 @@ def test_add_filter_panel_tracks_native_textarea_resize(live_server, browser_run
         for width in (320, 390, 768, 1280):
             page.set_viewport_size({"width": width, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            expect(page.locator("#schedule-summary")).to_be_hidden()
             expect(page.locator("#submit")).to_be_in_viewport()
+        page.locator("summary:has(#schedule-summary)").click()
+        expect(page.locator("#schedule-summary")).to_be_visible()
+        expect(page.locator("#schedule-summary")).to_have_text("weekly")
         browser.close()

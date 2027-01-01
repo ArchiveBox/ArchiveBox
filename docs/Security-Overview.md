@@ -201,7 +201,9 @@ How much are you planning to archive? Only a few bookmarked articles, or thousan
 
 #### Purging entries
 
-`archivebox remove --yes URL` deletes matching Snapshot rows and schedules their Snapshot directories for cleanup through the normal state-machine path. The legacy `--delete` flag is accepted only for CLI compatibility and does not change that behavior. Original imports and operational history may still appear in `sources/`, `logs/`, or an external search backend; remove those separately if your goal is to erase every trace of a URL.
+`archivebox remove` interprets its arguments as a search query. To purge a literal URL, preview with `archivebox list -f exact "$URL"`. Use the same `--user=USERNAME` on both commands if you need account scoping. The local default is unrestricted `system`.
+
+`archivebox remove --yes -f exact "$URL"` deletes matching Snapshot rows and schedules their Snapshot directories for cleanup through the normal state-machine path. The legacy `--delete` flag is accepted only for CLI compatibility and does not change that behavior. Original imports and operational history may still appear in `sources/`, `logs/`, or an external search backend; remove those separately if your goal is to erase every trace of a URL.
 
 #### Permissions
 
