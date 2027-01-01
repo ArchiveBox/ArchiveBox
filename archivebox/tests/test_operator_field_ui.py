@@ -48,11 +48,17 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
         expect(options.locator(".suggestion-name")).to_have_text(
             [
                 "failed_plugins__gt:5",
-                "domain:^docs.",
-                "tags:^python$,^django$",
                 "tags__name__istartswith:retried",
                 "created_at__past_days:7",
                 "output_size__gte:50MB",
+                'title:"space station"',
+                "domain:nasa.gov,esa.int",
+                "url:/press-release/",
+                "tags:astronomy,infrared",
+                "filetype:pdf,png",
+                "bookmarked:2026-03",
+                "domain:^docs.",
+                "tags:^python$,^django$",
             ],
         )
         field.press("Tab")
@@ -253,6 +259,17 @@ def test_standalone_mobile_search_submits_from_keyboard(live_server, crawl, brow
         assert "archiveresult" not in require(desktop.locator(".django-search-query-input").get_attribute("data-lookups"))
         expect(desktop.get_by_role("button", name="Search", exact=True)).to_be_visible()
         assert desktop.evaluate("typeof window.archiveBoxFocusSearch") == "undefined"
+        field = desktop.get_by_role("combobox", name="Search snapshots")
+        field.click()
+        examples = desktop.get_by_role("option", name=re.compile("Django SQL Operators:"))
+        expect(examples).not_to_contain_text("^")
+        examples.click()
+        advanced = desktop.get_by_role("option", name="domain:^docs.", exact=True)
+        expect(advanced).not_to_be_in_viewport()
+        field.press("ArrowUp")
+        expect(advanced).to_be_in_viewport()
+        field.press("Enter")
+        expect(desktop.locator("input[name=q]")).to_have_value("tags:^python$,^django$ ")
         for width in (320, 430, 844):
             phone = browser.new_page(
                 viewport={"width": width, "height": 400},

@@ -156,7 +156,7 @@ def test_snapshot_search_placeholder_uses_sidebar_selection(admin_client, sideba
             assert doc.xpath('//*[@id="changelist-search"]//*[@role="combobox"]/@data-placeholder') == [expected]
             if not params:
                 (footer,) = doc.xpath('//*[@id="changelist-search"]//*[@class="menu-foot"]')
-                assert footer.xpath(".//code/text()") == ["()", "AND", "OR", "~", '""', "^start", "end$"]
+                assert footer.xpath(".//code/text()") == ["()", "AND", "OR", "~", '""']
                 keys, escape = footer.xpath('./span[@class="key-tip"]')
                 assert keys.xpath("kbd/text()") == ["↑", "↓", "Tab"]
                 assert keys.text_content().strip() == "↑ ↓ Tab Select"

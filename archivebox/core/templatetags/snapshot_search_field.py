@@ -45,11 +45,17 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
             next(op for op in operators if op["key"] == "plugins")["choices"] = snapshot_plugin_choices()
     # Public search restricts advanced fields.
     examples = [
-        "domain:^docs.",
-        "tags:^python$,^django$",
         "tags__name__istartswith:retried",
         "created_at__past_days:7",
         "output_size__gte:50MB",
+        'title:"space station"',
+        "domain:nasa.gov,esa.int",
+        "url:/press-release/",
+        "tags:astronomy,infrared",
+        "filetype:pdf,png",
+        "bookmarked:2026-03",
+        "domain:^docs.",
+        "tags:^python$,^django$",
     ]
     if admin:
         examples.insert(0, "failed_plugins__gt:5")
