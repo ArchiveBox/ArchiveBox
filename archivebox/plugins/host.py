@@ -1,7 +1,7 @@
 """ArchiveBox data and request operations supplied to plugin web integrations."""
 
 from datetime import timedelta
-from django.db.models import CharField, Count, Max, Min, Q, Sum
+from django.db.models import CharField, Count, F, Max, Min, Q, Sum
 from django.http import HttpResponse
 import json
 import os
@@ -887,14 +887,24 @@ class ArchiveBoxHost:
         return results
 
     def process_records(self, request):
-        """Count running local hooks by interface without reading their logs."""
+        """Only sample the hooks currently running on this machine."""
         from archivebox.machine.models import Machine, Process
 
         require_superuser(request)
         if not (machine := Machine.current_readonly()):
-            return {}
+            return []
         hooks = Process.objects.filter(machine=machine, status="running", process_type=Process.TypeChoices.HOOK)
-        return dict(hooks.order_by().values_list("iface__iface").annotate(Count("pk")))
+        return list(
+            hooks.order_by().values_list(
+                "pid",
+                "started_at",
+                "archiveresult__plugin",
+                "archiveresult__snapshot__crawl_id",
+                "iface__iface",
+                "iface__ip_local",
+                "iface__ip_public",
+            )
+        )
 
     @staticmethod
     def _snapshot_output_dirs(snapshot_ids):
@@ -955,13 +965,18 @@ class ArchiveBoxHost:
             aggregates = dict(hits=Count("pk"), pid=Min(Cast("process_id", CharField())))
         else:
             results = results.filter(Q(output_size__gt=0) | Q(process_id__isnull=False))
-            aggregates = dict(size=Sum("output_size"), hits=Count("process_id", filter=Q(start_ts__isnull=False)))
+            # Background hooks wait for the page or other hooks. Summing
+            # that wait would count the same capture time many times over.
+            elapsed = Sum(F("end_ts") - F("start_ts"), filter=~Q(hook_name__contains=".bg.") & Q(end_ts__gt=F("start_ts")))
+            aggregates = dict(size=Sum("output_size"), hits=Count("process_id", filter=Q(start_ts__isnull=False)), elapsed=elapsed)
         if source == "links":
             ids = results.filter(plugin__in=plugins).values("snapshot_id").distinct()[:20]
             yield from Snapshot.objects.filter(pk__in=ids).order_by().values_list(Cast("pk", CharField()), Substr("url", 1, 256))
             return
         if source == "plugins":
-            yield from results.values_list("plugin").annotate(Sum("output_size"), snaps=Count("snapshot_id", distinct=True))
+            yield from results.values_list("plugin").annotate(
+                Sum("output_size"), snaps=Count("snapshot_id", distinct=True), elapsed=elapsed
+            )
             return
 
         # Use one row per snapshot so the dashboard can sum each table
