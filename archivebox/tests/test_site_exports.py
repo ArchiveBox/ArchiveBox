@@ -513,6 +513,16 @@ hook.save()
 client = Client(HTTP_HOST="api.archivebox.localhost:5797")
 headers = {"HTTP_X_ARCHIVEBOX_API_KEY": token.token}
 query = urlencode({"folder": str(root.pk)})
+# Web exports must stay inside the collection's exports directory, including
+# when a valid subdirectory is replaced by a link to a different location.
+exports = Path.cwd() / "exports"
+exports.mkdir(exist_ok=True)
+outside = Path.cwd() / "logs"
+(exports / "linked").symlink_to(outside, target_is_directory=True)
+for target in (outside, exports / "linked"):
+    response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"query": query, "directory": str(target)}), content_type="application/json", **headers)
+    assert response.status_code == 400, response.status_code
+assert not Process.objects.filter(worker_type="site-export").exists()
 response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"query": query, "directory": str(Path.cwd() / "exports")}), content_type="application/json", **headers)
 assert response.status_code == 202, response.content
 job = response.json()

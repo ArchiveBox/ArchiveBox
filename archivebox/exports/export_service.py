@@ -71,14 +71,23 @@ def launch_export(
     from archivebox.config.common import normalize_runtime_config
     from archivebox.plugins.discovery import get_subprocess_env, plugin_operation
     from django.conf import settings
+    from django.core.exceptions import SuspiciousFileOperation
+    from django.utils._os import safe_join
 
     query = normalize_export_query(query)
     if format not in ARCHIVE_FORMATS:
         raise ValueError("Select an export format.")
-    parent = Path(directory)
-    if not parent.is_absolute():
+    if not Path(directory).is_absolute():
         raise ValueError("Enter an absolute server directory path.")
-    parent = parent.resolve()
+    # A web request can choose a subdirectory, never a different server path.
+    # Check both the submitted path and the actual target of any symlinks.
+    root = CONSTANTS.DATA_DIR / "exports"
+    try:
+        parent = Path(safe_join(root, directory)).resolve()
+    except SuspiciousFileOperation:
+        raise ValueError("Select a directory inside exports.") from None
+    if not parent.is_relative_to(root.resolve()):
+        raise ValueError("Select a directory inside exports.")
     process = Process(
         machine=Machine.current(),
         parent=previous or Process.current(),
