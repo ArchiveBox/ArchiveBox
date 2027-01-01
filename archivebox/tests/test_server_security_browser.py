@@ -358,7 +358,7 @@ const probeDownloads = [];
 // Failure-only, bounded metadata: never retain response headers, URLs or bodies.
 const probeSnapshotResponses = [];
 let probeSnapshotResponsesDropped = 0;
-functiwhen serving the fileResponseMetadata(url, status, location, fromServiceWorker) {
+function snapshotResponseMetadata(url, status, location, fromServiceWorker) {
   const source = new URL(url);
   if (!source.pathname.startsWith("/_static/w/")) return null;
   let redirect = "none";
