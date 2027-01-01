@@ -1,0 +1,73 @@
+archivebox/core/recovery_util.py
+  s_f7f091a1158b0b::t_c9685bc77879e8 17,173
+archivebox/crawls/base_algorithm.py
+  s_f7f091a1158b0b::t_319932c7ab3ee7 74,78,141
+archivebox/personas/runtime.py
+  s_f7f091a1158b0b::t_c9af3b8273a7a6 12-13,59-60,132,138-139
+archivebox/progressmonitor/views.py
+  s_f7f091a1158b0b::t_ea84a85cc39fa8 878,1114,1425
+archivebox/services/__init__.py
+  s_f7f091a1158b0b::t_88b58ccc86228f 75
+archivebox/services/archive_result_service.py
+  s_d98318136cd007::t_c15128705cc905 5-6,17,82,179,185-186,220,339-343,347-348,350,352,357-359,362,382,385-391
+archivebox/services/crawl_service.py
+  s_f7f091a1158b0b::t_4c6135368c20df 10-12,17,26,84-88
+archivebox/services/process_service.py
+  s_1af5f0128e4355::t_f2a0244ba1bc8c 7,70-73,79,102,190-194
+archivebox/services/snapshot_service.py
+  s_d98318136cd007::t_0c589fbd686940 5-7,10,25,291,444-454,456-463,472-473,483-484,487,495-498,501-531,580-581,600,608,624-625,629-635,649,657,659,666-732,742,760,782,787
+archivebox/tests/test_archive_result_service.py
+  s_f7f091a1158b0b::t_d40628fd49c33d 65,92-94,174,1046-1047
+archivebox/tests/test_config_MAX_limits.py
+  s_1af5f0128e4355::t_aed77b54b51f39 158
+archivebox/tests/test_crawl_runner.py
+  s_f7f091a1158b0b::t_0e6f77bdf09df0 460-462,767-768,774-777,787-795,820-826,850-854,862-866
+archivebox/tests/test_ui_admin_machine.py
+  s_1af5f0128e4355::t_340e5a3c17200d 65-66
+archivebox/workers/runner.py
+  s_f7f091a1158b0b::t_9f8c58a6f433be 30,42,46-58,79,197,211-212,215,221,228,239-245,248-250,261-262,264,283-284,289-290,296-308,327-328,340,348-349,355-360,362,365,375-376,380,383,388-390,392,400,405,413-414,416,430,432,436-447,459,463-467,479-483,485-486,488-493,495-504,507-517,519,525,553,559-560,568-570,572,575-577,589,592,597,612,618,621,627,637,662,685,696-698,703,724,727,732,739,741,749,751,754-755,761,802,806,834,837-850,852-853,866-867,871-872,874,881,883,891,927,940,1000,1002,1007,1015,1020-1021,1032,1037,1048-1049,1191-1192,1304,1306
+pyproject.toml
+  s_557010352b5004::t_b3d68f9165db71 44,56
+uv.lock
+  s_557010352b5004::t_64e77cecbd1b02 345,361,1226,1231,1448,1450,1455,1459
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5995dd754eb03aa4ca37b8a5e5659a2ad350dc9a",
+  "prompts": {},
+  "sessions": {
+    "s_1af5f0128e4355": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c902-df8c-7913-b6ff-8314a96632f4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_557010352b5004": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272de-befb-7641-b94a-9064172da766",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_d98318136cd007": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cf8d-8678-7be1-b2c0-643e234b4182",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_f7f091a1158b0b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cfe8-e04a-7a70-9c00-d88fe4c07914",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
