@@ -93,54 +93,6 @@ def _binary_row_dedupe_key(
     return (display_name, provider, version, resolved_abspath)
 
 
-def _save_version_report(output, locations, config, plugins, binaries=(), requests=()):
-    from abx_dl.config import CONFIG_FILE as plugin_config_file
-    from abxpkg.config import _load_trusted_derived_cache
-    from archivebox.config import CONSTANTS
-    from archivebox.config.version import save_version_report
-    from archivebox.misc.db import is_postgres
-
-    # SQLite can change through its WAL without touching the main file.
-    # A remote database has no corresponding local change marker.
-    if is_postgres(config):
-        return
-    database = Path(config.DATABASE_NAME).resolve()
-    locations.update((database, str(database) + "-wal", CONSTANTS.CONFIG_FILE, plugin_config_file, ".archivebox_id"))
-    locations.update(
-        (CONSTANTS.DATA_DIR, CONSTANTS.STATIC_DIR, CONSTANTS.ARCHIVE_DIR, CONSTANTS.PACKAGE_DIR / "__main__.py", sys.executable, __file__)
-    )
-    for plugin in plugins:
-        locations.update((plugin.path.parent, plugin.path, plugin.path / "config.json"))
-
-    # A previously missing command can appear on PATH. A managed package
-    # can also change behind a stable launcher, so include the files abxpkg
-    # fingerprinted when it validated the installation.
-    if requests:
-        lib = Path(config.ABXPKG_LIB_DIR)
-        locations.update(os.get_exec_path())
-        locations.update((lib / "bin", lib / "env" / "bin"))
-        for binary in binaries:
-            if binary and binary.abspath:
-                locations.add(binary.abspath)
-        for spec in requests:
-            name = str(spec["name"])
-            if os.path.isabs(name):
-                locations.add(name)
-        roots = set(lib.glob("*/"))
-        roots.update(Path(v) for k, v in os.environ.items() if k.startswith("ABXPKG_") and k.endswith("_ROOT") and v)
-        for root in roots:
-            locations.update((root / "packages", root / "bin"))
-            for path in (root / "derived.env", *root.glob("packages/*/derived.env")):
-                locations.add(path)
-                for entry in _load_trusted_derived_cache(str(path)).values():
-                    if not isinstance(entry, dict) or not isinstance(fingerprints := entry.get("fingerprint"), list):
-                        continue
-                    for item in fingerprints:
-                        if isinstance(item, dict) and isinstance(item.get("path"), str):
-                            locations.add(item["path"])
-    save_version_report("".join(output), locations)
-
-
 @enforce_types
 def version(
     quiet: bool = False,
@@ -168,24 +120,8 @@ def version(
     from archivebox.misc.logging_util import printable_folder_status
     from archivebox.config.common import get_config, normalize_runtime_config
 
-    # Only the standalone, unfiltered diagnostic has a reusable report.
-    # Explicit checks and embedded commands always go through the providers.
-    record = sys.argv[1:] == ["version"] and not (binaries or no_cache)
     console = Console()
-    locations: set[Path | str] = set()
-    output = [VERSION + "\n"]
-
-    def prnt(*args, **kwargs):
-        # Capture the actual terminal rendering. Rich's export_text() applies
-        # its own color system and can change ANSI output on narrow terminals.
-        if not record:
-            console.print(*args, **kwargs)
-            return
-        with console.capture() as capture:
-            console.print(*args, **kwargs)
-        rendered = capture.get()
-        sys.stdout.write(rendered)
-        output.append(rendered)
+    prnt = console.print
 
     # Check if LDAP is enabled (simple config lookup)
     config = get_config()
@@ -269,8 +205,6 @@ def version(
         )
     prnt()
 
-    from archivebox.plugins.discovery import get_enabled_plugins, get_plugin_catalog
-
     if not in_data_dir and not requested_names:
         prnt("[pale_green1][i] Binary Dependencies:[/pale_green1]")
         prnt("", "[grey53]Dependency checks require an initialized collection DATA_DIR.[/grey53]")
@@ -279,24 +213,21 @@ def version(
         try:
             for name, path in get_code_locations(config=config).items():
                 if isinstance(name, str) and isinstance(path, dict):
-                    locations.add(path["path"])
                     prnt(printable_folder_status(name, path), overflow="ignore", crop=False)
         except Exception as e:
-            record = False
             prnt(f"  [red]Error getting code locations: {e}[/red]")
         prnt()
         prnt("[red][i] Data locations:[/red] (not in a data directory)")
         prnt()
-        if record:
-            _save_version_report(output, locations, config, get_plugin_catalog().values())
         return []
 
     prnt("[pale_green1][i] Binary Dependencies:[/pale_green1]")
     failures = []
     seen_failures: set[str] = set()
 
+    from archivebox.plugins.discovery import get_enabled_plugins, get_plugin_catalog
     from archivebox.search.backends import get_available_backends
-    from abx_dl.config import get_required_binary_requests
+    from abx_dl.config import ENV_PLACEHOLDER_RE, GlobalConfig, get_required_binary_requests
     from abx_dl.dependencies import resolve_binary_requests
     from abx_dl.orchestrator import create_bus
     from abxpkg.binary_service import BinaryEvent, BinaryService
@@ -306,7 +237,16 @@ def version(
     available_search_plugins = {plugin.name for plugin in get_available_backends(config).values()}
     runtime_config = normalize_runtime_config(dict(config.items()), json_safe=False)
     derived_config: dict[str, object] = {}
-    if in_data_dir:
+    # abx-dl always resolves the name from user settings. MachineService
+    # only adds derived binary paths and install state to the remaining
+    # arguments. A declaration using only global settings there has no
+    # reason to initialize Django, register a machine or sync its config.
+    if in_data_dir and any(
+        key not in GlobalConfig.model_fields
+        for plugin in plugins.values()
+        for spec in plugin.config.required_binaries
+        for key in ENV_PLACEHOLDER_RE.findall(spec.model_dump_json(exclude={"name"}))
+    ):
         try:
             from archivebox.config.django import setup_django
 
@@ -320,7 +260,6 @@ def version(
 
         except Exception as e:
             prnt()
-            record = False
             prnt("", f"[yellow]Warning: Could not query collection machine config; resolving through abxpkg: {e}[/yellow]")
 
     requested_lower = {name.lower() for name in requested_names}
@@ -496,10 +435,8 @@ def version(
         try:
             for name, path in get_code_locations(config=config).items():
                 if isinstance(name, str) and isinstance(path, dict):
-                    locations.add(path["path"])
                     prnt(printable_folder_status(name, path), overflow="ignore", crop=False)
         except Exception as e:
-            record = False
             prnt(f"  [red]Error getting code locations: {e}[/red]")
 
         prnt()
@@ -508,16 +445,14 @@ def version(
             try:
                 for name, path in get_data_locations(config=config).items():
                     if isinstance(name, str) and isinstance(path, dict):
-                        locations.add(path["path"])
                         prnt(printable_folder_status(name, path), overflow="ignore", crop=False)
             except Exception as e:
-                record = False
                 prnt(f"  [red]Error getting data locations: {e}[/red]")
 
             try:
                 from archivebox.misc.checks import check_data_dir_permissions
 
-                check_data_dir_permissions()
+                check_data_dir_permissions(config=config)
             except Exception:
                 pass
         else:
@@ -533,8 +468,6 @@ def version(
         prnt("[violet]Hint:[/violet] To install missing binaries automatically, run:")
         prnt("      [green]archivebox install[/green]")
         prnt()
-    if record:
-        _save_version_report(output, locations, config, plugins.values(), loaded_binaries.values(), declared_binary_specs.values())
     return failures
 
 

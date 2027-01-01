@@ -25,12 +25,6 @@ def main():
 
         print(VERSION)
         return
-    if args == ["version"]:
-        from .config.version import read_version_report
-
-        if report := read_version_report():
-            sys.stdout.write(report)
-            return
 
     from .cli import main as run_cli
 
