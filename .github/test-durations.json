@@ -205,8 +205,6 @@
     "archivebox/tests/test_manifest_path_resolution.py": 18,
     "archivebox/tests/test_member_permissions.py": 31,
     "archivebox/tests/test_memento.py": 36,
-    "archivebox/tests/test_memory_observer.py": 16,
-    "archivebox/tests/test_memory_observer_outer.py": 10,
     "archivebox/tests/test_meta_search_completeness.py": 12,
     "archivebox/tests/test_migrations_04_to_09.py": 25,
     "archivebox/tests/test_migrations_07_to_09.py": 86,

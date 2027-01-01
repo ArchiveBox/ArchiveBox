@@ -542,6 +542,90 @@ def test_runtime_binary_wins_over_ambient_system_path(tmp_path):
     assert Path(result.stdout.strip().splitlines()[-1]) == Path(sys.executable).resolve()
 
 
+@pytest.mark.parametrize("workers", [1, 2])
+def test_real_uvicorn_http_and_graceful_shutdown(initialized_archive, free_tcp_port_factory, workers):
+    import psutil
+    import re
+    import time
+
+    # Empty collections render an empty state instead of the public results table.
+    run_archivebox_cmd(
+        ["snapshot", "create", "--status", "sealed", "https://www.djangoproject.com/"],
+        cwd=initialized_archive,
+        env=cli_env(PERMISSIONS="public"),
+        check=True,
+    )
+    port = free_tcp_port_factory()
+    env = cli_env(
+        disable_extractors=True,
+        DATA_DIR=str(initialized_archive),
+        BASE_URL=f"http://archivebox.localhost:{port}",
+        ALLOWED_HOSTS="*",
+        PUBLIC_INDEX="True",
+        SEARCH_BACKEND_ENGINE="sqlite",
+        WEB_CONCURRENCY=str(workers),
+    )
+    log_path = initialized_archive / "uvicorn.log"
+    with log_path.open("w") as log:
+        worker = subprocess.Popen(
+            [sys.executable, "-m", "archivebox.workers.http_server", "--host=127.0.0.1", f"--port={port}"],
+            cwd=initialized_archive,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        process = psutil.Process(worker.pid)
+        try:
+            deadline = time.monotonic() + 20
+            while log_path.read_text().count("Application startup complete") != workers:
+                assert worker.poll() is None, log_path.read_text()
+                assert time.monotonic() < deadline, log_path.read_text()
+                time.sleep(0.05)
+            server_pids = {int(pid) for pid in re.findall(r"Started server process \[(\d+)\]", log_path.read_text())}
+            assert len(server_pids) == workers
+            if workers > 1:
+                assert worker.pid not in server_pids
+                assert server_pids <= {child.pid for child in process.children()}
+            with requests.Session() as client:
+                client.trust_env = False
+                headers = {"Host": f"web.archivebox.localhost:{port}"}
+                health = client.get(f"http://127.0.0.1:{port}/health/", headers=headers, timeout=5)
+                assert health.status_code == 200
+                assert health.content == b"OK"
+                public = client.get(f"http://127.0.0.1:{port}/public/", headers=headers, timeout=10)
+                assert public.status_code == 200
+                assert b"result_list" in public.content
+            assert process.is_running()
+            worker.send_signal(signal.SIGTERM)
+            returncode = worker.wait(timeout=10)
+            # Uvicorn re-raises the handled signal after orderly server shutdown.
+            assert returncode in (0, -signal.SIGTERM)
+        finally:
+            if worker.poll() is None:
+                worker.terminate()
+                worker.wait(timeout=10)
+    logs = log_path.read_text()
+    assert "Shutting down" in logs
+    assert logs.count("Application shutdown complete") == workers
+    assert {int(pid) for pid in re.findall(r"Finished server process \[(\d+)\]", logs)} == server_pids
+    assert not psutil.pid_exists(worker.pid)
+    assert all(not psutil.pid_exists(pid) for pid in server_pids)
+
+
+def test_uvicorn_rejects_occupied_listener(initialized_archive):
+    with socket.create_server(("127.0.0.1", 0)) as occupied:
+        result = subprocess.run(
+            [sys.executable, "-m", "archivebox.workers.http_server", "--host=127.0.0.1", f"--port={occupied.getsockname()[1]}"],
+            cwd=initialized_archive,
+            env=cli_env(disable_extractors=True, DATA_DIR=str(initialized_archive)),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    assert result.returncode != 0
+    assert "Address already in use" in result.stderr
+
+
 def test_uvicorn_worker_preserves_websocket_message_limit():
     from archivebox.workers.supervisord_util import SERVER_WORKER
 
@@ -1192,7 +1276,6 @@ def test_live_server_signal_exit_and_resume_uses_existing_supervisor_state(initi
             assert offsets == sorted(offsets), log_text
             worker_log = (initialized_archive / "logs" / "worker_uvicorn.log").read_text()
             assert worker_log.count("Application shutdown complete") == 2, worker_log
-            assert worker_log.count("worker_memory_stopped") == 2, worker_log
             supervisor_log = (initialized_archive / "logs" / "supervisord.log").read_text()
             assert "killing 'worker_uvicorn' with SIGKILL" not in supervisor_log, supervisor_log
             from archivebox.machine.models import PROCESS_PID_NAMESPACE_KEY
