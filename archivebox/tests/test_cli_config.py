@@ -15,7 +15,7 @@ import pytest
 
 @pytest.mark.parametrize(
     ("docker", "sandbox", "expected"),
-    [("true", None, "false"), ("false", None, "true"), ("true", "true", "true"), ("false", "false", "false")],
+    [("true", None, "false"), ("on", None, "false"), ("false", None, "true"), ("true", "true", "true"), ("false", "false", "false")],
 )
 def test_chrome_sandbox_config(initialized_archive, docker, sandbox, expected):
     env = {**os.environ, "IN_DOCKER": docker, "USE_COLOR": "False"}

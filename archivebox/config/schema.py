@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal
 from urllib.parse import urlparse
 
+from abx_plugins.plugins.base.utils import resolve_config_default
 from django_abx_plugins.config import build_config_model
 from django_abx_config.configset import BaseConfigSet
 from django_url_rules.filters import compile_url_patterns
@@ -357,7 +358,7 @@ class ArchivingConfig(BaseConfigSet):
     CHECK_SSL_VALIDITY: bool = Field(default=True, json_schema_extra={"x-advanced": True})
     USER_AGENT: str = Field(
         default="",
-        description="HTTP user agent override. Empty uses the identity detected from Chrome during browser setup.",
+        description="HTTP and browser user agent override. Leave empty to use the saved browser identity.",
     )
     COOKIES_FILE: Path | None = Field(default=None, json_schema_extra={"scope": _SCOPE_CRAWL_EXECUTION})
     AUTH_STORAGE_FILE: Path | None = Field(default=None, json_schema_extra={"scope": _SCOPE_CRAWL_EXECUTION})
@@ -793,10 +794,11 @@ def _build_archivebox_config_model() -> type[ArchiveBoxBaseConfig]:
         if name in properties:
             prop = properties[name]
             properties[name] = {**prop, "x-aliases": [alias, *prop.get("x-aliases", ())]}
-    # IN_DOCKER supplies a default when the image has no explicit setting.
-    # An environment variable always takes precedence over collection config.
-    if IN_DOCKER and "CHROME_SANDBOX" in properties:
-        properties["CHROME_SANDBOX"] = {**properties["CHROME_SANDBOX"], "default": False}
+    # Apply defaults before building fields so explicit collection and environment
+    # values still win and the settings form shows the effective default.
+    for name, prop in properties.items():
+        if "x-default-if" in prop:
+            properties[name] = {**prop, "default": resolve_config_default(prop)}
     return build_config_model("ArchiveBoxConfig", properties, ArchiveBoxBaseConfig)
 
 
