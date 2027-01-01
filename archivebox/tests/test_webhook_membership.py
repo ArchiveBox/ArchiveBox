@@ -271,6 +271,11 @@ def test_creation_action_tags_survive_crawl_defaults_and_enter_folder(admin_user
 
 
 def test_wildcard_folder_delivers_actual_folder_ids_to_existing_scopes(admin_user, tmp_path):
+    # Creating an unfiled Snapshot also triggers the collection's smart folders.
+    # Subscribe after filing it so the wildcard sees just the two moves.
+    initial = Folder.objects.create(name="Inbox")
+    crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
+    snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, folder=initial)
     first = Folder.objects.create(name="First")
     second = Folder.objects.create(name="Second")
     specific_path = subscribe(first, admin_user, tmp_path)
@@ -278,8 +283,6 @@ def test_wildcard_folder_delivers_actual_folder_ids_to_existing_scopes(admin_use
     all_dir.mkdir()
     all_path = subscribe(second, admin_user, all_dir)
     Rule.objects.filter(folder=second).update(folder=None, any_folder=True)
-    crawl = Crawl.objects.create(urls="https://example.com/", created_by=admin_user)
-    snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl)
     Folder.move_snapshots(Snapshot.objects.filter(pk=snapshot.pk), first.pk)
     Folder.move_snapshots(Snapshot.objects.filter(pk=snapshot.pk), second.pk)
     assert delivered(specific_path) == [
@@ -289,6 +292,7 @@ def test_wildcard_folder_delivers_actual_folder_ids_to_existing_scopes(admin_use
     assert sorted(delivered(all_path)) == sorted(
         [
             *delivered(specific_path),
+            ("FOLDER_LEFT", str(snapshot.pk), str(initial.pk)),
             ("FOLDER_ENTERED", str(snapshot.pk), str(second.pk)),
         ],
     )

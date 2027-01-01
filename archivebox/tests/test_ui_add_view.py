@@ -479,7 +479,13 @@ def test_add_view_rejects_fractional_crawl_size_before_creation(client, admin_us
     assert Crawl.objects.count() == count
 
 
-def test_add_view_previews_feed_items(client, admin_user):
+def test_add_view_previews_feed_items(client, admin_user, cached_abxpkg_lib_dir):
+    from archivebox.plugins.discovery import get_plugin_catalog
+    from archivebox.tests.conftest import resolve_abxpkg_binary_env
+
+    # Add previews use installed tools only. A clean runner has no parser dependencies yet.
+    parsers = [plugin.path / "config.json" for plugin in get_plugin_catalog().values() if plugin.config.x_accepts_internal_input]
+    resolve_abxpkg_binary_env(cached_abxpkg_lib_dir, deps_from=parsers)
     client.force_login(admin_user)
     # The feed URL and the comments link are both in the source. Only the
     # article link is a Snapshot emitted by the feed parser.
