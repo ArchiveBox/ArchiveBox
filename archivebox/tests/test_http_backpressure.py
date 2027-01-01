@@ -250,9 +250,9 @@ def test_real_http_overload_rejects_without_queueing_and_recovers(initialized_ar
                             assert int(response.headers["Content-Length"]) > 0
                         else:
                             assert len(response.content) == int(response.headers["Content-Length"])
-                            assert response.text.startswith("429 — HTTP request limit reached:")
+                            assert response.text.startswith("429 — HTTP request limit reached. ")
                             assert "Active requests:" in response.text
-                            assert "Blocked requests (last 60s):" in response.text
+                            assert "Requests rejected in the last minute:" in response.text
 
                 fill_worker()
                 blocked = client.get(admin_url, headers={"Host": admin_host}, timeout=2)

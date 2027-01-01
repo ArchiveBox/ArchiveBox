@@ -266,7 +266,7 @@ const {listing, original, intended, other, username, chrome} = JSON.parse(requir
     assert.deepEqual(rows, [other, intended]);
     assert.equal(auth.searchParams.get('snapshot'), intended);
     assert.equal(auth.searchParams.get('next'), '/news?p=2');
-    await assert.rejects(snapshotAuthUrl(page, listing, 'https://news.ycombinator.com/newest'), /no matching capture/);
+    await assert.rejects(snapshotAuthUrl(page, listing, 'https://news.ycombinator.com/newest'), /no matching snapshot to open/);
   } finally {
     await browser.close();
   }
