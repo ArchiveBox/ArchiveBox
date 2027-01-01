@@ -226,8 +226,8 @@ def test_live_progress_keeps_surviving_snapshot_cards_after_adjacent_rows_finish
         expect(rows.locator(".snapshot-queued-icon")).to_have_count(3)
         expect(rows.locator(".status-badge.queued")).to_have_count(3)
         expect(rows.locator(".cancel-item-btn")).to_have_count(3)
-                expect(rows.get_by_role("button", name="Cancel snapshot")).to_have_count(3)
-                expect(page.get_by_role("button", name="Cancel crawl")).to_have_count(1)
+        expect(rows.get_by_role("button", name="Cancel snapshot")).to_have_count(3)
+        expect(page.get_by_role("button", name="Cancel crawl")).to_have_count(1)
         failures = page.locator("#crawl-tree .crawl-badge.failed")
         expect(failures).to_have_text("1")
         # A cold worker must not erase the badge. A sampled zero after a
