@@ -13,14 +13,13 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal
 from urllib.parse import urlparse
 
-from abx_plugins.plugins.base.utils import resolve_config_default
 from django_abx_plugins.config import build_config_model
 from django_abx_config.configset import BaseConfigSet
 from django_url_rules.filters import compile_url_patterns
 from pydantic import ConfigDict, Field, PrivateAttr, TypeAdapter, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from archivebox.plugins.discovery import get_plugin_config_resolver, get_search_backends, plugins
+from archivebox.plugins.discovery import discover_plugin_configs, get_search_backends, plugins
 from django_abx_plugins.selection import parse_plugin_selection
 
 from .allauth import AllauthConfig
@@ -794,11 +793,6 @@ def _build_archivebox_config_model() -> type[ArchiveBoxBaseConfig]:
         if name in properties:
             prop = properties[name]
             properties[name] = {**prop, "x-aliases": [alias, *prop.get("x-aliases", ())]}
-    # Apply defaults before building fields so explicit collection and environment
-    # values still win and the settings form shows the effective default.
-    for name, prop in properties.items():
-        if "x-default-if" in prop:
-            properties[name] = {**prop, "default": resolve_config_default(prop)}
     return build_config_model("ArchiveBoxConfig", properties, ArchiveBoxBaseConfig)
 
 
@@ -824,6 +818,6 @@ def _system_plugin_names(plugin_schemas: PluginSchemaDocuments) -> frozenset[str
     )
 
 
-PLUGIN_CONFIG_SCHEMAS = get_plugin_config_resolver().schemas
+PLUGIN_CONFIG_SCHEMAS = discover_plugin_configs()
 SYSTEM_PLUGIN_NAMES = _system_plugin_names(PLUGIN_CONFIG_SCHEMAS)
 ArchiveBoxConfig = _build_archivebox_config_model()
