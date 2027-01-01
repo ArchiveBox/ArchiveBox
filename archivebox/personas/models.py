@@ -118,8 +118,7 @@ class Persona(ModelWithConfig):
         candidates = Persona.objects.using(self._state.db).filter(created_at__gt=previous.applied, created_at__lte=step.applied)
         return not candidates.exclude(pk=self.pk).exists()
 
-    @property
-    def config_with_defaults(self) -> dict:
+    def config_with_defaults(self, current=None) -> dict:
         from archivebox.config.common import get_config
 
         # A saved list replaces the defaults, including a partial list or an
@@ -128,7 +127,8 @@ class Persona(ModelWithConfig):
         if "URL_DENYLIST" in config or "URL_BLACKLIST" in config:
             return config
         if not self._state.adding and self.name.casefold() not in {"default", "anonymous"}:
-            current = get_config(resolve_plugins=False)
+            if current is None:
+                current = get_config(resolve_plugins=False)
             if (
                 self.name.casefold() not in {current.DEFAULT_PERSONA.casefold(), current.ANONYMOUS_PERSONA.casefold()}
                 and not self._created_by_persona_migration
@@ -145,7 +145,7 @@ class Persona(ModelWithConfig):
             if kwargs.get("update_fields") is not None:
                 kwargs["update_fields"] = tuple(dict.fromkeys([*kwargs["update_fields"], "name"]))
         if self._state.adding:
-            self.config = self.config_with_defaults
+            self.config = self.config_with_defaults()
         config = dict(self.config or {})
         if str(config.get("PERMISSIONS") or "").strip().lower() not in PERMISSIONS_VALUES:
             from archivebox.config.common import get_config
@@ -255,7 +255,7 @@ class Persona(ModelWithConfig):
         except FileNotFoundError:
             return ""
 
-    def get_derived_config(self) -> dict:
+    def get_derived_config(self, *, source_config=None) -> dict:
         """
         Get config dict with derived paths filled in.
 
@@ -270,7 +270,7 @@ class Persona(ModelWithConfig):
 
         # Importers and browser commands also merge this payload directly.
         # Stored legacy keys must not override the Machine in those paths either.
-        config = normalize_runtime_config(self.config_with_defaults, exclude_keys=host_config_keys(), json_safe=False)
+        config = normalize_runtime_config(self.config_with_defaults(source_config), exclude_keys=host_config_keys(), json_safe=False)
         # The Add Persona form resolves the same defaults before a name or
         # browser directory has been chosen.
         if not self.name:

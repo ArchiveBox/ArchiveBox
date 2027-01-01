@@ -51,6 +51,13 @@ def _rank[T](entries: Iterable[T], order: Callable[[T], tuple], cursor, limit):
 
 
 def ranked_tags_page(tags, *, public, sort, cursor, limit, scope=None):
+    from archivebox.core.models import Snapshot
+    from archivebox.core.permissions import public_snapshots_queryset
+
+    # Public totals can be cached, but a queued deletion must immediately
+    # stop advertising a tag just as it leaves the public snapshot list.
+    published = public_snapshots_queryset(Snapshot.objects.using(tags.db)) if public and scope is None else None
+
     def collect():
         memberships = SnapshotTag.objects.using(tags.db).order_by()
         if scope is not None:
@@ -59,8 +66,8 @@ def ranked_tags_page(tags, *, public, sort, cursor, limit, scope=None):
             memberships = memberships.filter(snapshot__in=scope)
             if tags.query.where:
                 memberships = memberships.filter(tag_id__in=tags.order_by().values("pk"))
-        elif public:
-            memberships = memberships.filter(snapshot__permissions="public")
+        elif published is not None:
+            memberships = memberships.filter(snapshot__in=published)
         aggregates = memberships.values("tag_id").annotate(
             total=Count("*"),
             metric={"count": Count("*"), "size": Sum("snapshot__output_size"), "newest": Max("snapshot__created_at")}[sort],
@@ -70,9 +77,9 @@ def ranked_tags_page(tags, *, public, sort, cursor, limit, scope=None):
     # A member's result set can change on every membership edit. Only
     # collection-wide and anonymous totals belong in the shared cache.
     stats = collect() if scope is not None else _totals(("tags", public, sort), tags.db, collect)
-    if scope is None and public:
+    if published is not None:
         # Cache age must not make a tag with no remaining public captures visible.
-        tags = tags.filter(Exists(_tag_snapshot_memberships().filter(snapshot__permissions="public")))
+        tags = tags.filter(Exists(_tag_snapshot_memberships().filter(snapshot__in=published)))
     # Fresh scoped totals already prove membership without a second probe per tag.
     entries = (
         (pk, name, *stats.get(pk, (0, None))) for pk, name in tags.order_by().values_list("pk", "name") if scope is None or pk in stats

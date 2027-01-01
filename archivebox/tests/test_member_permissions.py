@@ -186,6 +186,9 @@ def test_member_add_uses_only_public_personas(member, library):
     assert library.post("/add/", {**data, "persona": reader.name}).status_code == 403
     member.is_staff = True
     member.save(update_fields=["is_staff"])
+    set_machine_config(PERMISSIONS="private")
+    form = library.get("/add/", {"persona": reader.name}).context["form"]
+    assert form["permissions"].value() == "private"
     for name in ("", private.name):
         response = library.post("/add/", {**data, "persona": name})
         assert "persona" in response.context["form"].errors
@@ -408,10 +411,12 @@ def test_restricted_keys_intersect_grants_and_ownership(member, admin_user):
     assert client.get(url).status_code == 403
     key.permissions.set(member.user_permissions.all())
     Persona.get_or_create_named("Anonymous", defaults={"config": {"PERMISSIONS": "public"}})
+    set_machine_config(PERMISSIONS="private")
     response = client.post(base + "s", {"url": other.url}, content_type="application/json")
     assert response.status_code == 200, response.content
     created = Snapshot.objects.get(pk=response.json()["id"])
     assert created.pk != other.pk and created.created_by == member
+    assert created.permissions == created.crawl.permissions == "private"
     assert client.patch(url, {"action": "pause"}, content_type="application/json").status_code == 200
     assert client.delete(f"{base}/{other.pk}").status_code == 404
     member.is_staff = False

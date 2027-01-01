@@ -292,6 +292,22 @@ def test_add_rejects_invalid_depth_values(initialized_archive):
         assert "invalid" in stderr or "not one of" in stderr
 
 
+@pytest.mark.parametrize("source", ["machine", "legacy", "explicit"])
+def test_add_permissions_with_public_persona(initialized_archive, source):
+    env = cli_env()
+    if source == "machine":
+        run_archivebox_cmd(["config", "--set", "PERMISSIONS=private"], cwd=initialized_archive, check=True)
+    else:
+        env["PUBLIC_SNAPSHOTS"] = "False"
+        if source == "explicit":
+            env["PERMISSIONS"] = "unlisted"
+    run_archivebox_cmd(["add", "--index-only", "https://github.com/RoanBrand/espix"], cwd=initialized_archive, env=env, check=True)
+    with use_archivebox_db(initialized_archive):
+        crawl = Crawl.objects.get()
+        assert crawl.persona.permissions == "public"
+        assert crawl.permissions == ("unlisted" if source == "explicit" else "private")
+
+
 def test_add_records_selected_persona_on_crawl(initialized_archive):
     """Test add persists the selected persona so browser config derives from it later."""
     env = cli_env(disable_extractors=True)

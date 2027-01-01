@@ -337,11 +337,11 @@ def build_crawl_config_snapshot(
     plugin_owned_keys = set(plugins.properties) - set(ArchiveBoxBaseConfig.model_fields)
     # A different node may execute this crawl. Keep the saved preferences
     # intact so removing a Compose override restores them on the next run.
-    # Visibility is persisted at creation. A crawl without a persona must
-    # still inherit a private collection default from the submitting node.
-    if persona is None and "PERMISSIONS" not in crawl_overrides:
-        if permissions := _environment_config().get("PERMISSIONS"):
-            crawl_overrides["PERMISSIONS"] = permissions
+    # Visibility is persisted at creation, even for API submissions with a
+    # public Persona. Resolve only the audience with the submitting node's
+    # environment so the worker's other settings still apply at execution.
+    if "PERMISSIONS" not in crawl_overrides and {"PERMISSIONS", "PUBLIC_SNAPSHOTS", "PUBLIC_INDEX"} & _environment_config().keys():
+        crawl_overrides["PERMISSIONS"] = get_config(persona=persona, resolve_plugins=False).PERMISSIONS
     effective = get_config(persona=persona, overrides=crawl_overrides, include_env=False)
     frozen = effective.for_crawl_frozen()
 
@@ -538,7 +538,12 @@ def _environment_config() -> dict[str, Any]:
     """Decode explicit Pydantic settings without applying defaults."""
     from .schema import ArchiveBoxConfig
 
-    return ArchiveBoxConfig.environment_config()
+    values = ArchiveBoxConfig.environment_config()
+    # The removed flag has no model field, but older deployments still
+    # provide it through the environment instead of ArchiveBox.conf.
+    if "PUBLIC_SNAPSHOTS" in os.environ:
+        values["PUBLIC_SNAPSHOTS"] = os.environ["PUBLIC_SNAPSHOTS"]
+    return values
 
 
 def load_source_config(*, include_file: bool = True) -> archivebox.config.common.ArchiveBoxBaseConfig:
@@ -558,6 +563,11 @@ def load_source_config(*, include_file: bool = True) -> archivebox.config.common
 def _validate_source_config(values: dict[str, Any]) -> archivebox.config.common.ArchiveBoxBaseConfig:
     from .schema import ArchiveBoxConfig
     from django.conf import settings
+
+    # Resolve legacy flags after merging sources so an explicit PERMISSIONS
+    # wins identically at bootstrap and when reading the current Machine.
+    if legacy_permissions := permissions_from_legacy_public_flags(values):
+        values["PERMISSIONS"] = legacy_permissions
 
     # Once Django has adopted the collection's signing key, its absence from
     # the INI file means it lives in the DB, not that each config read should
@@ -953,9 +963,6 @@ def get_config(
         frozen_config.pop(key, None)
         persisted.pop(key, None)
     inputs = deep_update(decode_config_inputs(ArchiveBoxConfig, persisted), env)
-    legacy_permissions = permissions_from_legacy_public_flags(inputs)
-    if legacy_permissions:
-        inputs["PERMISSIONS"] = legacy_permissions
     # An explicit empty BASE_URL selects first-run setup. Only legacy
     # settings without that key can infer an origin from allowed hosts.
     if "BASE_URL" not in inputs:
@@ -971,8 +978,13 @@ def get_config(
     config_data.update(frozen_config)
 
     if persona is not None:
+        from archivebox.personas.models import Persona
+
+        # Resolve default Persona names against the same Machine read as
+        # visibility. Historical migration records only provide frozen values.
+        derived = persona.get_derived_config(source_config=source_config) if isinstance(persona, Persona) else persona.get_derived_config()
         persona_config = normalize_runtime_config(
-            persona.get_derived_config(),
+            derived,
             exclude_runtime_derived=crawl is None,
             exclude_keys=host_config_keys(),
             json_safe=False,
@@ -1003,6 +1015,14 @@ def get_config(
             base = scope_overrides.get(key, config_data.get(key))
             if isinstance(base, dict) and isinstance(persona_config[key], dict):
                 persona_config[key] = deep_update(base, persona_config[key])
+        if crawl is None and "PERMISSIONS" in persona_config:
+            from archivebox.core.permissions import normalize_permissions, permits_snapshot_link
+
+            # A public Persona may predate a tighter Machine default. Use
+            # the narrower audience for new submissions without changing the
+            # Persona, existing rows, or an explicit choice on the new Crawl.
+            if not permits_snapshot_link(normalize_permissions(persona_config["PERMISSIONS"]), source_config.PERMISSIONS):
+                persona_config["PERMISSIONS"] = source_config.PERMISSIONS
         scope_overrides.update(persona_config)
 
     if snapshot is not None and snapshot.config:

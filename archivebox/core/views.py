@@ -266,6 +266,10 @@ def _snapshot_user(request, payload: dict, snapshot: Snapshot) -> User | None:
     Logout, session expiry, user deletion/deactivation, or password auth-hash rotation all
     make the snapshot cookie inert without needing admin.* to delete a cookie on snap-*.
     """
+    # Snapshot cookies and pending grants outlive a change of mode or BASE_URL.
+    # Neither may restore an identity on a host restricted to anonymous reads.
+    if not get_request_config(request).CONTROL_PLANE_ENABLED or getattr(request, "archivebox_public_alias", False):
+        return None
     if payload.get("snapshot_id") != str(snapshot.id):
         return None
     if "api_token" in payload:

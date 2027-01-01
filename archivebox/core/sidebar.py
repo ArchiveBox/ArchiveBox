@@ -213,7 +213,7 @@ def sidebar_page(request, *, mode, public=False, folder_tree=None, adapters=None
         if sort == "name":
             membership = _tag_snapshot_memberships()
             if public or member:
-                membership = membership.filter(snapshot__in=snapshots) if member else membership.filter(snapshot__permissions="public")
+                membership = membership.filter(snapshot__in=snapshots)
             tags = tags.annotate(has_snapshots=Exists(membership), sort_name=Lower("name")).order_by("sort_name", "pk")
             if public or member:
                 tags = tags.filter(has_snapshots=True)

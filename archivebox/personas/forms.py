@@ -175,7 +175,7 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         # A name-only edit may omit the rules. Carry forward the old profile's
         # selection before resolving the new name, including an explicit clear.
         if not self.instance._state.adding and "URL_DENYLIST" not in manual_config:
-            if (rules := self.instance.config_with_defaults.get("URL_DENYLIST")) is not None:
+            if (rules := self.instance.config_with_defaults().get("URL_DENYLIST")) is not None:
                 manual_config["URL_DENYLIST"] = rules
         cleaned_data["config"] = self.merge_settings(manual_config, get_config())
         # The shared editor drops values equal to the inherited value. An

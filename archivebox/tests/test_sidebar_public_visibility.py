@@ -73,6 +73,18 @@ def test_anonymous_sidebar_uses_folder_and_snapshot_permissions(client, admin_us
     assert 'class="library-entry' not in data.json()["html"]
 
 
+@pytest.mark.parametrize("sort", ["name", "count", "newest", "size"])
+def test_public_tag_sidebar_follows_queued_deletion(client, admin_user, sort):
+    from archivebox.tests.test_member_permissions import capture
+
+    snapshot = capture(admin_user, "https://github.com/RoanBrand/espix", "public")
+    snapshot.save_tags(["espix"])
+    params = {"sidebar": "tags", "sidebar_sort": sort}
+    assert "espix" in client.get("/public/sidebar/", params, HTTP_HOST=WEB_TEST_HOST).json()["html"]
+    assert Snapshot.objects.filter(pk=snapshot.pk).request_delete() == 1
+    assert "espix" not in client.get("/public/sidebar/", params, HTTP_HOST=WEB_TEST_HOST).json()["html"]
+
+
 @pytest.mark.parametrize("permission", ["private", "unlisted"])
 def test_anonymous_sidebar_shows_public_container_with_no_visible_selected_snapshots(client, admin_user, settings, permission):
     import re

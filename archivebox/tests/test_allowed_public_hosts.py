@@ -66,6 +66,35 @@ def test_homepage_without_public_index_or_base_url_keeps_login_redirect(client, 
     assert response["Location"] == "/admin/login/?next=/"
 
 
+@pytest.mark.parametrize("change", [{"SERVER_SECURITY_MODE": "unsafe-onedomain-noadmin"}, {"BASE_URL": "http://archivebox.localhost:5798"}])
+def test_private_snapshot_grant_requires_current_control_plane(admin_client, admin_user, change):
+    from urllib.parse import urlsplit
+    from django.test import Client
+    from archivebox.tests.test_member_permissions import capture
+
+    configure_hosts(mode="safe-onedomain-nojsreplay", allowed="*")
+    host = "archivebox.localhost:5797"
+    snapshot = capture(admin_user, "https://henrygetz.github.io/PhotoBomb3D/")
+    auth = admin_client.get("/admin/core/snapshot/auth/", {"snapshot": snapshot.pk}, HTTP_HOST=host)
+    assert auth.status_code == 302
+    grant = urlsplit(auth["Location"])
+    assert grant.netloc == host
+    handoff = grant.path + "?" + grant.query
+    client = Client()
+    granted = client.get(handoff, HTTP_HOST=host)
+    assert granted.status_code == 302 and granted.cookies
+    path = f"/snapshot/{snapshot.pk}/progress.json?snapshot_id={snapshot.pk}"
+    assert client.get(path, HTTP_HOST=host).status_code == 200
+
+    # A browser retains host cookies when a machine changes mode or port.
+    set_machine_config(**change)
+    denied = client.get(path, HTTP_HOST=host)
+    assert denied.status_code == 302 and "/admin/core/snapshot/auth/" in denied["Location"]
+    renewal = client.get(handoff, HTTP_HOST=host)
+    assert renewal.status_code == 302 and "/admin/core/snapshot/auth/" in renewal["Location"]
+    assert not renewal.cookies
+
+
 def test_disabled_public_homepage_without_control_plane_remains_forbidden(client):
     configure_hosts(mode="unsafe-onedomain-noadmin")
     set_machine_config(PUBLIC_INDEX=False)
