@@ -1,0 +1,19 @@
+archivebox/tests/test_runner_query_budget.py
+  s_f7f091a1158b0b::t_e720522478c053 312
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c64c180ea564a2253dc8139f09a539b0cad6c7bf",
+  "prompts": {},
+  "sessions": {
+    "s_f7f091a1158b0b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cfe8-e04a-7a70-9c00-d88fe4c07914",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
