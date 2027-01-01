@@ -1,6 +1,6 @@
 # ci-workers: 1
 # Each network configuration starts a full Supervisor stack and measures live server readiness.
-"""Real IPv6 administration, API ingestion, capture, and saved-file replay."""
+"""Real IPv6 administration, API ingestion, capture, and saved-file snapshot."""
 
 import re
 import socket
@@ -82,7 +82,7 @@ def test_dual_family_server_preserves_proxy_peer_trust(initialized_archive, trus
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.timeout(180)
 @pytest.mark.parametrize("pinned_base_url", [True, False])
-def test_ipv6_admin_api_capture_and_replay(tmp_path, pinned_base_url):
+def test_ipv6_admin_api_capture_and_preview(tmp_path, pinned_base_url):
     site = tmp_path / "origin"
     site.mkdir()
     marker = "ArchiveBox IPv6 capture acceptance 1927"
@@ -198,9 +198,9 @@ def test_ipv6_admin_api_capture_and_replay(tmp_path, pinned_base_url):
         page = session.get(detail_url, timeout=10)
         assert page.status_code == 200, page.text
         assert target_url in page.text
-        replay = session.get(server_url + f"/snapshot/{snapshot_id}/{quote(relative_output)}?raw=1", timeout=10)
-        assert replay.status_code == 200, replay.text
-        assert replay.content == saved_bytes
+        snapshot_response = session.get(server_url + f"/snapshot/{snapshot_id}/{quote(relative_output)}?raw=1", timeout=10)
+        assert snapshot_response.status_code == 200, snapshot_response.text
+        assert snapshot_response.content == saved_bytes
     finally:
         if process is not None:
             stop_archivebox_process(process)

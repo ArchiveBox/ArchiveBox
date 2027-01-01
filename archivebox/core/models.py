@@ -1273,55 +1273,14 @@ class SnapshotQuerySet(PagedQuerySet):
     # =========================================================================
 
     def to_json(self, with_headers: bool = False) -> str:
-        """Generate JSON index from snapshots"""
-        import sys
-        from datetime import datetime
+        from archivebox.exports.queryset import to_json
 
-        from archivebox.config import VERSION
-
-        config = get_config()
-
-        MAIN_INDEX_HEADER = (
-            {
-                "info": "This is an index of site data archived by ArchiveBox: The self-hosted web archive.",
-                "schema": "archivebox.index.json",
-                "copyright_info": config.FOOTER_INFO,
-                "meta": {
-                    "project": "ArchiveBox",
-                    "version": VERSION,
-                    "git_sha": VERSION,
-                    "website": "https://ArchiveBox.io",
-                    "docs": "https://github.com/ArchiveBox/ArchiveBox/wiki",
-                    "source": "https://github.com/ArchiveBox/ArchiveBox",
-                    "issues": "https://github.com/ArchiveBox/ArchiveBox/issues",
-                    "dependencies": {},
-                },
-            }
-            if with_headers
-            else {}
-        )
-
-        snapshots = self.select_related("folder", "crawl__created_by", "crawl__persona")
-        snapshot_dicts = [s.to_dict(extended=True, static_export=True) for s in snapshots.iterator(chunk_size=500)]
-
-        if with_headers:
-            output = {
-                **MAIN_INDEX_HEADER,
-                "num_links": len(snapshot_dicts),
-                "updated": datetime.now(UTC),
-                "last_run_cmd": sys.argv,
-                "links": snapshot_dicts,
-            }
-        else:
-            output = snapshot_dicts
-        return to_json(output, indent=4, sort_keys=True)
+        return to_json(self, with_headers=with_headers)
 
     def to_csv(self, cols: list[str] | None = None, header: bool = True, separator: str = ",", ljust: int = 0) -> str:
-        """Generate CSV output from snapshots"""
-        cols = cols or ["timestamp", "is_archived", "url"]
-        header_str = separator.join(col.ljust(ljust) for col in cols) if header else ""
-        row_strs = (s.to_csv(cols=cols, ljust=ljust, separator=separator) for s in self.iterator(chunk_size=500))
-        return "\n".join((header_str, *row_strs))
+        from archivebox.exports.queryset import to_csv
+
+        return to_csv(self, cols=cols, header=header, separator=separator, ljust=ljust)
 
     def to_html(
         self,
@@ -1333,80 +1292,16 @@ class SnapshotQuerySet(PagedQuerySet):
         snapshot_order=None,
         public_only=False,
     ) -> str:
-        """Generate main index HTML from snapshots"""
-        from datetime import datetime
+        from archivebox.exports.static_html import to_html
 
-        from django.template.loader import render_to_string
-
-        from archivebox.config import VERSION
-        from archivebox.config.version import get_COMMIT_HASH
-        from archivebox.plugins.discovery import get_snapshot_role_names
-
-        config = get_config()
-
-        export_root = Path(out_dir) if out_dir is not None else CONSTANTS.DATA_DIR
-        from archivebox.core.templatetags.core_tags import write_static_ui_assets
-
-        write_static_ui_assets(export_root)
-        template = "static_index.html" if with_headers else "minimal_index.html"
-        snapshot_list = list(self.iterator(chunk_size=500))
-        if public_only:
-            # Both the HTML and portable manifest read these temporary instances.
-            # A public child can still have a private parent.
-            folders = {folder.pk for folder in Folder.tree(public=True)}
-            for snapshot in snapshot_list:
-                if snapshot.folder_id not in folders:
-                    snapshot.folder_id = None
-        if snapshot_order is not None:
-            positions = {snapshot_id: index for index, snapshot_id in enumerate(snapshot_order)}
-            snapshot_list.sort(key=lambda snapshot: positions[snapshot.pk])
-        exported_ids = {str(item.pk) for item in snapshot_list}
-        list_icon_plugins = set(get_snapshot_role_names("list_icon"))
-        manifest_records = []
-        card_paths = {}
-        for snapshot in snapshot_list:
-            # Unarchived snapshots still need an export destination before discovery.
-            output_dir = export_root / snapshot.static_archive_path
-            output_dir.mkdir(parents=True, exist_ok=True)
-            # The list icon is part of the portable export too; an incomplete
-            # hash manifest must not hide a file that is still on disk.
-            outputs = snapshot.discover_outputs(include_filesystem_fallback=True, filesystem_index={})
-            snapshot._public_list_icon_paths = [
-                str(output.get("path") or "") for output in outputs if output.get("name") in list_icon_plugins
-            ]
-            paths = snapshot.write_html_details(
-                out_dir=output_dir,
-                export_root=export_root if out_dir is not None else None,
-                exported_ids=exported_ids,
-                preview_paths=(preview_paths or {}).get(str(snapshot.pk), {}),
-                player_files=(player_files or {}).get(snapshot.pk),
-            )
-            card_paths.update(paths)
-            if with_headers:
-                # Use the same portable schema as the JSON export. Rendering
-                # above has already populated result-count caches, archive_size
-                # reuses the sealed output_size field, and tags are prefetched.
-                manifest_records.append(snapshot.to_dict(extended=True, static_export=True))
-
-        if with_headers:
-            manifest = "".join(f"{to_json(record, indent=None, sort_keys=True)}\n" for record in manifest_records)
-            atomic_write(str(export_root / CONSTANTS.JSONL_INDEX_FILENAME), manifest)
-
-        return render_to_string(
-            template,
-            {
-                "version": VERSION,
-                "git_sha": get_COMMIT_HASH() or VERSION,
-                "num_links": str(len(snapshot_list)),
-                "date_updated": datetime.now(UTC).strftime("%Y-%m-%d"),
-                "time_updated": datetime.now(UTC).strftime("%Y-%m-%d %H:%M"),
-                "links": snapshot_list,
-                "FOOTER_INFO": config.FOOTER_INFO,
-                "STATIC_EXPORT": True,
-                "STATIC_EXPORT_DIR": export_root,
-                "STATIC_EXPORT_ROOT": export_root,
-                "STATIC_CARD_PATHS": card_paths,
-            },
+        return to_html(
+            self,
+            with_headers=with_headers,
+            out_dir=out_dir,
+            preview_paths=preview_paths,
+            player_files=player_files,
+            snapshot_order=snapshot_order,
+            public_only=public_only,
         )
 
 
@@ -2335,7 +2230,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             permission = normalize_permissions(crawl_permissions, default=PERMISSIONS_PUBLIC)
 
         # A public crawl can discover LAN URLs. Apply this after inheritance
-        # and explicit overrides, before replay, search or hooks can see the row.
+        # and explicit overrides, before views, search or hooks can see the row.
         if permission != PERMISSIONS_PRIVATE and not is_public_target(self.url):
             permission = PERMISSIONS_PRIVATE
         if config.get("PERMISSIONS") == permission:
@@ -4108,7 +4003,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     @property
     def output_dir(self) -> Path:
         """The filesystem path to the snapshot's output directory."""
-        from archivebox.misc.replay_open import select_output_root
+        from archivebox.misc.file_lookup import select_output_root
 
         return select_output_root(self.storage_path_candidates())
 
@@ -5288,38 +5183,16 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         preview_paths: dict | None = None,
         player_files: dict[str, str] | None = None,
     ) -> dict:
-        """Write the detail page and return its rendered cards for the collection index."""
-        from django.template.loader import render_to_string
+        from archivebox.exports.static_html import write_html_details
 
-        output_dir = Path(out_dir) if out_dir is not None else self.output_dir
-        output_dir.mkdir(parents=True, exist_ok=True)
-        from archivebox.core.templatetags.core_tags import write_static_ui_assets
-
-        write_static_ui_assets(export_root or CONSTANTS.DATA_DIR)
-        context = self.get_html_details_context(static_export_dir=output_dir)
-        if export_root is not None:
-            context["STATIC_EXPORT_ROOT"] = export_root
-            if exported_ids is not None:
-                context["url_snapshots"] = [item for item in context["url_snapshots"] if str(item.pk) in exported_ids]
-                context["related_years"] = [
-                    {**year, "snapshots": [item for item in year["snapshots"] if str(item.pk) in exported_ids]}
-                    for year in context["related_years"]
-                    if any(str(item.pk) in exported_ids for item in year["snapshots"])
-                ]
-                for year in context["related_years"]:
-                    year["latest"] = year["snapshots"][0]
-            manifest = output_dir / CONSTANTS.JSONL_INDEX_FILENAME
-            manifest.write_text(to_json(self.to_dict(extended=True, static_export=True), indent=None) + "\n")
-        # list --html also needs working cards, but writes beside the originals.
-        # Only a separate export may replace the snapshot's own JSONL manifest.
-        if export_root is not None or output_dir == self.output_dir:
-            from archivebox.core.templatetags.core_tags import write_static_plugin_previews
-
-            context["STATIC_PREVIEW_PATHS"] = dict(preview_paths or {})
-            write_static_plugin_previews(context, player_files=player_files)
-        rendered_html = render_to_string("core/snapshot.html", context)
-        atomic_write(str(output_dir / CONSTANTS.HTML_INDEX_FILENAME), rendered_html)
-        return context.get("STATIC_CARD_PATHS", {})
+        return write_html_details(
+            self,
+            out_dir=out_dir,
+            export_root=export_root,
+            exported_ids=exported_ids,
+            preview_paths=preview_paths,
+            player_files=player_files,
+        )
 
     # =========================================================================
     # Helper Methods
@@ -5608,7 +5481,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     notes = models.TextField(blank=True, null=False, default="")
     # output_dir is computed via @property from snapshot.output_dir / plugin
 
-    _replay_primary_files: str
+    _primary_output_files: str
     _render_embed_path: str | None
     snapshot_id: uuid.UUID
     process_id: uuid.UUID | None
@@ -5987,7 +5860,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
             return 0
 
     @staticmethod
-    def _replay_file_map(output_files: Any) -> dict[str, dict[str, Any]]:
+    def _output_file_map(output_files: Any) -> dict[str, dict[str, Any]]:
         # Hooks already validated canonical metadata. Only older path lists and
         # incomplete records need to construct a model for each captured asset.
         if isinstance(output_files, dict) and all(
@@ -6006,10 +5879,10 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         # Runner-owned results must still reflect metadata changed during a hook.
         if "_render_output_file_map" in self.__dict__:
             return self._render_output_file_map
-        if "_replay_primary_files" in self.__dict__:
+        if "_primary_output_files" in self.__dict__:
             # A path-only lookup can defer decoding until metadata is requested.
             # Reuse the same DB value, even if the result was rewritten since.
-            self._render_output_file_map = self._replay_file_map(json.loads(self._replay_primary_files))
+            self._render_output_file_map = self._output_file_map(json.loads(self._primary_output_files))
             return self._render_output_file_map
         return self._normalize_output_files(self.output_files)
 
@@ -6029,7 +5902,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
     def _resolve_output_file_path(plugin: str, path: str, output_file_map: dict[str, dict[str, Any]]) -> str | None:
         requested_path = str(path or "")
         # Manifest keys are relative POSIX paths; checking their components
-        # needs no pathlib allocation for every icon and replay lookup.
+        # needs no pathlib allocation for every icon and snapshot lookup.
         if not requested_path or requested_path.startswith("/") or ".." in requested_path.split("/"):
             return None
 
@@ -6266,7 +6139,7 @@ class ArchiveResult(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithNotes):
         return file_map
 
     def embed_path_db(self, output_file_map: dict[str, dict[str, Any]] | None = None) -> str | None:
-        # Replay resolves this on its read-only row for both hook ownership
+        # Snapshot resolves this on its read-only row for both hook ownership
         # and Memento headers. An explicit map always takes precedence.
         if output_file_map is None and "_render_embed_path" in self.__dict__:
             return self._render_embed_path

@@ -30,7 +30,8 @@ from archivebox.core.domain_grouping import domain_key_from_url, domain_row_data
 from django_abx_search.pagination.paginators import queryset_page_count
 from archivebox.progressmonitor.collection import _refresh_lock, refresh_context
 from archivebox.core.permissions import PERMISSIONS_PUBLIC, get_snapshot_permissions
-from archivebox.core.routes_util import build_original_url, build_snapshot_detail_url, build_snapshot_export_urls, is_snapshot_subdomain
+from archivebox.exports.urls import build_snapshot_export_urls
+from archivebox.core.routes_util import build_original_url, build_snapshot_detail_url, is_snapshot_subdomain
 from archivebox.personas.models import Persona
 
 from .forms import DomainCrawlForm
@@ -162,7 +163,7 @@ def _domain_index_page(request, query, ordering, snapshots, filters):
 @superuser_required
 @require_http_methods(["GET", "POST"])
 def index(request):
-    from archivebox.core.exports import get_export_queryset, normalize_export_query
+    from archivebox.exports.queryset import get_export_queryset, normalize_export_query
 
     form = DomainCrawlForm(request.POST if request.method == "POST" else None)
     if request.method == "POST" and form.is_valid():
@@ -279,7 +280,7 @@ def index(request):
             snapshot_url = reverse("admin:core_snapshot_changelist") + "?" + row_filters.urlencode()
             original = urlsplit(root.url)
             domain_url = build_snapshot_detail_url(root, request=request) + "?header=collapsed"
-            # Original-domain replay already rewrites saved links without changing
+            # The original-domain view already rewrites saved links without changing
             # capture bytes. Private captures keep the trusted detail-page auth flow.
             if (
                 config.USES_SUBDOMAIN_ROUTING
@@ -428,7 +429,7 @@ def action(request, clone_id, action):
 
 @superuser_required
 @require_POST
-def replay_settings(request, clone_id=None):
+def link_settings(request, clone_id=None):
     crawl, scope = _site_context(request, clone_id)
     machine = Machine.current()
     machine.refresh_from_db(fields=["config"])

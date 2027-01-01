@@ -661,7 +661,7 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
     def visit_objects():
         nonlocal used
         # One page at a time, no delimiter and no per-object metadata
-        # requests. Replay a dense page from the last offset after draining
+        # requests. Read a dense page again from the last offset after draining
         # the bounded job. Only the provider cursor survives a restart.
         # A single paginated walk of the configured archive root also
         # sees 0.7.x timestamps. Never list a second copy of the users tree.
@@ -733,7 +733,7 @@ def scan_page(state: dict, budget: int, listings: dict | None = None) -> int:
                 state.pop("token", None)
                 state.pop("edge", None)
                 return True
-            # Keep the incoming edge while replaying a partially drained page.
+            # Keep the incoming edge while rereading a partially drained page.
             state["edge"] = edge
             state["token"] = token
             if len(candidates) + len(legacy) >= SCAN_BUDGET:

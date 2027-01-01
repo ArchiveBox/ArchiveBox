@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Protocol, TypedDict, cast
 
 from abx_plugins import get_plugins_dir
+from abx_plugins.plugins.base.utils import resolve_config_default
 from abx_dl.catalog import PluginCatalog, PluginConfigResolver
 from django.utils.safestring import mark_safe
 from django_abx_plugins.discovery import Plugins
@@ -479,7 +480,7 @@ def get_full_card_asset_providers():
         matches = getattr(plugin_module(name, "cards"), "matches_full_card", None)
         if callable(matches):
             bundles = plugin.manifest.get("static_assets", {})
-            # File-preview assets are shared at the export root. Replay workers
+            # File-preview assets are shared at the export root. HTTP workers
             # live beside the snapshot whose files they serve.
             paths = tuple(dict.fromkeys(path for kind, bundle in bundles.items() if kind != "file-preview" for path in bundle))
             yield name, matches, paths
@@ -644,7 +645,7 @@ def rewrite_saved_document(
     source_text: str | None = None,
 ) -> tuple[str, int]:
     """Transform a served/exported document without modifying captured bytes."""
-    from archivebox.storage.replay import recorded_replay_files
+    from archivebox.storage.files import recorded_snapshot_files
 
     content_type = content_type.partition(";")[0].strip().lower()
     count = 0
@@ -664,7 +665,7 @@ def rewrite_saved_document(
                 page_url=page_url,
                 document_url=document_url,
                 source_text=source_text,
-                recorded_files=recorded_replay_files(snapshot_root),
+                recorded_files=recorded_snapshot_files(snapshot_root),
             )
         finally:
             _active_plugin = None
@@ -715,7 +716,7 @@ def get_saved_page_roots(snapshot_root: Path, url: str, *, check_exists: bool = 
                 yield root
 
 
-class _ReplayMetadataHead(HTMLParser):
+class _PreviewMetadataHead(HTMLParser):
     """Locate head metadata without parsing a potentially huge saved body."""
 
     def __init__(self, *, scriptless: bool):
@@ -776,7 +777,7 @@ def add_document_metadata(document: str, original_url: str, *, scriptless: bool 
     """Set attribution on a rendered representation, never its saved source."""
     if not original_url:
         return document
-    parsed = _ReplayMetadataHead(scriptless=scriptless)
+    parsed = _PreviewMetadataHead(scriptless=scriptless)
     # Some sites emit stylesheet links beside the components that use them.
     # Only extend the existing parse through the last candidate, keeping
     # large pages without those links on the head-only fast path.
@@ -890,7 +891,16 @@ def discover_plugin_configs() -> dict[str, dict[str, Any]]:
     schemas are plugin package metadata, not live user config; runtime values
     still come from env/db config at each callsite.
     """
-    return get_plugin_config_resolver().schemas
+    schemas = get_plugin_config_resolver().schemas
+    # Forms, API metadata and the config model need the same default. Copy
+    # conditional properties so the catalog keeps the original declarations.
+    for schema in schemas.values():
+        if properties := schema.get("properties"):
+            schema["properties"] = {
+                key: {**prop, "default": resolve_config_default(prop)} if "x-default-if" in prop else prop
+                for key, prop in properties.items()
+            }
+    return schemas
 
 
 def get_opencode_provider_keys() -> frozenset[str]:

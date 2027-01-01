@@ -31,16 +31,16 @@
 :class: autosummary longtable
 :align: left
 
-* - {py:obj}`_get_replay_source_url <archivebox.core.admin_archiveresults._get_replay_source_url>`
-  - ```{autodoc2-docstring} archivebox.core.admin_archiveresults._get_replay_source_url
+* - {py:obj}`_get_snapshot_source_url <archivebox.core.admin_archiveresults._get_snapshot_source_url>`
+  - ```{autodoc2-docstring} archivebox.core.admin_archiveresults._get_snapshot_source_url
     :summary:
     ```
 * - {py:obj}`build_abx_dl_display_command <archivebox.core.admin_archiveresults.build_abx_dl_display_command>`
   - ```{autodoc2-docstring} archivebox.core.admin_archiveresults.build_abx_dl_display_command
     :summary:
     ```
-* - {py:obj}`build_abx_dl_replay_command <archivebox.core.admin_archiveresults.build_abx_dl_replay_command>`
-  - ```{autodoc2-docstring} archivebox.core.admin_archiveresults.build_abx_dl_replay_command
+* - {py:obj}`build_abx_dl_command <archivebox.core.admin_archiveresults.build_abx_dl_command>`
+  - ```{autodoc2-docstring} archivebox.core.admin_archiveresults.build_abx_dl_command
     :summary:
     ```
 * - {py:obj}`get_plugin_admin_url <archivebox.core.admin_archiveresults.get_plugin_admin_url>`
@@ -63,10 +63,10 @@
 
 ### API
 
-````{py:function} _get_replay_source_url(result: archivebox.core.models.ArchiveResult) -> str
-:canonical: archivebox.core.admin_archiveresults._get_replay_source_url
+````{py:function} _get_snapshot_source_url(result: archivebox.core.models.ArchiveResult) -> str
+:canonical: archivebox.core.admin_archiveresults._get_snapshot_source_url
 
-```{autodoc2-docstring} archivebox.core.admin_archiveresults._get_replay_source_url
+```{autodoc2-docstring} archivebox.core.admin_archiveresults._get_snapshot_source_url
 ```
 ````
 
@@ -77,10 +77,10 @@
 ```
 ````
 
-````{py:function} build_abx_dl_replay_command(result: archivebox.core.models.ArchiveResult, config=None) -> str
-:canonical: archivebox.core.admin_archiveresults.build_abx_dl_replay_command
+````{py:function} build_abx_dl_command(result: archivebox.core.models.ArchiveResult, config=None) -> str
+:canonical: archivebox.core.admin_archiveresults.build_abx_dl_command
 
-```{autodoc2-docstring} archivebox.core.admin_archiveresults.build_abx_dl_replay_command
+```{autodoc2-docstring} archivebox.core.admin_archiveresults.build_abx_dl_command
 ```
 ````
 

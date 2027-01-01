@@ -239,14 +239,21 @@
   vertical-align: middle;
   background: var(--paper);
 }
-.webhooks th:first-child,
-.webhooks td:first-child {
-  padding-left: 18px;
-  width: 46px;
+/* Keep the list aligned with its toolbar despite admin.css's #content padding.
+   The editor's Preview table needs its own column widths and padding. */
+@media (min-width: 761px) {
+  #content :is(.webhooks-table, .activity-table) :is(th, td) {
+    padding-inline: 10px;
+  }
+  #content :is(.webhooks-table, .activity-table) :is(th, td):first-child {
+    padding-left: 18px;
+  }
+  #content :is(.webhooks-table, .activity-table) :is(th, td):last-child {
+    padding-right: 18px;
+  }
 }
-.webhooks th:last-child,
-.webhooks td:last-child {
-  padding-right: 18px;
+.webhooks .webhooks-table th:first-child {
+  width: 46px;
 }
 .webhooks .webhooks-table {
   min-width: 570px;
@@ -271,7 +278,7 @@
 }
 .webhooks .scope-label {
   display: flex;
-  gap: 5px;
+  gap: 6px;
   align-items: center;
   font-size: 11px;
   color: var(--quiet);
@@ -559,6 +566,20 @@
   text-align: center;
   color: var(--quiet);
   font-size: 12px;
+}
+.webhooks .rule-name {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.webhooks :is(.rule-name, .scope-label) > [aria-hidden] {
+  width: 20px;
+  display: grid;
+  place-items: center;
+}
+.webhooks .activity-table .rule-name + .small {
+  margin-left: 26px;
 }
 .webhooks .activity-table td {
   height: 49px;
@@ -856,6 +877,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+}
+.webhooks #match-fields .django-search-query-input {
+  font-size: 12px;
 }
 .webhooks .event-arguments .field {
   margin: 0;

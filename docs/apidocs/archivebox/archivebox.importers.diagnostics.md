@@ -58,7 +58,7 @@
 ````{py:data} LOG_NAME
 :canonical: archivebox.importers.diagnostics.LOG_NAME
 :value: >
-   '(?:learning-\\d+\\.jsonl|replay-\\d+\\.log|harness\\.log|failure\\.log|command-error\\.log|evidence\\.log)'
+   '(?:learning-\\d+\\.jsonl|snapshot-\\d+\\.log|harness\\.log|failure\\.log|command-error\\.log|evidence\\.log)'
 
 ```{autodoc2-docstring} archivebox.importers.diagnostics.LOG_NAME
 ```

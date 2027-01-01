@@ -25,7 +25,7 @@ archivebox config --set PERMISSIONS=public
 ```
 
 > [!TIP]
-> Advanced: You can use nginx to serve a static export directly from the filesystem. Do not proxy live replay paths back onto the admin origin; use ArchiveBox's security-mode routing.
+> Advanced: You can use nginx to serve a static export directly from the filesystem. Do not proxy live snapshot paths back onto the admin origin; use ArchiveBox's security-mode routing.
 
 <br/>
 
@@ -73,9 +73,9 @@ ArchiveBox does not create top-level timestamp symlinks for current snapshots. R
 > [!CAUTION]
 > Re-hosting untrusted archived content on the same origin as an authenticated application can compromise that application.
 
-Make sure you understand the dangers of [hosting untrusted HTML/JS/CSS](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy). The default `SERVER_SECURITY_MODE=auto` uses isolated subdomains with full replay on `*.localhost`, and a one-domain no-JS replay policy on ordinary public or LAN hostnames. Choose `safe-subdomains-fullreplay` only when wildcard DNS and TLS for `*.archive.example.com` are configured; it separates the admin, web, and API control planes from replay content and gives each Snapshot its own replay subdomain.
+Make sure you understand the dangers of [hosting untrusted HTML/JS/CSS](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy). The default `SERVER_SECURITY_MODE=auto` uses isolated subdomains with the full preview on `*.localhost`, and a single domain with archived scripts disabled on ordinary public or LAN hostnames. Choose `safe-subdomains-fullreplay` only when wildcard DNS and TLS for `*.archive.example.com` are configured; it separates the admin, web, and API control planes from snapshot content and gives each Snapshot its own snapshot subdomain.
 
-Do not serve the authenticated ArchiveBox application from a shared subdirectory such as `myapps.example.com/archivebox/`; it cannot provide the required origin isolation. A standalone static export can be hosted at a project subpath because it contains no authenticated control plane. If you do not need JavaScript-capable replay, you can also disable the relevant extractors with `WGET_ENABLED=False` and `DOM_ENABLED=False`.
+Do not serve the authenticated ArchiveBox application from a shared subdirectory such as `myapps.example.com/archivebox/`; it cannot provide the required origin isolation. A standalone static export can be hosted at a project subpath because it contains no authenticated control plane. If you do not need archived JavaScript, you can also disable the relevant extractors with `WGET_ENABLED=False` and `DOM_ENABLED=False`.
 
 More info:
 - https://github.com/ArchiveBox/ArchiveBox/wiki/Security-Overview

@@ -59,7 +59,7 @@ def _search_params(request, query):
 def get_admin_search_cache_key(request, url: str | None = None) -> str:
     """Keep the same authorized membership across Library layouts and sorts."""
     from django.urls import reverse
-    from archivebox.core.exports import SIDEBAR_LABEL_PARAMS
+    from archivebox.exports.queryset import SIDEBAR_LABEL_PARAMS
 
     target = urlsplit(url or request.get_full_path())
     path = reverse("admin:core_snapshot_changelist") if target.path == reverse("admin:grid") else target.path

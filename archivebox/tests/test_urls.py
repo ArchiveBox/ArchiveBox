@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from types import SimpleNamespace
 
-from archivebox.tests.conftest import capture_replay_page, run_archivebox_cmd, set_machine_config
+from archivebox.tests.conftest import capture_snapshot_page, run_archivebox_cmd, set_machine_config
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -65,8 +65,8 @@ def test_ipv6_hosts_retain_brackets_in_generated_urls(host):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("subdomains", [False, True], ids=["one-domain", "isolated-replay"])
-def test_snapshot_api_advertises_canonical_replay_url(client, snapshot, api_headers, subdomains):
+@pytest.mark.parametrize("subdomains", [False, True], ids=["one-domain", "isolated-snapshot"])
+def test_snapshot_api_advertises_canonical_snapshot_url(client, snapshot, api_headers, subdomains):
     from urllib.parse import urlsplit
 
     from django.test import Client
@@ -79,21 +79,21 @@ def test_snapshot_api_advertises_canonical_replay_url(client, snapshot, api_head
     snapshot_id = snapshot.pk.hex
     api_host = f"api.{host}" if subdomains else host
     headers = {**api_headers, "HTTP_HOST": api_host}
-    replay_url = f"https://snap-{snapshot_id[-12:]}.{host}" if subdomains else f"https://{host}/snapshot/{snapshot_id}"
+    snapshot_url = f"https://snap-{snapshot_id[-12:]}.{host}" if subdomains else f"https://{host}/snapshot/{snapshot_id}"
 
     detail = client.get(f"/api/v1/core/snapshot/{snapshot_id}", secure=True, **headers)
     assert detail.status_code == 200, detail.content
-    assert detail.json()["replay_url"] == replay_url
+    assert detail.json()["replay_url"] == snapshot_url
 
     listing = client.get("/api/v1/core/snapshots", secure=True, **headers)
     assert listing.status_code == 200, listing.content
-    assert next(item["replay_url"] for item in listing.json()["items"] if item["id"] == snapshot_id) == replay_url
+    assert next(item["replay_url"] for item in listing.json()["items"] if item["id"] == snapshot_id) == snapshot_url
 
-    # Discovering the canonical location isn't permission to open private replay.
-    replay = urlsplit(replay_url)
-    response = Client().get(replay.path + "/index.html", HTTP_HOST=replay.netloc, secure=True)
+    # Discovering the canonical location isn't permission to open a private snapshot.
+    snapshot_location = urlsplit(snapshot_url)
+    response = Client().get(snapshot_location.path + "/index.html", HTTP_HOST=snapshot_location.netloc, secure=True)
     assert response.status_code == 302, response.content
-    assert urlsplit(response["Location"]).path == "/admin/core/snapshot/replay-auth/"
+    assert urlsplit(response["Location"]).path == "/admin/core/snapshot/auth/"
 
 
 def test_private_snapshot_image_response_is_not_publicly_cacheable(tmp_path):
@@ -114,25 +114,25 @@ def test_private_snapshot_image_response_is_not_publicly_cacheable(tmp_path):
 
 
 @pytest.mark.django_db
-def test_private_snapshot_replay_never_returns_public_cache_headers(snapshot):
+def test_private_snapshot_never_returns_public_cache_headers(snapshot):
     from django.test import RequestFactory
 
-    from archivebox.core.views import _serve_snapshot_replay
+    from archivebox.core.views import _serve_snapshot
 
     snapshot.config = {**snapshot.config, "PERMISSIONS": "private"}
     snapshot.save(update_fields=["config"])
     snapshot.output_dir.mkdir(parents=True, exist_ok=True)
-    (snapshot.output_dir / "screenshot.png").write_bytes(b"\x89PNG\r\n\x1a\nprivate-replay")
+    (snapshot.output_dir / "screenshot.png").write_bytes(b"\x89PNG\r\n\x1a\nprivate-snapshot")
     request = RequestFactory().get(f"/snapshot/{snapshot.id}/screenshot.png")
 
-    response = _serve_snapshot_replay(request, snapshot, "screenshot.png")
+    response = _serve_snapshot(request, snapshot, "screenshot.png")
 
     assert response is not None
     assert response.status_code == 200
     assert response["Cache-Control"].startswith("private,")
     assert "public" not in response["Cache-Control"]
     assert "Cookie" in response["Vary"]
-    assert b"".join(streaming_content(response)).endswith(b"private-replay")
+    assert b"".join(streaming_content(response)).endswith(b"private-snapshot")
 
 
 @pytest.mark.django_db
@@ -430,7 +430,7 @@ def _build_script(body: str) -> str:
         response_output_path = Path(snapshot.output_dir) / response_rel
         return output_rel, response_file, response_rel, response_output_path
 
-    def write_replay_fixtures(snapshot):
+    def write_snapshot_fixtures(snapshot):
         dangerous_html = Path(snapshot.output_dir) / "dangerous.html"
         dangerous_html.write_text(
             "<!doctype html><html><body><script>window.__archivebox_danger__ = true;</script><h1>Danger</h1></body></html>",
@@ -646,10 +646,10 @@ class TestUrlRouting:
                 assert "browsers" in resp.json()
             else:
                 assert resp.status_code == 403
-            # Replayed pages are hostile: subdomain mode isolates them on snap-*,
+            # Archived pages are hostile: subdomain mode isolates them on snap-*,
             # one-domain modes serve risky documents sandboxed (Origin: null).
-            replay_origin = f"http://{get_snapshot_host(str(get_snapshot().id))}" if SERVER_CONFIG.USES_SUBDOMAIN_ROUTING else "null"
-            for origin in ("https://attacker.example", replay_origin):
+            snapshot_origin = f"http://{get_snapshot_host(str(get_snapshot().id))}" if SERVER_CONFIG.USES_SUBDOMAIN_ROUTING else "null"
+            for origin in ("https://attacker.example", snapshot_origin):
                 resp = superuser.post(
                     "/admin/agent/opencode/session",
                     data="{}",
@@ -892,7 +892,7 @@ class TestUrlRouting:
             """,
         )
 
-    def test_private_snapshot_replay_cookie_authorizes_only_its_progress(self) -> None:
+    def test_private_snapshot_cookie_authorizes_only_its_progress(self) -> None:
         self._run(
             """
             from urllib.parse import urlsplit
@@ -913,22 +913,22 @@ class TestUrlRouting:
                 admin_client = Client()
                 assert admin_client.login(username="testadmin", password="testpassword")
                 grant_response = admin_client.get(
-                    f"/admin/core/snapshot/replay-auth/?snapshot={snapshot.id}&next=/index.html",
+                    f"/admin/core/snapshot/auth/?snapshot={snapshot.id}&next=/index.html",
                     HTTP_HOST=admin_host,
                 )
                 assert grant_response.status_code in (301, 302)
                 grant_url = urlsplit(grant_response["Location"])
                 assert grant_url.netloc == snapshot_host
 
-                replay_client = Client()
-                auth_response = replay_client.get(
+                snapshot_client = Client()
+                auth_response = snapshot_client.get(
                     f"{grant_url.path}?{grant_url.query}",
                     HTTP_HOST=snapshot_host,
                 )
                 assert auth_response.status_code in (301, 302)
 
                 snapshot_id = str(snapshot.id).replace("-", "")
-                progress_response = replay_client.get(
+                progress_response = snapshot_client.get(
                     f"/progress.json?snapshot_id={snapshot_id}",
                     HTTP_HOST=snapshot_host,
                 )
@@ -936,7 +936,7 @@ class TestUrlRouting:
                 assert progress_response.json()["scope"]["snapshot_id"] == snapshot_id
 
                 other_snapshot_id = str(other_snapshot.id).replace("-", "")
-                rejected = replay_client.get(
+                rejected = snapshot_client.get(
                     f"/progress.json?snapshot_id={other_snapshot_id}",
                     HTTP_HOST=snapshot_host,
                 )
@@ -950,12 +950,12 @@ class TestUrlRouting:
             mode="safe-subdomains-fullreplay",
         )
 
-    def test_private_snapshot_replay_grant_url_is_not_a_long_lived_cookie(self) -> None:
+    def test_private_snapshot_grant_url_is_not_a_long_lived_cookie(self) -> None:
         self._run(
             """
             from urllib.parse import parse_qs, urlsplit
 
-            from archivebox.core.views import _replay_cookie_name
+            from archivebox.core.views import _snapshot_cookie_name
 
             ensure_admin_user()
             snapshot = get_snapshot()
@@ -968,7 +968,7 @@ class TestUrlRouting:
                 admin_client = Client()
                 assert admin_client.login(username="testadmin", password="testpassword")
                 grant_response = admin_client.get(
-                    f"/admin/core/snapshot/replay-auth/?snapshot={snapshot.id}&next=/index.jsonl",
+                    f"/admin/core/snapshot/auth/?snapshot={snapshot.id}&next=/index.jsonl",
                     HTTP_HOST=get_admin_host(),
                 )
                 assert grant_response.status_code in (301, 302)
@@ -977,17 +977,17 @@ class TestUrlRouting:
 
                 # A grant sits in URLs (history, proxy logs) and is only meant to
                 # live for 60 seconds; it must not work directly as the cookie.
-                replayed = Client()
-                replayed.cookies[_replay_cookie_name(snapshot)] = grant
-                resp = replayed.get("/index.jsonl", HTTP_HOST=snapshot_host)
+                unexchanged = Client()
+                unexchanged.cookies[_snapshot_cookie_name(snapshot)] = grant
+                resp = unexchanged.get("/index.jsonl", HTTP_HOST=snapshot_host)
                 assert resp.status_code == 302, resp.status_code
-                assert "/admin/core/snapshot/replay-auth/" in resp["Location"]
+                assert "/admin/core/snapshot/auth/" in resp["Location"]
 
                 exchanged = Client()
                 auth_response = exchanged.get(f"{grant_url.path}?{grant_url.query}", HTTP_HOST=snapshot_host)
                 assert auth_response.status_code == 302
                 assert auth_response["Location"] == "/index.jsonl"
-                assert exchanged.cookies[_replay_cookie_name(snapshot)].value != grant
+                assert exchanged.cookies[_snapshot_cookie_name(snapshot)].value != grant
                 resp = exchanged.get("/index.jsonl", HTTP_HOST=snapshot_host)
                 assert resp.status_code == 200, (resp.status_code, resp.headers.get("Location"))
             finally:
@@ -1154,54 +1154,54 @@ class TestUrlRouting:
                     HTTP_IF_NONE_MATCH=public_raw["ETag"],
                 )
                 assert revoked.status_code in (301, 302)
-                assert "/admin/core/snapshot/replay-auth/" in revoked["Location"]
+                assert "/admin/core/snapshot/auth/" in revoked["Location"]
                 assert_cache(revoked, "private", "no-store")
                 assert_auth_vary(revoked)
                 private_files = Client().get(f"/{snapshot.url_path}/index.html?files=1", HTTP_HOST=get_web_host())
                 assert private_files.status_code in (301, 302)
-                assert "/admin/core/snapshot/replay-auth/" in private_files["Location"]
+                assert "/admin/core/snapshot/auth/" in private_files["Location"]
                 assert_cache(private_files, "private", "no-store")
                 assert_auth_vary(private_files)
 
                 admin_client = Client()
                 assert admin_client.login(username=admin.username, password="testpassword")
                 grant = admin_client.get(
-                    f"/admin/core/snapshot/replay-auth/?snapshot={snapshot.id}&next=/{raw_name}",
+                    f"/admin/core/snapshot/auth/?snapshot={snapshot.id}&next=/{raw_name}",
                     HTTP_HOST=get_admin_host(),
                 )
                 assert grant.status_code in (301, 302)
                 grant_url = urlsplit(grant["Location"])
-                replay_client = Client()
-                replay_auth = replay_client.get(f"{grant_url.path}?{grant_url.query}", HTTP_HOST=snapshot_host)
-                assert replay_auth.status_code in (301, 302)
-                assert_cache(replay_auth, "private", "no-store")
-                private_raw = replay_client.get(f"/{raw_name}", HTTP_HOST=snapshot_host)
+                snapshot_client = Client()
+                snapshot_auth = snapshot_client.get(f"{grant_url.path}?{grant_url.query}", HTTP_HOST=snapshot_host)
+                assert snapshot_auth.status_code in (301, 302)
+                assert_cache(snapshot_auth, "private", "no-store")
+                private_raw = snapshot_client.get(f"/{raw_name}", HTTP_HOST=snapshot_host)
                 assert private_raw.status_code == 200
                 assert response_body(private_raw) == raw_bytes
                 assert_cache(private_raw, "private", "max-age=604800", "immutable")
                 assert_auth_vary(private_raw)
-                private_index = replay_client.get("/index.html", HTTP_HOST=snapshot_host)
+                private_index = snapshot_client.get("/index.html", HTTP_HOST=snapshot_host)
                 assert private_index.status_code == 200
                 assert_cache(private_index, "private", "max-age=60", "stale-while-revalidate=300")
                 assert_auth_vary(private_index)
-                private_zip = replay_client.get("/?files=1&download=zip", HTTP_HOST=snapshot_host)
+                private_zip = snapshot_client.get("/?files=1&download=zip", HTTP_HOST=snapshot_host)
                 assert private_zip.status_code == 200
                 assert private_zip["Content-Type"] == "application/zip"
                 assert response_body(private_zip).startswith(b"PK")
                 assert_cache(private_zip, "private", "max-age=60", "stale-while-revalidate=300")
-                private_metadata = replay_client.get("/index.jsonl", HTTP_HOST=snapshot_host)
+                private_metadata = snapshot_client.get("/index.jsonl", HTTP_HOST=snapshot_host)
                 assert private_metadata.status_code == 200
                 assert response_body(private_metadata) == metadata_path.read_bytes()
                 assert_cache(private_metadata, "private", "max-age=31536000", "immutable")
-                private_preview = replay_client.get(f"/{raw_name}?preview=1", HTTP_HOST=snapshot_host)
+                private_preview = snapshot_client.get(f"/{raw_name}?preview=1", HTTP_HOST=snapshot_host)
                 assert private_preview.status_code == 200
                 assert private_preview["Content-Type"].startswith("text/html")
                 assert_cache(private_preview, "private", "max-age=60", "stale-while-revalidate=300")
-                private_range = replay_client.get(f"/{raw_name}", HTTP_HOST=snapshot_host, HTTP_RANGE="bytes=0-7")
+                private_range = snapshot_client.get(f"/{raw_name}", HTTP_HOST=snapshot_host, HTTP_RANGE="bytes=0-7")
                 assert private_range.status_code == 206
                 assert response_body(private_range) == raw_bytes[:8]
                 assert_cache(private_range, "private", "max-age=604800", "immutable")
-                private_not_modified = replay_client.get(
+                private_not_modified = snapshot_client.get(
                     f"/{raw_name}",
                     HTTP_HOST=snapshot_host,
                     HTTP_IF_NONE_MATCH=private_raw["ETag"],
@@ -1209,7 +1209,7 @@ class TestUrlRouting:
                 assert private_not_modified.status_code == 304
                 assert_cache(private_not_modified, "private", "max-age=31536000", "immutable")
                 assert_auth_vary(private_not_modified)
-                private_missing = replay_client.get("/missing-cache-policy-output", HTTP_HOST=snapshot_host)
+                private_missing = snapshot_client.get("/missing-cache-policy-output", HTTP_HOST=snapshot_host)
                 assert private_missing.status_code == 404
                 assert_cache(private_missing, "private", "no-store")
                 private_redirect = admin_client.get(f"/{snapshot.url_path}/index.html", HTTP_HOST=get_admin_host())
@@ -1555,23 +1555,23 @@ class TestUrlRouting:
                 assert auth_client.login(username="testadmin", password="testpassword")
                 private_snapshot = fixtures[4][0]
                 grant = auth_client.get(
-                    f"/admin/core/snapshot/replay-auth/?snapshot={private_snapshot.id}&original_domain=example.com&next=/about.html",
+                    f"/admin/core/snapshot/auth/?snapshot={private_snapshot.id}&original_domain=example.com&next=/about.html",
                     HTTP_HOST=get_admin_host(),
                 )
                 assert grant.status_code == 302
                 grant_url = urlsplit(grant["Location"])
-                replay_client = Client()
-                auth = replay_client.get(
+                snapshot_client = Client()
+                auth = snapshot_client.get(
                     f"{grant_url.path}?{grant_url.query}",
                     HTTP_HOST=grant_url.netloc,
                 )
                 assert auth.status_code == 302
-                replay_resp = replay_client.get("/about.html", HTTP_HOST=original_host)
-                assert replay_resp.status_code == 200
-                assert fromstring(response_body(replay_resp)).xpath("normalize-space(string(//body))") == "private"
-                raw_replay_resp = replay_client.get("/about.html?raw=1", HTTP_HOST=original_host)
-                assert raw_replay_resp.status_code == 200
-                assert response_body(raw_replay_resp) == b"private"
+                snapshot_resp = snapshot_client.get("/about.html", HTTP_HOST=original_host)
+                assert snapshot_resp.status_code == 200
+                assert fromstring(response_body(snapshot_resp)).xpath("normalize-space(string(//body))") == "private"
+                raw_output_resp = snapshot_client.get("/about.html?raw=1", HTTP_HOST=original_host)
+                assert raw_output_resp.status_code == 200
+                assert response_body(raw_output_resp) == b"private"
 
                 # The candidate subquery must keep root URLs whose first
                 # delimiter is a query or fragment, as well as ordinary paths.
@@ -1640,7 +1640,7 @@ class TestUrlRouting:
             """,
         )
 
-    def test_safe_onedomain_original_domain_replay_keeps_path_fallback_priority(self) -> None:
+    def test_safe_onedomain_original_domain_keeps_path_fallback_priority(self) -> None:
         self._run(
             """
             from datetime import timedelta
@@ -1738,11 +1738,11 @@ class TestUrlRouting:
             """,
         )
 
-    def test_safe_subdomains_fullreplay_leaves_risky_replay_unrestricted(self) -> None:
+    def test_safe_subdomains_js_leaves_risky_snapshot_unrestricted(self) -> None:
         self._run(
             """
             snapshot = get_snapshot()
-            dangerous_rel, safe_json_rel, sniffed_rel = write_replay_fixtures(snapshot)
+            dangerous_rel, safe_json_rel, sniffed_rel = write_snapshot_fixtures(snapshot)
             snapshot_host = get_snapshot_host(str(snapshot.id))
 
             client = Client()
@@ -1764,12 +1764,12 @@ class TestUrlRouting:
             """,
         )
 
-    def test_safe_onedomain_nojsreplay_routes_and_neuters_risky_documents(self) -> None:
+    def test_safe_onedomain_nojs_routes_and_neuters_risky_documents(self) -> None:
         self._run(
             """
             ensure_admin_user()
             snapshot = get_snapshot()
-            dangerous_rel, safe_json_rel, sniffed_rel = write_replay_fixtures(snapshot)
+            dangerous_rel, safe_json_rel, sniffed_rel = write_snapshot_fixtures(snapshot)
             snapshot_id = str(snapshot.id)
 
             client = Client()
@@ -1786,12 +1786,12 @@ class TestUrlRouting:
             assert get_original_host(snapshot.domain) == base_host
             assert get_listen_subdomain(base_host) == ""
 
-            replay_url = build_snapshot_url(snapshot_id, dangerous_rel)
-            assert replay_url == f"http://{base_host}/snapshot/{snapshot_id}/{dangerous_rel}"
+            snapshot_url = build_snapshot_url(snapshot_id, dangerous_rel)
+            assert snapshot_url == f"http://{base_host}/snapshot/{snapshot_id}/{dangerous_rel}"
 
             resp = client.get(f"/{snapshot.url_path}/{dangerous_rel}", HTTP_HOST=base_host)
             assert resp.status_code in (301, 302)
-            assert resp["Location"] == replay_url
+            assert resp["Location"] == snapshot_url
 
             resp = client.get("/admin/login/", HTTP_HOST=base_host)
             assert resp.status_code == 200
@@ -1830,7 +1830,7 @@ class TestUrlRouting:
             """
             ensure_admin_user()
             snapshot = get_snapshot()
-            dangerous_rel, _, _ = write_replay_fixtures(snapshot)
+            dangerous_rel, _, _ = write_snapshot_fixtures(snapshot)
             snapshot_id = str(snapshot.id)
 
             client = Client()
@@ -1860,12 +1860,12 @@ class TestUrlRouting:
             mode="unsafe-onedomain-noadmin",
         )
 
-    def test_danger_onedomain_fullreplay_keeps_control_plane_and_raw_replay(self) -> None:
+    def test_danger_onedomain_js_keeps_control_plane_and_raw_output(self) -> None:
         self._run(
             """
             ensure_admin_user()
             snapshot = get_snapshot()
-            dangerous_rel, _, _ = write_replay_fixtures(snapshot)
+            dangerous_rel, _, _ = write_snapshot_fixtures(snapshot)
             snapshot_id = str(snapshot.id)
 
             client = Client()
@@ -2176,14 +2176,14 @@ class TestUrlRouting:
         )
 
     def test_snapshot_pages_preview_filesystem_text_outputs(self, httpserver, browser_runtime) -> None:
-        capture_replay_page(self.data_dir, httpserver, browser_runtime)
+        capture_snapshot_page(self.data_dir, httpserver, browser_runtime)
         self._run(
             """
             from archivebox.core.context_processors import get_static_cache_key
             from archivebox.plugins.discovery import get_plugin_catalog
-            from archivebox.tests.test_orm_helpers import public_replay_snapshot
+            from archivebox.tests.test_orm_helpers import public_snapshot
 
-            snapshot = public_replay_snapshot(get_snapshot())
+            snapshot = public_snapshot(get_snapshot())
             web_host = get_web_host()
             consolelog_dir = Path(snapshot.output_dir) / "consolelog"
             consolelog_file = next(path for path in consolelog_dir.rglob("*.jsonl") if path.is_file())
@@ -2343,7 +2343,7 @@ class TestUrlRouting:
                     if path.endswith('.mhtml'):
                         assert 'sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"' in response_body(response).decode()
 
-                dangerous, _, _ = write_replay_fixtures(snapshot)
+                dangerous, _, _ = write_snapshot_fixtures(snapshot)
                 target = urlsplit(build_snapshot_url(str(snapshot.id), dangerous))
                 response = client.get(target.path, HTTP_HOST=target.netloc)
                 assert response.status_code == 200

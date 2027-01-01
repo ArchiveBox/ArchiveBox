@@ -2,7 +2,6 @@ import base64
 import hashlib
 import json
 import logging
-import mimetypes
 import os
 import re
 from functools import lru_cache
@@ -65,7 +64,7 @@ def ui_color_scheme(context):
     request = context.get("request")
     theme = "light"
     if request is not None and not context.get("STATIC_EXPORT"):
-        # Replay subdomains can also set this preference. Accept only the two
+        # Snapshot subdomains can also set this preference. Accept only the two
         # literal colors and never copy a cookie value into CSS unchecked.
         preference = request.COOKIES.get("archivebox_ui_theme")
         if preference in ("light", "dark"):
@@ -179,55 +178,6 @@ def password_signup_enabled(request):
 register.filter("permission_icon", render_permission_icon)
 register.filter("plugin_card_is_interactive", plugin_card_is_interactive)
 register.filter("tag_color_style", tag_color_style)
-
-
-@register.simple_tag
-def snapshot_export_action(url, format):
-    """Describe an export action without publishing a crawlable export URL."""
-    parts = urlsplit(url)
-    format = "rss" if format == "rss_public" else format
-    return {
-        "route": urlunsplit(parts._replace(path=parts.path[: -len(format)] + "{format}", query="")),
-        "query": parts.query,
-    }
-
-
-@register.simple_tag(takes_context=True)
-def snapshot_export_actions(context, export_urls):
-    """Build each menu's own links, sharing only the script and static artwork."""
-    from django.template import Context
-
-    # Django includes push a new render context for every folder. Use the same
-    # render-local scope as IncludeNode so every menu sees the first one's icons.
-    render = context.render_context.dicts[0]
-    first = snapshot_export_actions not in render
-    labels = render.setdefault(snapshot_export_actions, {})
-    menu = bool(context.get("export_menu") or context.get("export_caption"))
-    user = getattr(context.get("request"), "user", None)
-    authenticated = user and user.is_authenticated
-    links = []
-    for name, url in (export_urls or {}).items():
-        if name == "rss" and (not user or not user.is_superuser or context.get("folder_readonly")):
-            continue
-        if (name, menu) not in labels:
-            template = context.template.engine.get_template("core/snapshot_export_links.html#export_label")
-            labels[name, menu] = template.render(Context({"format": name, "menu": menu}))
-        # Scope, visibility and query strings can differ even on adjacent rows.
-        # Anonymous visitors get an action descriptor without a crawlable href.
-        action = snapshot_export_action(url, name)
-        links.append(
-            format_html(
-                '<a {} data-export-route="{}" data-export-query="{}" data-export-format="{}"{} role="{}">{}</a>',
-                format_html('href="{}"', url) if authenticated else mark_safe('tabindex="0"'),
-                action["route"],
-                action["query"],
-                name,
-                mark_safe(' data-private-feed="1" referrerpolicy="no-referrer" rel="noreferrer"') if name == "rss" else "",
-                "menuitem" if menu else "link",
-                labels[name, menu],
-            ),
-        )
-    return {"first": first, "links": mark_safe("".join(links))}
 
 
 @register.filter
@@ -971,7 +921,7 @@ def admin_migration_notice(request, defer_layout=False):
 
             # Old layouts can sit idle indefinitely. Only the superuser's live
             # collection samples can establish movement. Never infer it from a
-            # layout mismatch or replay storage progress during database work.
+            # layout mismatch or archive storage progress during database work.
             versions = status.get("versions") or fs.get("layouts")
             target = status["target"]
             if request.user.is_superuser and not read_only and not status.get("action") and versions and versions not in ("empty", target):
@@ -1008,7 +958,7 @@ def system_warnings_banner(context):
     2. ``mode="base_url_mismatch"`` — the browser reached ArchiveBox through
        an origin that differs from the configured canonical ``BASE_URL``.
     3. ``mode="unsafe"``      — ``SERVER_SECURITY_MODE`` explicitly enables
-       a lower-security replay mode.
+       a lower security setting.
     4. ``mode="low_disk"``    — ``DATA_DIR`` has <1 GiB free; new archive
        jobs wait for free space.
     5. ``mode="high_memory"`` — virtual memory utilization at/above 95%; the
@@ -1047,7 +997,7 @@ def system_warnings_banner(context):
         request = context.get("request")
         config = get_request_config(request) if request is not None else get_config(resolve_plugins=False)
 
-    # Request routing resolves "auto" to safe single-domain replay on a public
+    # Request routing resolves "auto" to safe single-domain access on a public
     # host. That effective policy is not an operator's completed setup choice.
     configured_mode = getattr(context.get("request"), "_archivebox_config_security_mode", config.SERVER_SECURITY_MODE)
     if not config.BASE_URL and configured_mode != "safe-onedomain-nojsreplay":
@@ -1474,7 +1424,7 @@ def snapshot_preview_url(context, snapshot, path: str = "", result=None, name=No
     ):
         view = next(iter(get_file_previewers(path)), "")
         # The installed file browser can host the reader on either origin.
-        # Its nested saved document keeps the replay sandbox in both modes.
+        # Its nested saved document keeps the snapshot sandbox in both modes.
         url = build_snapshot_files_url(
             str(snapshot_id),
             folder,
@@ -1553,7 +1503,7 @@ def _viewer_styles(context, plugin=None):
 
     stylesheet = render_to_string("core/typography.html", context)
     # Only the installed viewer owns this head. Never inject viewer styles
-    # into a replayed web page, raw download or the captured files on disk.
+    # into a saved web page, raw download or the captured files on disk.
     scheme = ui_color_scheme(context)
     if scheme != "light":
         stylesheet += render_to_string("core/viewer_theme.html", {"scheme": scheme, "plugin": plugin, "request": context.get("request")})
@@ -1839,378 +1789,6 @@ def render_plugin_full_document(
     return add_document_metadata(document.replace("</head>", stylesheet + "</head>", 1), snapshot.url)
 
 
-def write_static_ui_assets(export_root):
-    """Bundle the shared UI stylesheet and fonts with portable HTML."""
-    import shutil
-    from django.contrib.staticfiles import finders
-
-    stylesheet_path = finders.find("typography.css")
-    if not stylesheet_path:
-        raise FileNotFoundError("typography.css")
-    stylesheet = Path(stylesheet_path)
-    fonts = stylesheet.parent / "fonts" / "open-sans"
-    target = Path(export_root) / "_archivebox" / "ui"
-    # Stable assets are shared by every detail page in this export.
-    if (target / "typography.css").is_file() and (target / "fonts/open-sans/font.css").is_file():
-        if (target / "typography.css").read_bytes() == stylesheet.read_bytes() and (target / "fonts/open-sans/font.css").read_bytes() == (
-            fonts / "font.css"
-        ).read_bytes():
-            return
-    target.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(stylesheet, target / "typography.css")
-    shutil.copytree(fonts, target / "fonts/open-sans", dirs_exist_ok=True)
-
-
-def write_static_plugin_previews(context, *, player_files: dict[str, str] | None = None):
-    """Materialize existing output previews beside unchanged saved files."""
-    import zipfile
-
-    from django.template.loader import render_to_string
-    from django_streaming_zip import iter_visible_files, safe_zip_stem
-    from archivebox.misc.serve_static import (
-        _resolve_contained_path,
-        _render_directory_index,
-        _render_text_preview_document,
-        _render_image_preview_document,
-        _render_markdown_document,
-    )
-    from archivebox.plugins.discovery import render_plugin_file_preview, render_plugin_full_response
-
-    snapshot = context["snapshot"]
-    directory = Path(context["STATIC_EXPORT_DIR"])
-    previews = context["STATIC_PREVIEW_PATHS"]
-    generated = directory / "_archivebox"
-    if generated.is_symlink():
-        raise ValueError("Invalid snapshot preview directory")
-    generated.mkdir(exist_ok=True)
-    in_place = "STATIC_EXPORT_ROOT" not in context
-
-    def open_viewer(name):
-        if in_place:
-            # Replace previous generated pages without following links or
-            # modifying any other snapshot that shares an inode.
-            from atomicwrites import atomic_write
-
-            return atomic_write(generated / name, mode="wb", overwrite=True)
-        return (generated / name).open("xb")
-
-    def save(path, document, kind):
-        from django.templatetags.static import static
-
-        document = add_document_metadata(document, snapshot.url)
-        base = re.search(r'<base href="([^"]+)"', document)
-        document_base = (generated / unescape(base[1])).resolve() if base else generated
-        stylesheet = Path(context.get("STATIC_EXPORT_ROOT", CONSTANTS.DATA_DIR)) / "_archivebox/ui/typography.css"
-        font_url = quote(os.path.relpath(stylesheet, document_base), safe=_STATIC_URL_SAFE)
-        document = document.replace(static("typography.css"), font_url)
-        filename = f"{hashlib.sha256(path.encode()).hexdigest()[:16]}-{kind}.html"
-        with open_viewer(filename) as viewer:
-            viewer.write(document.encode())
-        name = f"_archivebox/{filename}"
-        # A previewer can use srcdoc to measure a sandboxed local file. Django
-        # calls read_text only for documents the plugin actually embeds.
-        if kind == "file":
-            context.setdefault("STATIC_FILE_PREVIEWS", {})[path] = (generated / filename).read_text
-        if kind == "full" and path in previews:
-            # A full card can embed the portable previewer for
-            # its primary output. Keep that URL available to its cards, too.
-            context.setdefault("STATIC_FILE_PREVIEW_PATHS", {})[path] = previews[path]
-        if kind == "card":
-            return name
-        if kind == "source":
-            directory_previews[path] = name
-        else:
-            previews[path] = name
-
-    directory_previews = {}
-    preview_directories = set()
-    full_paths = set()
-    files = {}
-    file_mimes = {}
-    rendered_files = set()
-    for output in context["archiveresults"]:
-        result = output.get("result")
-        if result:
-            manifest = result.output_file_map()
-            for path in manifest:
-                if relative := result.output_file_path(path, output_file_map=manifest):
-                    files[relative] = directory / relative
-                    file_mimes[relative] = str(manifest[path].get("mimetype") or "")
-        if path := output.get("path"):
-            files[str(path)] = directory / str(path)
-    player_files = player_files or {}
-    loose_players = {path: directory / path for path in sorted(player_files) if path not in files}
-    files.update(loose_players)
-    loose_items = {item["path"]: item for item in context["loose_items"]}
-    # File origins cannot fetch sibling bytes. Package inputs once for the
-    # installed viewers that read them; media and downloads keep their URLs.
-    from collections import defaultdict
-    from abx_plugins.plugins.base.filesystem import resolve_contained_file
-
-    inputs = defaultdict(list)
-    data_extensions = (".json", ".jsonld", ".jsonl", ".ndjson", ".txt", ".md", ".markdown", ".csv", ".tsv", ".xml", ".xmltei")
-    data_extensions += (".log", ".http", ".ics", ".vtt", ".srt", ".description", ".mhtml")
-    for name in files:
-        if name.lower().endswith(data_extensions):
-            inputs[name.partition("/")[0]].append(name)
-
-    @lru_cache(maxsize=None)
-    def package_file(name):
-        filename = hashlib.sha256(name.encode()).hexdigest()[:16] + "-data.js"
-        try:
-            with resolve_contained_file(directory, name) as (source, _), source.open("rb") as reader, open_viewer(filename) as stream:
-                # Multiples of three avoid padding between chunks. Only base64
-                # reaches the script, never executable text from a capture.
-                stream.write(b'document.currentScript.dataset.bytes="')
-                while block := reader.read(3 * 65536):
-                    stream.write(base64.b64encode(block))
-                stream.write(b'";')
-        except (FileNotFoundError, ValueError):
-            return None
-        return filename
-
-    def portable_document(document, plugin, path):
-        if not re.search(r"\bfetch\s*\(", document):
-            return document
-        # Viewers may narrow their inputs or require data from other captures.
-        # Leave that knowledge with their installed presentation modules.
-        select = getattr(plugin_module(plugin, "cards"), "static_preview_files", None)
-        paths = inputs[path.partition("/")[0]]
-        if path.lower().endswith((".html", ".htm")):
-            paths = [*paths, path]
-        if select:
-            paths = select(paths=paths, files=files.keys())
-        scripts = {name: filename for name in paths if (filename := package_file(name))}
-        loader = render_to_string("static/preview_files.html", {"files": scripts})
-        return document.replace("</head>", loader + "</head>", 1)
-
-    # File players and folder indexes write into the exported copy only.
-    for path, source in () if in_place else files.items():
-        if path in previews or not source.resolve().is_relative_to(directory.resolve()) or not source.is_file():
-            continue
-        output_url = "../" + quote(path, safe=_STATIC_URL_SAFE)
-        mime = mimetypes.guess_type(source.name)[0] or ""
-        document = ""
-        kind = "file"
-        provider = None
-        previewer = get_file_previewer(path, file_mimes.get(path) or mime, root=directory)
-        if previewer and previewer[1]:
-            document = render_plugin_full_document(
-                snapshot,
-                path,
-                None,
-                previewer=previewer,
-                output_url=output_url,
-                snapshot_details_url="../index.html",
-                context={**context, "STATIC_EXPORT_DIR": generated},
-            )
-            document = portable_document(document, previewer[0], path)
-        elif previewer:
-            provider = previewer[0]
-            from archivebox.config.common import get_config
-            from archivebox.plugins.discovery import get_static_asset_bundle, read_static_assets
-
-            asset_root = Path(context["STATIC_EXPORT_ROOT"]) / "_archivebox" / "viewers" / provider
-            if not asset_root.exists() and "file-preview" in get_plugin_catalog()[provider].manifest.get("static_assets", {}):
-                _, paths = get_static_asset_bundle("file-preview", provider=provider)
-                for asset_path, data in read_static_assets(context.get("CONFIG") or get_config(), provider, paths).items():
-                    target = asset_root / asset_path
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(data)
-            static_base = quote(os.path.relpath(asset_root / "_static", generated), safe=_STATIC_URL_SAFE) + "/"
-            document = render_plugin_file_preview(provider, source.name, output_url, static_base=static_base)
-        elif asset_provider := player_files.get(path):
-            response = render_plugin_full_response(
-                source.name,
-                output_url,
-                provider=asset_provider,
-                fallback_url=snapshot.url,
-                static_base=f"viewers/{quote(asset_provider, safe='')}/_static/",
-            )
-            if response is not None:
-                document = response[0]
-                kind = "full"
-                full_paths.add(path)
-        elif source.suffix.lower() == ".zip":
-            document = render_to_string(
-                "static/directory_index.html",
-                {"title": source.name, "output_path": output_url, "archive_size": source.stat().st_size},
-            )
-        elif source.suffix.lower() in {".md", ".markdown"}:
-            if source.stat().st_size <= 10 * 1024 * 1024:
-                document = _render_markdown_document(source.read_text(errors="replace"))
-                base = "../" + quote(str(Path(path).parent), safe=_STATIC_URL_SAFE) + "/"
-                document = document.replace("<head>", f'<head><base href="{escape(base)}">', 1)
-        elif source.suffix.lower() in _TEXT_PREVIEW_EXTS or (mime.startswith("text/") and mime not in {"text/html", "text/css"}):
-            if source.stat().st_size <= 10 * 1024 * 1024:
-                document = _render_text_preview_document(source.read_text(errors="replace"), source.name)
-        elif source.suffix.lower() in _IMAGE_PREVIEW_EXTS:
-            document = _render_image_preview_document(output_url, source.name)
-        if document:
-            save(path, document, kind)
-            if path in loose_players or path in loose_items:
-                item = loose_items.setdefault(path, {"path": path, "name": path, "size": source.stat().st_size})
-                item["preview_path"] = previews[path]
-            if previewer:
-                rendered_files.add(path)
-            if previewer or path in player_files:
-                parent = source.parent
-                while parent != directory:
-                    preview_directories.add(parent)
-                    parent = parent.parent
-
-    context["loose_items"] = list(loose_items.values())
-
-    # Materialize the same native browser, preserving any original index page.
-    def render_directory(relative):
-        folder = directory / relative
-        if folder == directory or not folder.resolve().is_relative_to(directory.resolve()) or not folder.is_dir():
-            return
-        index = folder / "index.html"
-        if not index.exists():
-            # file:// cannot fetch sibling source bytes. Give folder links a
-            # portable viewer while keeping the rendered README/card targets.
-            for source in folder.iterdir():
-                if (
-                    source.suffix.lower() not in {".md", ".markdown", ".html", ".htm"}
-                    or not source.is_file()
-                    or source.stat().st_size > 10 * 1024 * 1024
-                ):
-                    continue
-                path = source.relative_to(directory).as_posix()
-                if path in rendered_files:
-                    continue
-                output_url = "../" + quote(path, safe=_STATIC_URL_SAFE)
-                save(
-                    path,
-                    _render_text_preview_document(source.read_text(errors="replace"), source.name, download_url=output_url),
-                    "source",
-                )
-            # A browser opened on disk cannot fetch siblings to assemble a
-            # ZIP. Package the originals before generating child index pages.
-            # Only portable copies materialize directory browsers.
-            # Chrome ignores the download filename across opaque file: origins.
-            # Keep the generated key in the parent and the folder name on disk.
-            key = hashlib.sha256(folder.relative_to(directory).as_posix().encode()).hexdigest()[:16]
-            stem = safe_zip_stem(folder.name, "archivebox")[:240]
-            bundle = generated / key / f"{stem}.zip"
-            bundle.parent.mkdir()
-            root = folder.resolve()
-            with zipfile.ZipFile(bundle, "x", zipfile.ZIP_DEFLATED) as archive:
-                for entry in iter_visible_files(root, resolve=_resolve_contained_path):
-                    archive.write(entry, Path(stem) / entry.relative_to(root))
-            response = _render_directory_index(
-                None,
-                folder.relative_to(directory).as_posix(),
-                folder,
-                directory,
-                static_previews=previews | directory_previews,
-                zip_url=quote(os.path.relpath(bundle, folder), safe="/"),
-                static_export_root=context.get("STATIC_EXPORT_ROOT", CONSTANTS.DATA_DIR),
-            )
-            index.write_bytes(response.content)
-            # file:// has no index resolution. Follow the folders the browser
-            # actually lists, without walking unrelated captures or symlinks.
-            if not in_place:
-                for child in folder.iterdir():
-                    if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
-                        continue
-                    render_directory(child.relative_to(directory))
-        return index.relative_to(directory).as_posix()
-
-    for folder in sorted(preview_directories):
-        render_directory(folder.relative_to(directory))
-    if not in_place:
-        context["STATIC_DIRECTORY_INDEX"] = render_directory
-
-    for output in context["archiveresults"]:
-        path = str(output.get("path") or "")
-        result = output.get("result")
-        name = get_plugin_name(output["name"])
-        if result and name != get_plugin_name(result.plugin):
-            # Two plugins can share the input file, never the generated page.
-            document = render_plugin_full_document(
-                snapshot,
-                path,
-                result,
-                plugin=name,
-                output_url="../" + quote(path, safe=_STATIC_URL_SAFE),
-                snapshot_details_url="../index.html",
-                context={**context, "STATIC_EXPORT_DIR": generated},
-            )
-            if document:
-                previews[name, path] = save(f"{name}/{path}", portable_document(document, name, path), "card")
-                output["static_full_preview"] = True
-            continue
-        if path in full_paths:
-            output["static_full_preview"] = True
-            continue
-        if path in rendered_files:
-            continue
-        source = directory / path
-        if not path or not source.resolve().is_relative_to(directory.resolve()) or not source.exists():
-            continue
-        result = output.get("result")
-        output_url = "../" + quote(path, safe=_STATIC_URL_SAFE)
-        plugin = get_plugin_name(result.plugin) if result else Path(path).parts[0]
-        document = ""
-        if in_place and (previewer := get_file_previewer(path, file_mimes.get(path, ""), root=directory)) and previewer[1]:
-            document = render_plugin_full_document(
-                snapshot,
-                path,
-                result,
-                previewer=previewer,
-                output_url=output_url,
-                snapshot_details_url="../index.html",
-                context={**context, "STATIC_EXPORT_DIR": generated},
-            )
-            if document:
-                save(path, portable_document(document, previewer[0], path), "file")
-            continue
-        if plugin_has_custom_full_response(plugin) and source.is_file():
-            if in_place:
-                continue
-            # The live index transport requires a same-path ?preview=1 URL.
-            # Portable viewers let the player read the unchanged WACZ directly.
-            response = render_plugin_full_response(source.name, output_url, fallback_url=snapshot.url, static_base="../_static/")
-            if response is not None:
-                document = response[0]
-        else:
-            document = render_plugin_full_document(
-                snapshot,
-                path,
-                result,
-                output_url=output_url,
-                snapshot_details_url="../index.html",
-                context={**context, "STATIC_EXPORT_DIR": generated},
-            )
-        if document:
-            if not plugin_has_custom_full_response(plugin):
-                document = portable_document(document, plugin, path)
-                document = document.replace("</head>", CARD_TITLEBAR_SCRIPT + "</head>", 1)
-            save(path, document, "full")
-            full_paths.add(path)
-            output["static_full_preview"] = True
-
-    # Like /_card/, use a separate document per result. Relative URLs and
-    # location.href then work in card scripts, and large grids stay lazy.
-    cards = context["STATIC_CARD_PATHS"] = {}
-    for output in context["archiveresults"]:
-        result = output.get("result")
-        plugin = get_plugin_name(output["name"])
-        if not result or not get_plugin_template(plugin, "card", fallback=False):
-            continue
-        key = result.pk if plugin == get_plugin_name(result.plugin) else (result.pk, plugin)
-        if key in cards:
-            continue
-        # Discovery can choose a different existing output from the result's
-        # original embed path, especially for partial or older collections.
-        card_context = {**context, "STATIC_EXPORT_DIR": generated, "output_path_raw": output["path"]}
-        fragment = render_plugin_card_document(template.Context(card_context), result, plugin=plugin)
-        document = card_document(fragment, card_context)
-        cards[key] = save(str(key), portable_document(document, plugin, output["path"]), "card")
-
-
 def render_plugin_card_document(context, result, *, plugin=None) -> str:
     """Render one plugin card template for the trusted snapshot-origin frame."""
     plugin = plugin or get_plugin_name(result.plugin)
@@ -2274,7 +1852,7 @@ def render_plugin_card_document(context, result, *, plugin=None) -> str:
             rendered = tpl.render(ctx)
             if not context.get("STATIC_EXPORT") and output_lower.endswith((".html", ".htm")):
                 # A sandbox stops execution, but Chrome's preload scanner can
-                # still fetch script tags. Full replay keeps its original URL.
+                # still fetch script tags. The full preview keeps its original URL.
                 frames = PassiveCardFrames(rendered, output_url)
                 frames.feed(rendered)
                 for start, end, replacement in reversed(frames.edits):

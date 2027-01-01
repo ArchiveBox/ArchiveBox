@@ -79,7 +79,7 @@ def CrawlerMiddleware(get_response):
         )
         safe = safe_path and safe_query and request.method in {"GET", "HEAD"}
         if not is_training and (not is_crawler or (is_assistant and not safe)):
-            # Human replay responses must not be cached and served to blocked bots.
+            # Human snapshot responses must not be cached and served to blocked bots.
             return None, True
         if is_training or not safe:
             response = HttpResponseForbidden(

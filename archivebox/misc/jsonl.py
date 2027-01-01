@@ -178,8 +178,15 @@ def write_record_table(records, *, format="jsonl", stream=None):
     if format == "jsonl":
         return write_records(records, stream=output)
     if format == "json":
-        json.dump(list(records), output, ensure_ascii=False)
-        output.write("\n")
+        # Keep the JSON array byte-identical to json.dump(list(records))
+        # without retaining every row for CLI or web downloads.
+        encoder = json.JSONEncoder(ensure_ascii=False)
+        output.write("[")
+        for index, record in enumerate(records):
+            if index:
+                output.write(", ")
+            output.write(encoder.encode(record))
+        output.write("]\n")
         return
     if format not in {"csv", "tsv"}:
         raise ValueError("Choose json, jsonl, csv, or tsv.")

@@ -28,7 +28,7 @@ ArchiveBox v0.9 is our biggest release since the 0.7.x series. It makes everyday
 
 - 🌐 **Better browser isolation between crawls.** Chrome processes, profiles, tabs, and sessions are tracked per crawl so simultaneous jobs interfere with each other less and browser resources are cleaned up more reliably.
 
-- 🛡️ **Safer replay of archived pages.** ArchiveBox now separates the admin, API, web UI, and archived-page origins. Full interactive replay can use isolated `*.localhost` subdomains, while normal hosts use a safer no-JavaScript replay mode to reduce the risk from untrusted archived content.
+- 🛡️ **Safer viewing of archived pages.** ArchiveBox now separates the admin, API, web UI, and archived-page origins. Interactive snapshots can use isolated `*.localhost` subdomains, while normal hosts use a safer no-JavaScript security mode to reduce the risk from untrusted archived content.
 
 - 🔐 **More precise privacy and stronger request security.** Individual Snapshots can be public, unlisted, or private, and authentication, cookie, CSRF, redirect, and webhook handling have been hardened across the web and API surfaces.
 
@@ -117,7 +117,7 @@ The 0.7.x stable line and the 0.9 development line diverged historically, so the
 - Only one active runner should operate on a given ArchiveBox data directory.
 - Native installations should run `archivebox install` after upgrading to resolve external dependencies.
 - PostgreSQL is optional, but ArchiveBox does not provide an automatic SQLite-to-PostgreSQL data conversion.
-- Test customized Docker Compose files, reverse proxies, replay hostnames, and webhook integrations against a copied collection before production rollout.
+- Test customized Docker Compose files, reverse proxies, snapshot hostnames, and webhook integrations against a copied collection before production rollout.
 
 </details>
 

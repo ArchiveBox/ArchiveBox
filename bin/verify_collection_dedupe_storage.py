@@ -40,14 +40,14 @@ def main():
         r = serve_static_with_byterange_support(RequestFactory().get("/download/note.txt?raw=1"), "download/note.txt", b.output_dir)
         try:
             if not r.streaming:
-                raise AssertionError(f"Unexpected replay status {r.status_code}")
+                raise AssertionError(f"Unexpected snapshot status {r.status_code}")
             return b"".join(r)
         finally:
             r.close()
 
     if read() != b"intended":
         raise AssertionError("Incorrect retained bytes")
-    # Preserve the independent capture while exercising legacy alias replay.
+    # Preserve the independent capture while exercising legacy alias snapshot.
     retained = link.with_suffix(".retained")
     link.rename(retained)
     link.symlink_to(os.path.relpath(backing, link.parent))
@@ -70,7 +70,7 @@ def main():
         raise AssertionError("Original snapshot was not deleted")
     if read() != b"intended":
         raise AssertionError("Retained bytes changed after deletion")
-    print("Independent bytes survived purge; legacy symlink replay checks passed")
+    print("Independent bytes survived purge; legacy symlink snapshot checks passed")
 
 
 if __name__ == "__main__":

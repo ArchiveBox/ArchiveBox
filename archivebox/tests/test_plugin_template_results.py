@@ -202,7 +202,7 @@ def test_full_repository_preview_normalizes_manifest_once_per_render(snapshot, c
         for (filename, _line, function), values in profile_stats(profile).items()
         if filename.endswith("core/models.py") and function == "_normalize_output_files"
     )
-    # Replay selection reuses canonical metadata; only the template normalizes
+    # Snapshot selection reuses canonical metadata; only the template normalizes
     # its manifest. Building each file URL must not revalidate all other files.
     assert normalizations == 1, normalizations
 

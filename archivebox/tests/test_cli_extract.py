@@ -110,7 +110,7 @@ def test_extract_runs_on_existing_snapshots(archive_with_extractors):
 
 
 def test_wget_literal_percent_output_url_serves_captured_file(initialized_archive, snapshot, live_server, browser_runtime):
-    """Replay the real HedgeDoc link-interstitial file saved by wget."""
+    """Open the real HedgeDoc link-interstitial file saved by wget."""
     import shutil
     from urllib.parse import quote
     from playwright.sync_api import expect, sync_playwright

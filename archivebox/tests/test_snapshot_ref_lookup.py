@@ -183,7 +183,7 @@ def test_legacy_archive_incomplete_ids_use_discovery_permissions(client, crawl, 
     response = client.get(f"/archive/{snapshot.timestamp}", HTTP_HOST="admin.archivebox.localhost:5797")
     assert response.status_code == 302
     if permissions == "private" and not privileged:
-        assert "/admin/core/snapshot/replay-auth/" in response["Location"]
+        assert "/admin/core/snapshot/auth/" in response["Location"]
     else:
         assert snapshot.id.hex in response["Location"].replace("-", "")
 

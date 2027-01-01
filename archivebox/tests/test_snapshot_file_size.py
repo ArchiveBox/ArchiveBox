@@ -53,7 +53,7 @@ def test_file_browser_counts_distinct_saved_paths_without_descending(snapshot, c
     snapshot.save(update_fields=["config"])
     denied = client.get("/", {"files": "1"}, HTTP_HOST=host)
     assert denied.status_code == 302
-    assert "replay-auth" in denied["Location"]
+    assert "/admin/core/snapshot/auth/" in denied["Location"]
 
 
 @pytest.mark.django_db

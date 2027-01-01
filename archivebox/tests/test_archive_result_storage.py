@@ -44,14 +44,14 @@ def test_reported_title_does_not_wait_for_storage_or_block_other_results(recursi
     async def run():
         bus = create_bus(name="test_result_storage_isolation")
         ArchiveResultService(bus)
-        # Open both ends before replay so no thread is stranded opening the
+        # Open both ends before publishing the event so no thread is stranded opening the
         # pipe when the projector correctly uses the already-reported title.
         writer = os.open(title_file, os.O_RDWR | os.O_NONBLOCK)
         os.write(writer, title)
-        replay = asyncio.create_task(bus.emit(event).now())
+        publish = asyncio.create_task(bus.emit(event).now())
         independent = None
         try:
-            # Replay the real hook's durable record through its normal projector.
+            # Send the real hook's durable record through its normal projector.
             # A real FIFO read cannot finish until EOF; keeping the writer open
             # models blocked storage without replacing a handler or filesystem API.
             independent = asyncio.create_task(
@@ -69,14 +69,14 @@ def test_reported_title_does_not_wait_for_storage_or_block_other_results(recursi
             assert process.exit_code == 0
             assert result is not None
             assert result.status == ArchiveResult.StatusChoices.SUCCEEDED
-            done, _pending = await asyncio.wait({replay}, timeout=1)
-            assert replay in done, "Persisting a reported title unnecessarily waited for archive storage"
-            await replay
+            done, _pending = await asyncio.wait({publish}, timeout=1)
+            assert publish in done, "Persisting a reported title unnecessarily waited for archive storage"
+            await publish
             await event.event_results_list()
         finally:
             if writer is not None:
                 os.close(writer)
-            await replay
+            await publish
             if independent is not None:
                 await independent
             await bus.destroy(clear=False)
@@ -135,7 +135,7 @@ def test_depth_zero_result_does_not_probe_url_discovery(cached_abxpkg_lib_dir):
     assert any(item["path"] == "source.txt" and item["hash"] == hashlib.sha256(source.read_bytes()).hexdigest() for item in hashes["files"])
 
 
-def test_result_replay_reads_retention_without_fetching_crawl_urls(recursive_test_site, cached_abxpkg_lib_dir):
+def test_result_event_reads_retention_without_fetching_crawl_urls(recursive_test_site, cached_abxpkg_lib_dir):
     from datetime import timedelta
 
     from asgiref.sync import async_to_sync
@@ -152,7 +152,7 @@ def test_result_replay_reads_retention_without_fetching_crawl_urls(recursive_tes
     snapshot.crawl.config["DELETE_AFTER"] = "7d"
     snapshot.crawl.save(update_fields=["config"])
 
-    async def replay():
+    async def publish():
         bus = create_bus(name="test_result_retention")
         ArchiveResultService(bus)
         try:
@@ -163,7 +163,7 @@ def test_result_replay_reads_retention_without_fetching_crawl_urls(recursive_tes
 
     # Keep the thread-sensitive Django executor on the connection being measured.
     with CaptureQueriesContext(connection) as queries:
-        async_to_sync(replay)()
+        async_to_sync(publish)()
     result.refresh_from_db()
     assert result.delete_at == result.created_at + timedelta(days=7)
     reads = [q["sql"] for q in queries if 'JOIN "crawls_crawl"' in q["sql"]]

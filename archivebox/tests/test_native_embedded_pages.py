@@ -93,7 +93,7 @@ def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, 
     assert snapshot.queue_for_extraction()
     # Requeuing refreshes the row. Resolve its owner before Playwright
     # starts an event loop in this thread.
-    replay_url = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html"
+    snapshot_url = f"http://web.archivebox.localhost:{port}{snapshot.get_absolute_url()}/index.html"
     admin = f"http://admin.archivebox.localhost:{port}"
     user_agent = {
         "ios": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) ArchiveBoxNative/iOS",
@@ -148,7 +148,7 @@ def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, 
                 assert require(back.bounding_box())["height"] >= 44
         page.locator("#header").screenshot(path=str(tmp_path / f"domains-{platform}.png"))
 
-        page.goto(replay_url, wait_until="domcontentloaded")
+        page.goto(snapshot_url, wait_until="domcontentloaded")
         if platform == "ios":
             back = page.get_by_role("link", name="Back", exact=True)
             expect(back).to_have_attribute("href", "archivebox://back")
@@ -168,7 +168,7 @@ def test_server_owns_native_header_and_progress(platform, admin_user, snapshot, 
             expect(page.locator(".header-archivebox")).not_to_have_attribute("href", "archivebox://back")
         if platform in ("ios", "android"):
             expect(page.locator("#progress-monitor")).to_be_hidden()
-        page.locator(".header-top").screenshot(path=str(tmp_path / f"replay-{platform}.png"))
+        page.locator(".header-top").screenshot(path=str(tmp_path / f"snapshot-{platform}.png"))
         if platform in ("ios", "android", "windows", "macos", "electron"):
             page.goto(f"{admin}/admin/activity/")
             expect(page.locator("#progress-monitor")).to_be_visible()

@@ -492,7 +492,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
     # A snapshot can contain thousands of keys with the same long prefix.
     # Only the suffix is needed because each checkpoint covers one root.
     prefix = root.relative_to(storage.location).as_posix() + "/"
-    # Replay can leave a local screenshot or favicon with no upload history.
+    # Snapshot can leave a local screenshot or favicon with no upload history.
     # Claiming it on every scan competes with the producer and wakes readers
     # for an upload that never happened. A local rerun can publish on a peer.
     # This check can only decline work. Recheck under the claim before any PUT.

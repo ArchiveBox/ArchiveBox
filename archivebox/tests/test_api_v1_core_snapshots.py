@@ -410,7 +410,7 @@ def test_new_snapshot_creation_does_not_wait_for_active_crawl(client, api_admin_
 
 
 def test_snapshot_metadata_requests_do_not_touch_archive_storage(client, api_admin_user, api_headers):
-    """Metadata writes and serialization must work without replay storage access."""
+    """Metadata writes and serialization must work without archive storage access."""
     import sys
     import threading
     from pathlib import Path

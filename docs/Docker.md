@@ -200,7 +200,7 @@ Never enable on-demand TLS or request individual certificates for `snap-*` hostn
 
 ### Cloudflare Tunnel: production example
 
-Use [Admin → Machine → Storage setup](Setting-up-Storage) to upload completed captures from the standard data volume. See [Production Setup](Production-Setup) to set up Docker Compose, Cloudflare Tunnel, DNS, and isolated snapshot replay.
+Use [Admin → Machine → Storage setup](Setting-up-Storage) to upload completed captures from the standard data volume. See [Production Setup](Production-Setup) to set up Docker Compose, Cloudflare Tunnel, DNS, and isolated snapshot subdomains.
 
 <br/>
 

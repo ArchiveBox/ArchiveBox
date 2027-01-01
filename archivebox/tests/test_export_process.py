@@ -15,7 +15,7 @@ def test_failed_export_wait_preserves_child_exit_status(initialized_archive):
 
     from archivebox.tests.conftest import run_python_cwd
 
-    fixture = Path(__file__).parent / "fixtures/original-domain-replay/front.html.gz"
+    fixture = Path(__file__).parent / "fixtures/original-domain/front.html.gz"
     script = """
 import os, sys, gzip, psutil
 from pathlib import Path
@@ -103,7 +103,7 @@ def test_export_status_does_not_load_full_process_logs(admin_client, admin_user,
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
-    from archivebox.domains.export_service import export_log_prefix
+    from archivebox.exports.export_service import export_log_prefix
     from archivebox.machine.models import PROCESS_STDERR_FILE_KEY, PROCESS_STDOUT_FILE_KEY
     from archivebox.tests.conftest import ADMIN_TEST_HOST
 

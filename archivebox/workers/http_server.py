@@ -49,7 +49,7 @@ class WorkerApplication(BaseWorkerApplication):
         # Django startup reads the collection database. Do that outside the
         # event loop, independently in each worker rather than in the manager.
         from archivebox.core.asgi import application
-        from archivebox.core.replay_admission import ReplayAdmission
+        from archivebox.core.http_admission import HTTPAdmission
         from archivebox.config import CONSTANTS
         from archivebox.machine.models import Process
         from django.db import connection
@@ -88,7 +88,7 @@ class WorkerApplication(BaseWorkerApplication):
                 pool.setdefault("check", _check_postgres_writer)
             connection.settings_dict["CONN_HEALTH_CHECKS"] = True
 
-        assert isinstance(application, ReplayAdmission)
+        assert isinstance(application, HTTPAdmission)
         return application
 
     @staticmethod

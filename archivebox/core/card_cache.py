@@ -12,7 +12,7 @@ from time import monotonic
 from django.conf import settings
 from django.utils.cache import has_vary_header
 
-from archivebox.core.replay_timing import active_replay_http_span
+from archivebox.core.snapshot_timing import active_http_span
 
 
 _CARD = re.compile(r"/_card/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}")
@@ -123,7 +123,7 @@ class CardCache:
                 age = int(monotonic() - created)
                 if version == saved and age < 60:
                     self.entries.move_to_end(key)
-                    if span := active_replay_http_span():
+                    if span := active_http_span():
                         span.set_attributes(attributes)
                     timing = f"card_cache;dur={(monotonic() - started) * 1000:.1f}".encode()
                     current = [*headers, (b"age", str(age).encode()), (b"server-timing", timing)]
@@ -183,7 +183,7 @@ def capture_card(request, response):
         return
     headers = [(k.encode("ascii"), v.encode("latin1")) for k, v in response.items() if k.lower() != "server-timing"]
     if len(response.content) + sum(len(k) + len(v) for k, v in headers) <= 128 * 1024:
-        # Copy only the public replay attributes. Never retain a request,
+        # Copy only the public snapshots attributes. Never retain a request,
         # user, span, or lazily loaded model on behalf of a later visitor.
         snapshot = vars(request.archivebox_snapshot)
         attributes = {

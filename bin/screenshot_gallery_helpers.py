@@ -267,7 +267,7 @@ def write_recording(path, url, title, source, *, assets=()):
             archive.writestr(zipfile.ZipInfo(name), body)
 
 
-def prepare_replay_fixture():
+def prepare_snapshot_fixture():
     """Create a gallery-only crawl, separate from native capture evidence."""
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
@@ -340,18 +340,18 @@ def prepare_replay_fixture():
         "crawl_id": str(crawl.pk),
         "homepage": homepage,
         "stories": list(stories),
-        "replay_urls": {url: url for url in pages},
+        "preview_urls": {url: url for url in pages},
         "homepage_selector": "main article",
         "title": "Field Notes",
     }
 
 
 def prepare_folder():
-    """Use owned linked recordings to exercise actual folder export and replay."""
+    """Use owned linked recordings to exercise actual folder export and snapshot."""
     from archivebox.core.models import Folder, Snapshot
 
-    source = prepare_replay_fixture()
-    folder = Folder.objects.create(name="Folder replay fixture")
+    source = prepare_snapshot_fixture()
+    folder = Folder.objects.create(name="Folder snapshot fixture")
     snapshots = Snapshot.objects.filter(crawl_id=source["crawl_id"])
     Folder.move_snapshots(snapshots, folder.pk, notify=False)
     return {**source, "folder_id": str(folder.pk)}
@@ -381,7 +381,7 @@ def prepare_site_navigation(crawl_id, site_directory):
             defaults={"title": title, "status": Snapshot.StatusChoices.SEALED},
         )
         if snapshot.status != Snapshot.StatusChoices.SEALED:
-            raise ValueError("Wait for the gallery crawl to finish before preparing replay fixtures.")
+            raise ValueError("Wait for the gallery crawl to finish before preparing snapshot fixtures.")
         results = list(snapshot.archiveresult_set.filter(status=ArchiveResult.StatusChoices.SUCCEEDED))
         if not any((snapshot.output_dir / relative).is_file() for relative in get_snapshot_canonical_html(snapshot, results)):
             relatives = {"dom/gallery-fixture/output.html": ("text/html", html)}
@@ -542,11 +542,11 @@ def select_gallery_snapshots(snapshots, urls, evidence):
             and snapshot.status == Snapshot.StatusChoices.SEALED
             and snapshot.output_size > 0,
         )
-        replay_url = url
+        preview_url = url
         final_url = navigation.get("finalUrl") if browser_ok else None
         recorded_text = 0
         if usable:
-            # A recorded HTTP redirect changes the replay frame and its deep
+            # A recorded HTTP redirect changes the preview frame and its deep
             # link. Accept only the settled URL retained in this same WACZ.
             with zipfile.ZipFile(snapshot.output_dir / paths["wacz"]) as recording:
                 for name in ("pages/pages.jsonl", "pages/extraPages.jsonl"):
@@ -556,15 +556,15 @@ def select_gallery_snapshots(snapshots, urls, evidence):
                         for line in pages:
                             page = json.loads(line)
                             if isinstance(final_url, str) and page.get("url") == final_url:
-                                replay_url = final_url
-                            if page.get("url") == replay_url:
+                                preview_url = final_url
+                            if page.get("url") == preview_url:
                                 recorded_text = len((page.get("text") or "").strip())
         records.append(
             {
                 "url": url,
                 "snapshot_id": str(snapshot.pk),
                 "browser_status": status,
-                "replay_url": replay_url,
+                "preview_url": preview_url,
                 "recorded_text": recorded_text,
                 "wacz_bytes": (snapshot.output_dir / paths["wacz"]).stat().st_size if usable else 0,
                 "eligible": usable,
@@ -680,15 +680,15 @@ def library_capture_plugins(persona, *, model=""):
 def native_library_source(crawl, snapshots, urls, evidence):
     featured = select_gallery_snapshots(snapshots, urls, evidence)
     records = json.loads((evidence / "hacker-news-captures.json").read_text())
-    replay_urls = {record["url"]: record["replay_url"] for record in records if record["eligible"]}
-    # The top HN link can be a live feed. For the standalone replay screenshot
+    preview_urls = {record["url"]: record["preview_url"] for record in records if record["eligible"]}
+    # The top HN link can be a live feed. For the standalone snapshot screenshot
     # prefer a compact recording with article text, keeping the library in HN order.
     rank = {r["url"]: (r["recorded_text"] <= 80, r["wacz_bytes"]) for r in records}
     return featured, {
         "crawl_id": str(crawl.pk),
         "homepage": featured[0].url,
         "stories": sorted((snapshot.url for snapshot in featured[1:]), key=rank.__getitem__),
-        "replay_urls": replay_urls,
+        "preview_urls": preview_urls,
         "homepage_selector": "#hnmain",
         "title": "Hacker News",
     }
@@ -805,7 +805,7 @@ def prepare_library(evidence_dir, *, model=""):
     for snapshot in snapshots:
         if model:
             # Each output must pass its own checks before it can be shown.
-            # A failed summary should not discard a valid tag or replay capture.
+            # A failed summary should not discard a valid tag or snapshot capture.
             for plugin, (opts, artifact) in outputs.items():
                 if not snapshot.archiveresult_set.filter(plugin=plugin).exists():
                     continue

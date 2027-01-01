@@ -1,6 +1,6 @@
 [project]
 name = "archivebox"
-version = "1.0.0rc279"
+version = "1.0.0rc296"
 requires-python = ">=3.13"
 description = "Self-hosted internet archiving solution."
 authors = [{name = "Nick Sweeting", email = "pyproject.toml@archivebox.io"}]
@@ -45,7 +45,7 @@ dependencies = [
     "django-abx-config @ https://github.com/ArchiveBox/django-abx-config/archive/ad2407aec98119501a8a487aefa08d6fa47862f7.tar.gz",
     "django-abx-plugins @ https://github.com/ArchiveBox/django-abx-plugins/archive/6d42db99ab8d2de8b74730f60a2e55a8c4b6a516.tar.gz",
     "django-admin-change-form @ https://github.com/ArchiveBox/django-admin-change-form/archive/831da9bfdb6b30bc8b3748cfbfd36c74ccc5dab7.tar.gz",
-    "django-abx-search @ https://github.com/ArchiveBox/django-abx-search/archive/3474fd46bfeefd6e3f5b27392847e022eae5aa27.tar.gz",
+    "django-abx-search @ https://github.com/ArchiveBox/django-abx-search/archive/57cb90c574fb12d3d4c5e3f9960813e283633c45.tar.gz",
     "django-admin-timing @ https://github.com/ArchiveBox/django-admin-timing/archive/7e83d023e5233a85495525b8143344d57e2e9cbe.tar.gz",
     "django-compact-uuid>=0.1.0",
     "django-folder-sidebar @ https://github.com/ArchiveBox/django-folder-sidebar/archive/62d9ac6b84638f20b458619058daac92b1e2df8f.tar.gz",
@@ -53,7 +53,7 @@ dependencies = [
     "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/64aaad0f1a7d081d5b8f8fbe2e191bf9c7cef59d.tar.gz",
     "django-machine-process @ https://github.com/ArchiveBox/django-machine-process/archive/7c4f37b0eaaa4eb70cfffe59b0e90921c1df3498.tar.gz",
     "django-migration-live-progress @ https://github.com/ArchiveBox/django-migration-live-progress/archive/75929ee5f9fb95772374c3db6b7e004e8a9d35cd.tar.gz",
-    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/326b590ffc86df90288a5ac57d6036052f31d3c8.tar.gz",
+    "django-model-workers @ https://github.com/ArchiveBox/django-model-workers/archive/f8bed9d5b4f7d4e396d4a492a6a881a7f46d8521.tar.gz",
     "django-permission-grid @ https://github.com/ArchiveBox/django-permission-grid/archive/632a14d69f51998caae56e5f423b2593de89efb7.tar.gz",
     "django-record-picker>=0.1.0",
     "django-rules-engine>=0.1.0",
@@ -116,8 +116,8 @@ dependencies = [
     ### Binary/Package Management
     "abxbus==2.5.117",                 # direct imports only; version constrained by abx-dl -> abx-plugins
     "abxpkg==1.13.263",                # direct imports only; version constrained by abx-dl -> abx-plugins
-    "abx-plugins[opencode]==1.14.564", # optional AI runtime clients are owned by the plugin
-    "abx-dl==1.14.231",       # shared abx-dl runtime
+    "abx-plugins[opencode]==1.14.578", # optional AI runtime clients are owned by the plugin
+    "abx-dl==1.14.237",       # shared abx-dl runtime
     ### UUID7 backport for Python <3.14
     "uuid7>=0.1.0; python_version < '3.14'",  # provides the uuid_extensions module on Python 3.13
     "browser-cookie3>=0.20.1",
@@ -480,7 +480,7 @@ Donate = "https://github.com/ArchiveBox/ArchiveBox/wiki/Donations"
 
 
 [tool.bumpver]
-current_version = "v1.0.0rc279"
+current_version = "v1.0.0rc296"
 version_pattern = "vMAJOR.MINOR.PATCH[PYTAGNUM]"
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"

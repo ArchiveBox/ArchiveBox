@@ -299,13 +299,19 @@ def test_full_preview_scrolls_with_file_toolbar(snapshot, live_server, browser_r
             expect(toolbar).to_be_in_viewport()
             page.mouse.move(620, 240)
             page.mouse.wheel(0, 240)
+            # The toolbar leaves the viewport before the wheel scroll finishes.
+            # Wait for the full distance before reversing or changing layout.
+            expect(page.locator("html")).to_have_js_property("scrollTop", 240)
             expect(toolbar).not_to_be_in_viewport()
             expect(preview).to_be_in_viewport()
             page.mouse.wheel(0, -240)
+            expect(page.locator("html")).to_have_js_property("scrollTop", 0)
             expect(toolbar).to_be_in_viewport()
         page.get_by_role("button", name="Split view").click()
         expect(page.locator(".listing")).to_be_visible()
-        page.mouse.move(620, 240)
+        # Leaving fullscreen resizes the iframe asynchronously. Hover the
+        # settled split pane so the wheel reaches the file after the resize.
+        page.locator("#content iframe").hover()
         page.mouse.wheel(0, 240)
         expect(viewer.locator("html")).to_have_js_property("scrollTop", 240)
         expect(toolbar).to_be_in_viewport()

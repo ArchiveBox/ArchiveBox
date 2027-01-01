@@ -74,7 +74,7 @@ def _copy_directory(
                     raise ValidationError("The archive link points outside the files being transferred.")
                 target_root = next(root for root, moved in paths.items() if new_target.is_relative_to(moved))
                 if root != target_root and crawl_links.get(source) != old_target:
-                    # Replay can share a retained file only under the existing
+                    # A snapshot can share a retained file only under the existing
                     # same-owner/visibility rule, not merely a matching path.
                     if not permitted_shared_file(root, source, old_target.resolve()):
                         raise ValidationError("This archive link cannot be preserved when transferring ownership.")
@@ -179,7 +179,7 @@ def prepare_crawl_owner_transfer(
     destination = destination.resolve(strict=True)
     archive_dir = CONSTANTS.ARCHIVE_DIR.resolve()
     # The temporary tree lives on the destination mount, as with filesystem
-    # migration, but outside every replayable Crawl and Snapshot directory.
+    # migration, but outside every viewable Crawl and Snapshot directory.
     if destination.parent != archive_dir or not destination.name.startswith(".crawl-transfer-") or any(destination.iterdir()):
         raise ValidationError("Ownership transfer preparation needs a private empty directory on the archive filesystem.")
     if new_owner.pk == crawl.created_by_id:

@@ -3,7 +3,7 @@
     Snapshot detail only gets the one-bit admin_login_hint on web.*. Never
     check request.user or the Django session for viewer controls. Send every
     privileged action to a Django admin page for authentication, object
-    permissions and CSRF checks. File reads use the snapshot's replay access.
+    permissions and CSRF checks. File reads use the snapshot's permissions.
 {% endcomment %}
 
 <!DOCTYPE html>
@@ -551,7 +551,7 @@
                 border: none;
             }
             #main-frame-wrapper > #main-frame { height: 80dvh; }
-            #replay-screenshot-cover {
+            #preview-screenshot-cover {
                 position: absolute;
                 inset: 0;
                 z-index: 2;
@@ -1214,14 +1214,14 @@
             </div>
             {% if has_outputs %}
             {% if preview_screenshot.path %}
-            <img id="replay-screenshot-cover" alt="Saved screenshot while archived content loads"
+            <img id="preview-screenshot-cover" alt="Saved screenshot while archived content loads"
                  src="{% snapshot_url snapshot preview_screenshot.path %}{% if not STATIC_EXPORT and preview_screenshot.result %}?_abx_rev={{preview_screenshot.result.modified_at|date:'U.u'}}{% endif %}"
                  loading="eager" fetchpriority="high" onerror="this.remove()">
             {% endif %}
             {% comment %}Keep this trusted collection UI on web.* in subdomain mode. The
                selected output opens in an iframe whose URL is built for its
                isolated snap-* origin; on one-domain no-JS mode both URLs use
-               the base host and raw replay scripts are blocked by CSP. Never
+               the base host and archived scripts are blocked by CSP. Never
                move admin session/CSRF cookies to a snap-* domain.{% endcomment %}
             <iframe id="main-frame" title="Archived content: {{ best_result.display_name }}"
                     allow="fullscreen"
@@ -1327,7 +1327,7 @@
                     // Remember readiness if a warm viewer finishes before the
                     // main card listener is registered.
                     window.addEventListener('message', (event) => {
-                        if (event.source === frame.contentWindow && event.origin === new URL(frame.src).origin && event.data?.type === 'archivebox-replay-painted') frame.dataset.replayPainted = '1'
+                        if (event.source === frame.contentWindow && event.origin === new URL(frame.src).origin && event.data?.type === 'archivebox-replay-painted') frame.dataset.previewPainted = '1'
                     })
                 }
             })()
@@ -1519,7 +1519,7 @@
                 frame.onload = function() {
                     this.classList.remove('fullscreen')
                     if (this.id === 'main-frame' && this.src && this.src !== 'about:blank') {
-                        document.getElementById('replay-screenshot-cover')?.remove()
+                        document.getElementById('preview-screenshot-cover')?.remove()
                     }
                     // Local files can have separate opaque origins. WebKit
                     // rejects even reading contentDocument on those frames.
@@ -1697,16 +1697,16 @@
                 return frame
             }
 
-            let replayPreload = null
-            let replayPreloadCard = null
+            let previewPreload = null
+            let previewPreloadCard = null
 
-            function cancelReplayPreload() {
-                replayPreload?.remove()
-                replayPreload = null
-                replayPreloadCard = null
+            function cancelPreviewPreload() {
+                previewPreload?.remove()
+                previewPreload = null
+                previewPreloadCard = null
             }
 
-            function preloadReplay() {
+            function preloadPreview() {
                 // Explicit links always win. Capability detection avoids sending
                 // in-app browsers without service workers to an unusable viewer.
                 if (window.location.hash || !('serviceWorker' in navigator)) return
@@ -1717,55 +1717,56 @@
                 const target = resolvePreviewUrl(card.dataset.previewUrl || card.querySelector('a[target=preview]')?.getAttribute('href') || '')
                 if (!target) return
                 const candidate = createMainFrame()
-                candidate.id = 'replay-preload'
+                candidate.id = 'preview-preload'
+                // The installed viewer checks window.name before enabling scripts.
                 candidate.name = 'replay-preload'
                 candidate.setAttribute('aria-hidden', 'true')
                 candidate.tabIndex = -1
-                // Keep the replay at the real viewport size behind useful HTML.
+                // Keep the preview at the real viewport size behind useful HTML.
                 // display:none/animation-frame readiness deadlocks in browsers
                 // that suspend rendering of covered or hidden frames.
                 candidate.style.cssText = 'grid-area:2 / 1 / 3 / 2;position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none'
                 frame.style.cssText = 'position:relative;z-index:1;background:var(--paper)'
                 if (isIsolatedPluginPreview(target)) candidate.removeAttribute('sandbox')
                 candidate.src = versionSnapshotPreviewUrl(target, card.dataset.outputRevision)
-                replayPreload = candidate
-                replayPreloadCard = card
+                previewPreload = candidate
+                previewPreloadCard = card
                 frame.parentNode.appendChild(candidate)
             }
 
             window.addEventListener('message', (event) => {
                 const frame = document.getElementById('main-frame')
-                const candidate = replayPreload
+                const candidate = previewPreload
                 if (event.source === frame?.contentWindow && event.origin === new URL(frame.src, window.location.href).origin
-                    && event.data?.type === 'archivebox-replay-painted') frame.dataset.replayPainted = '1'
+                    && event.data?.type === 'archivebox-replay-painted') frame.dataset.previewPainted = '1'
                 if (!candidate || event.source !== candidate.contentWindow
                     || event.origin !== new URL(candidate.src, window.location.href).origin) return
                 if (event.data?.type === 'archivebox-replay-error') {
-                    cancelReplayPreload()
+                    cancelPreviewPreload()
                     return
                 }
                 if (event.data?.type !== 'archivebox-replay-painted') return
-                document.getElementById('replay-screenshot-cover')?.remove()
+                document.getElementById('preview-screenshot-cover')?.remove()
                 // Promote the already-loaded browsing context, not a fresh iframe
                 // navigation. Only the plugin knows whether archived content is
                 // actually ready; bootstrap/error pages must never replace HTML.
-                const card = replayPreloadCard
+                const card = previewPreloadCard
                 frame.remove()
                 candidate.id = 'main-frame'
                 candidate.name = 'preview'
                 candidate.removeAttribute('style')
                 candidate.removeAttribute('aria-hidden')
                 candidate.removeAttribute('tabindex')
-                candidate.dataset.replayPainted = '1'
+                candidate.dataset.previewPainted = '1'
                 candidate.contentWindow.postMessage({type: 'archivebox-preview-activated'}, new URL(candidate.src).origin)
-                replayPreload = null
-                replayPreloadCard = null
+                previewPreload = null
+                previewPreloadCard = null
                 document.querySelectorAll('.selected-card').forEach(selected => selected.classList.remove('selected-card'))
                 card.classList.add('selected-card')
                 candidate.title = 'Archived content: ' + (card.dataset.displayName || 'Saved output')
                 document.dispatchEvent(new CustomEvent('snapshot-preview-selected', {detail: {card, revealStack: false}}))
             })
-            window.addEventListener('pagehide', cancelReplayPreload)
+            window.addEventListener('pagehide', cancelPreviewPreload)
 
             function ensureMainFrame(forceReplace=false) {
                 let frame = document.getElementById('main-frame')
@@ -1796,8 +1797,8 @@
                 if (!card && !explicitTarget) {
                     return false
                 }
-                cancelReplayPreload()
-                if (updateHash || window.location.hash) document.getElementById('replay-screenshot-cover')?.remove()
+                cancelPreviewPreload()
+                if (updateHash || window.location.hash) document.getElementById('preview-screenshot-cover')?.remove()
                 prioritizeCardThumbnail(card)
                 const previewUrl = card?.dataset.previewUrl
                 const rawTarget = explicitTarget || (link ? link.getAttribute('href') : '') || previewUrl || ''
@@ -1872,7 +1873,7 @@
                     return null
                 }
                 // Stack covers clone a card's links, but deliberately omit its
-                // output identity/revision. Only real cards can select a replay.
+                // output identity/revision. Only real cards can select a preview.
                 const previewLinks = [...document.querySelectorAll('.thumb-card[data-output-path] a[target=preview], .thumb-card[data-other-files] a[target=preview]')]
                 const pathMatch = previewLinks.find((link) => getPreviewHashValueFromHref(link.getAttribute('href')) === hashValue)
                 if (pathMatch) {
@@ -1910,7 +1911,7 @@
                     {% if not STATIC_EXPORT %}
                     // A bare file hash has no card to supply its viewer URL.
                     // Use the directory link's file preview, bypassing plugin
-                    // galleries while keeping explicit replay and raw URLs intact.
+                    // galleries while keeping explicit preview and raw URLs intact.
                     if (!matchingLink && path && !path.endsWith('/') && (path.includes('/') || /\.(md|markdown|html?)$/i.test(path))) {
                         const file = new URL(target, window.location.href)
                         if (!file.search || [...file.searchParams.keys()].every(key => key === 'previewer' || key.startsWith('previewer_'))) {
@@ -2116,7 +2117,7 @@
                 if (typeof height !== 'number' || !Number.isFinite(height) || height <= 0 || !Number.isSafeInteger(Math.ceil(height))) return
                 // Only the selected isolated viewer can size its own browsing
                 // context; thumbnail and previously selected frames cannot.
-                // Generated file previewers opt in; saved HTML keeps the same viewport as replay preload.
+                // Generated file previewers opt in; saved HTML keeps the same viewport as preview preload.
                 frame.dataset.sizeMode = event.data.fitContent === true ? 'content' : 'viewport'
                 frame.style.height = `${Math.ceil(height)}px`
                 frame.style.flex = '0 0 auto'
@@ -2131,7 +2132,7 @@
                 }))
                 if (event.data?.type === 'archivebox-preview-mode') {
                     // Reflect only the selected file and mode. The shell owns
-                    // the replay origin and path, and need not reload its frame.
+                    // the snapshot origin and path, and need not reload its frame.
                     if (event.origin !== new URL(snapshotBaseUrl, location.href).origin) return
                     const target = new URL(frame.src)
                     const {mode, path} = event.data
@@ -2180,7 +2181,7 @@
             loadSnapshotHeaderState()
             // A file deep link normally reveals its card unless the caller requested a collapsed header.
             selectInitialPreview(new URLSearchParams(location.search).get('header') !== 'collapsed')
-            preloadReplay()
+            preloadPreview()
             prepareThumbnailPriorities()
 
             

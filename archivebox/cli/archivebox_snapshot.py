@@ -34,8 +34,7 @@ from typing import Literal, cast, get_args
 import sys
 import json
 from pathlib import Path
-from collections.abc import Iterable, Iterator
-from itertools import islice
+from collections.abc import Iterable
 
 import rich_click as click
 
@@ -51,31 +50,9 @@ from archivebox.cli import (
 from rich import print as rprint
 from django.db.models import QuerySet
 
+from archivebox.exports.export_formats import SNAPSHOT_LIST_CHUNK_SIZE
+
 SnapshotFilterType = Literal["query", "exact", "substring", "regex", "domain", "tag", "timestamp"]
-SNAPSHOT_LIST_CHUNK_SIZE = 5000
-
-
-def iter_snapshot_json(queryset: QuerySet, *, include_private_fields=True, visible_folders=None) -> Iterator[dict[str, object]]:
-    from archivebox.core.models import Snapshot, SnapshotTag
-
-    fields = tuple(dict.fromkeys(Snapshot.SERIALIZED_FIELDS.values()))
-    if include_private_fields:
-        fields += ("config", "notes")
-    rows = queryset.values(*fields).iterator(chunk_size=SNAPSHOT_LIST_CHUNK_SIZE)
-    while batch := list(islice(rows, SNAPSHOT_LIST_CHUNK_SIZE)):
-        tags_by_snapshot = {row["id"]: [] for row in batch}
-        tag_rows = (
-            SnapshotTag.objects.filter(snapshot_id__in=tags_by_snapshot).order_by("tag__name").values_list("snapshot_id", "tag__name")
-        )
-        for snapshot_id, tag_name in tag_rows:
-            tags_by_snapshot[snapshot_id].append(tag_name)
-
-        for row in batch:
-            if row["folder_id"] and visible_folders is not None and row["folder_id"] not in visible_folders:
-                row["folder_id"] = row["folder__name"] = None
-            yield Snapshot.serialize_record(row, tags_by_snapshot[row["id"]], jsonl=True, include_private_fields=include_private_fields)
-
-
 # =============================================================================
 # CREATE
 # =============================================================================
@@ -282,12 +259,14 @@ def snapshot_filter_options(func):
 
 
 def snapshot_output_options(func):
+    from archivebox.exports.export_formats import ARCHIVE_FORMATS, METADATA_FORMATS
+
     for decorator in reversed(
         (
             click.option(
                 "--format",
                 "export_format",
-                type=click.Choice(["rss", "csv", "jsonl", "html_zip", "wacz"]),
+                type=click.Choice([*METADATA_FORMATS, *ARCHIVE_FORMATS]),
                 help="Export the selected snapshots.",
             ),
             click.option("--output", type=click.Path(path_type=Path), help="Metadata file or absolute archive destination directory."),
@@ -360,7 +339,7 @@ def list_snapshots(
 
     try:
         if export_query is not None or export_format:
-            from archivebox.core.exports import get_export_queryset
+            from archivebox.exports.queryset import get_export_queryset
 
             from archivebox.core.models import Snapshot
 
@@ -375,7 +354,7 @@ def list_snapshots(
     if getattr(queryset, "search_partial", False):
         rprint("Showing confirmed matches. Search limits or unavailable content left some snapshots unchecked.", file=sys.stderr)
 
-    metadata_options = {}
+    metadata_options = {"include_private_fields": True}
     if cli_user_is_restricted():
         from archivebox.core.models import Folder
         from django.utils.functional import SimpleLazyObject
@@ -386,25 +365,12 @@ def list_snapshots(
         }
 
     if export_format:
-        from archivebox.core.exports import ARCHIVE_FORMATS, write_snapshot_metadata
+        from archivebox.exports.queryset import export_queryset
 
         try:
-            if export_format in ARCHIVE_FORMATS:
-                if output is None or not output.is_absolute():
-                    raise ValueError("Archive exports require --output with an absolute destination directory.")
-                from django.apps import apps
-
-                if not apps.is_installed("archivebox.domains"):
-                    raise ValueError("Archive exports require the domains app.")
-                from archivebox.domains.exports import export_snapshots_to_directory
-
-                result = export_snapshots_to_directory(queryset, destination=output, format=export_format)
+            result = export_queryset(queryset, export_format, output=output, **metadata_options)
+            if result is not None:
                 sys.stdout.write(json.dumps(result, default=str) + "\n")
-            elif output is not None:
-                with output.open("x", encoding="utf-8", newline="") as destination:
-                    write_snapshot_metadata(queryset, export_format, destination, **metadata_options)
-            else:
-                write_snapshot_metadata(queryset, export_format, sys.stdout, **metadata_options)
         except (ValueError, OSError) as error:
             rprint(f"[red]{error}[/red]", file=sys.stderr)
             return 2
@@ -442,6 +408,8 @@ def list_snapshots(
         return 0
 
     if not is_tty:
+        from archivebox.exports.queryset import iter_snapshot_json
+
         count = write_records(iter_snapshot_json(queryset, **metadata_options))
         rprint(f"[dim]Listed {count} snapshots[/dim]", file=sys.stderr)
         return 0

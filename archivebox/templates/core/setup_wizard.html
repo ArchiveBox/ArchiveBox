@@ -16,23 +16,23 @@
         <small>Use localhost for this computer or configure a domain and HTTPS for remote access.</small>
       </summary>
       <div class="abx-setup-body">
-        <p>Choose the address people use to open ArchiveBox. DNS directs browsers to your server, TLS protects the connection, and the security mode determines how archived pages replay.</p>
+        <p>Choose the address people use to open ArchiveBox. DNS directs browsers to your server, TLS protects the connection, and the security mode controls whether archived JavaScript runs.</p>
         <div class="plugin-config-grid" data-setting="BASE_URL"></div>
       <div class="abx-url-comparison">
         <span>Browser-detected URL: <code id="archivebox-setup-browser-url"></code></span>
         <span>Selected <code>BASE_URL</code>: <code id="archivebox-setup-configured-url"></code></span>
         <strong id="archivebox-setup-url-match" class="abx-url-comparison-status"></strong>
       </div>
-      <small class="abx-setup-help" id="archivebox-setup-wildcard-help">ArchiveBox uses this address for permalinks. For isolated replay, point <code id="archivebox-setup-wildcard-example"></code> at your server and enter <code id="archivebox-setup-base-url-example"></code> as BASE_URL.</small>
+      <small class="abx-setup-help" id="archivebox-setup-wildcard-help">ArchiveBox uses this address for permalinks. To isolate each snapshot, point <code id="archivebox-setup-wildcard-example"></code> at your server and enter <code id="archivebox-setup-base-url-example"></code> as BASE_URL.</small>
 
         <div class="plugin-config-grid" data-setting="SERVER_SECURITY_MODE"></div>
       <div id="archivebox-setup-effective-mode"></div>
       <details><summary>Compare security modes</summary>
       <ol class="abx-mode-list">
-        <li><b>Auto:</b> chooses one-domain/script-disabled replay for normal NAS and VPS hostnames, and automatically unlocks isolated full replay on <code>*.localhost</code>.</li>
+        <li><b>Auto:</b> disables archived scripts on a single hostname and runs them on separate snapshot subdomains under <code>*.localhost</code>.</li>
         <li><b>One domain, scripts disabled:</b> the simplest self-hosted setup. It needs only one DNS record and one HTTPS certificate—or neither on a trusted local network. Risky HTML/XML/SVG scripts are blocked by CSP; trusted viewers and normal ArchiveBox UI/API JavaScript still work.</li>
-        <li><b>Isolated subdomains:</b> allows full replay, including untrusted archived JavaScript, while separating each snapshot from the admin UI, API, and other snapshots. Remote access needs wildcard DNS and normally wildcard HTTPS.</li>
-        <li><b>Replay-only one domain:</b> allows full archived JavaScript but disables login, admin UI, API, URL submission, and all state-changing requests. Every request is anonymous; private snapshots cannot be opened.</li>
+        <li><b>Isolated subdomains:</b> runs archived JavaScript on a separate origin for each snapshot, isolated from the admin UI, API, and other snapshots. Remote access needs wildcard DNS and normally wildcard HTTPS.</li>
+        <li><b>Read-only public archive:</b> runs archived JavaScript but disables login, admin UI, API, URL submission, and all state-changing requests. Every request is anonymous; private snapshots cannot be opened.</li>
         <li><b>Dangerous shared domain:</b> keeps admin UI/API and full archived JavaScript on one origin. A malicious saved page can trivially read archive data and attempt admin/API changes with your browser session.</li>
       </ol></details>
         <fieldset class="abx-question" data-status-id="archivebox-setup-hosting-status">
@@ -59,8 +59,8 @@
       </legend>
       <div class="abx-question-options" id="archivebox-setup-dns-options">
         <label class="abx-question-option"><input type="radio" name="archivebox-dns-mode" value="localhost"> <span><b>⭐ Localhost</b><small>No setup needed. <code id="archivebox-setup-localhost-dns-example">*.archivebox.localhost</code> works directly in modern browsers with all features.</small></span></label>
-        <label class="abx-question-option"><input type="radio" name="archivebox-dns-mode" value="single"> <span><b>⚠️ Single-domain DNS</b><small>Register a DNS record like <code>A archivebox.example.com</code> → <code>your server's IP</code>, or add an equivalent <code>/etc/hosts</code> entry pointing to your server. Some archived content that depends on JavaScript may not display properly in this mode. JavaScript still runs during capture, but viewing HTML captured by <code>wget</code>, <code>dom</code>, <code>responses</code>, <code>staticfile</code>, and similar plugins will not replay JavaScript unless wildcard DNS is used.</small></span></label>
-        <label class="abx-question-option"><input type="radio" name="archivebox-dns-mode" value="wildcard"> <span><b>⭐ Wildcard DNS</b><small>Point both the bare <code>BASE_URL</code> hostname and <code>*.BASE_URL</code> to this server using A/AAAA records or CNAME records. Ideal: safest isolation with all replay features. <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Configuration#server_security_mode" target="_blank" rel="noopener noreferrer">Setup instructions</a>.</small></span></label>
+        <label class="abx-question-option"><input type="radio" name="archivebox-dns-mode" value="single"> <span><b>⚠️ Single-domain DNS</b><small>Register a DNS record like <code>A archivebox.example.com</code> → <code>your server's IP</code>, or add an equivalent <code>/etc/hosts</code> entry pointing to your server. JavaScript still runs during capture. ArchiveBox blocks archived scripts when you view the saved page.</small></span></label>
+        <label class="abx-question-option"><input type="radio" name="archivebox-dns-mode" value="wildcard"> <span><b>⭐ Wildcard DNS</b><small>Point both the bare <code>BASE_URL</code> hostname and <code>*.BASE_URL</code> to this server using A/AAAA records or CNAME records. Each snapshot can run archived JavaScript on its own subdomain. <a href="https://github.com/ArchiveBox/ArchiveBox/wiki/Configuration#server_security_mode" target="_blank" rel="noopener noreferrer">Setup instructions</a>.</small></span></label>
       </div>
       <div class="abx-question-status" id="archivebox-setup-dns-status">Choose a DNS mode to begin testing.</div>
     </fieldset>
@@ -73,7 +73,7 @@
         </button>
       </legend>
       <div class="abx-question-options" id="archivebox-setup-tls-options">
-        <label class="abx-question-option"><input type="radio" name="archivebox-tls-mode" value="localhost"> <span><b>⭐ Localhost</b><small>No setup needed. HTTPS is not required for local access; all replay features remain available.</small></span></label>
+        <label class="abx-question-option"><input type="radio" name="archivebox-tls-mode" value="localhost"> <span><b>⭐ Localhost</b><small>No setup needed. Localhost supports isolated snapshot subdomains over HTTP.</small></span></label>
         <label class="abx-question-option"><input type="radio" name="archivebox-tls-mode" value="none"> <span><b>⚠️ No TLS, private networks only</b><small>Access ArchiveBox directly on a trusted LAN, VPN, or private network without an ingress service. Public servers require HTTPS. In-browser WARC viewing will be disabled unless using <code>localhost</code> or HTTPS.</small></span></label>
         <label class="abx-question-option"><input type="radio" name="archivebox-tls-mode" value="single"> <span><b>⚠️ Single-domain HTTPS certificate</b><small>Configure one certificate for the <code>BASE_URL</code> hostname in Cloudflare, Nginx Proxy Manager, Caddy, Traefik, Tailscale, or your platform's ingress UI, then proxy it to ArchiveBox on port <code>5797</code>. This mode is not allowed unless also using Single-domain DNS. Restart ArchiveBox after saving an HTTPS <code>BASE_URL</code> for the first time.</small></span></label>
         <label class="abx-question-option"><input type="radio" name="archivebox-tls-mode" value="wildcard"> <span><b>⭐ Wildcard TLS</b><small>Configure one certificate covering both the <code>BASE_URL</code> hostname and <code>*.BASE_URL</code>, normally through DNS-01. Never enable on-demand TLS or request individual certificates for snapshot subdomains. Restart ArchiveBox after saving an HTTPS <code>BASE_URL</code> for the first time.</small></span></label>
@@ -95,7 +95,7 @@
         <div class="abx-status-row"><b>DNS:</b> <span id="archivebox-preview-dns"></span></div>
         <div class="abx-status-row"><b>TLS:</b> <span id="archivebox-preview-tls"></span></div>
         <div class="abx-status-row"><b>Can use high-fidelity web-archive viewers:</b> <span id="archivebox-preview-warc"></span> <small>(ArchiveWeb.page/WACZ)</small></div>
-        <div class="abx-status-row"><b>Can replay snapshots containing untrusted JavaScript:</b> <span id="archivebox-preview-js"></span> <small>(wget, DOM, responses, git, static-file HTML/XML/SVG, etc.)</small></div>
+        <div class="abx-status-row"><b>Run archived JavaScript:</b> <span id="archivebox-preview-js"></span></div>
       </div>
 
       <h3 class="abx-exposure-title">Exposure summary</h3>

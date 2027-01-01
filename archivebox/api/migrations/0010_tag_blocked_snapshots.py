@@ -1,4 +1,4 @@
-"""Keep the recorded dependency for API permissions. Chrome installs its rule."""
+"""Keep the recorded dependency for API permissions."""
 
 from django.db import migrations
 

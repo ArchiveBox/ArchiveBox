@@ -1,7 +1,7 @@
 # ci-runner: hosted
 # ci-workers: 1
 # save_output starts an all-plugin capture once per pytest process.
-"""Replay and progress reuse manifests only within one real request."""
+"""Snapshot and progress reuse manifests only within one real request."""
 
 from archivebox.tests import profile_stats
 import cProfile
@@ -23,7 +23,7 @@ pytestmark = pytest.mark.django_db
     [("raw", False, 1), ("preview", False, 1), ("card", False, 0), ("card", True, 1)],
     ids=["raw", "preview", "card", "legacy-card"],
 )
-def test_replay_uses_saved_manifest_and_reads_replaced_metadata(snapshot, client, surface, legacy_manifest, expected_normalizations):
+def test_snapshot_uses_saved_manifest_and_reads_replaced_metadata(snapshot, client, surface, legacy_manifest, expected_normalizations):
     snapshot.permissions = "public"
     snapshot.save(update_fields=["permissions"])
     result = save_output(snapshot, "readability", extra_files=tuple(f"asset-{index}.html" for index in range(64)))

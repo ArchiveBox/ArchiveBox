@@ -2,8 +2,7 @@
 <div class="importer-history-heading">
   <h2>Run history</h2>
   <div class="actions">
-    <a href="{% url 'importers:export-runs' source_id 'csv' %}">History CSV</a>
-    <a href="{% url 'importers:export-runs' source_id 'jsonl' %}">History JSONL</a>
+{% include "exports/model_export_links.html#history" %}
   </div>
 </div>
 {% if cl.result_count %}

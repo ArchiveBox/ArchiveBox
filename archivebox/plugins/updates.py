@@ -93,7 +93,7 @@ def snapshot_inputs(snapshot, scratch, accepts):
             connections.close_all()
 
     # Cold captures often have dozens of small files. Overlap their GETs
-    # within the same budget as replay and finish all reads before cleanup.
+    # within the same budget as snapshot and finish all reads before cleanup.
     names = (name for name, size in files.items() if size and valid_name(name) and accepts(name))
     with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
         list(pool.map(stage, names))

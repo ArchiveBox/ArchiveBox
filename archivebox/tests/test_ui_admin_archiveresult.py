@@ -207,7 +207,7 @@ class TestArchiveResultAdminListView:
         assert response.status_code == 200
         assert b"Title result" in response.content
         assert b"TITLE_TIMEOUT" not in response.content
-        command_url = reverse("admin:core_archiveresult_replay_command", args=[result.pk])
+        command_url = reverse("admin:core_archiveresult_command", args=[result.pk])
         assert f'data-command-url="{command_url}"'.encode() in response.content
         with CaptureQueriesContext(connection) as command_queries:
             command = admin_client.get(command_url, HTTP_HOST=ADMIN_TEST_HOST)
@@ -459,7 +459,7 @@ class TestArchiveResultAdminListView:
         duplicate = ArchiveResult.objects.create(
             snapshot=snapshot,
             plugin="responses",
-            hook_name="on_Snapshot__24_responses.daemon.bg.replayed",
+            hook_name="on_Snapshot__24_responses.daemon.bg.saved",
             status=ArchiveResult.StatusChoices.NORESULTS,
         )
 

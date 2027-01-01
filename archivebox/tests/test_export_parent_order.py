@@ -7,7 +7,7 @@ from zipfile import ZipFile
 import pytest
 from django.core.management import call_command
 
-from archivebox.tests.test_original_domain_replay import saved_site  # noqa: F401
+from archivebox.tests.test_original_domain import saved_site  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

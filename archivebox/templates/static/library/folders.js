@@ -8,24 +8,7 @@ window.archiveboxRefreshLibraryExportLinks = (doc, searchParams) => {
     }
     return query;
   }
-  document.querySelectorAll('a[data-export-format]').forEach(link => {
-    const menu = link.closest('.folder-menu');
-    const format = 'a[data-export-format="' + link.dataset.exportFormat + '"]';
-    const nextLink = menu
-      ? doc.getElementById(menu.id)?.querySelector(format)
-      : doc.querySelector('.snapshot-export-links:not(.snapshot-export-menu) ' + format);
-    if (nextLink) {
-      link.dataset.exportRoute = nextLink.dataset.exportRoute;
-      link.dataset.exportQuery = nextLink.dataset.exportQuery;
-    } else if (searchParams || menu?.closest('.folder-row')) {
-      // Independently paginated branches retain their scope during streamed search.
-      const currentView = doc.getElementById('snapshot-export-menu-sidebar')?.querySelector(format);
-      const next = searchParams || (currentView && new URLSearchParams(currentView.dataset.exportQuery));
-      if (!next) return;
-      link.dataset.exportQuery = updateSearch(new URLSearchParams(link.dataset.exportQuery), next).toString();
-    }
-    if (link.hasAttribute('href')) link.href = window.archiveboxExportURL(link);
-  });
+  window.archiveboxRefreshExportLinks?.(doc, searchParams, updateSearch);
   document.querySelectorAll('[data-sidebar-mode-link]').forEach(link => {
     const next = doc.querySelector('[data-sidebar-mode-link="' + link.dataset.sidebarModeLink + '"]');
     if (next) link.setAttribute('href', next.getAttribute('href'));

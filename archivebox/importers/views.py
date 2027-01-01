@@ -285,12 +285,12 @@ def brand_icon(request, plugin, feed):
 @superuser_required
 @require_GET
 def export_sources(request, format):
-    from archivebox.core.exports import model_export_response
+    from archivebox.exports.views import model_export_response
 
     sources = ImporterSource.objects.select_related("persona", "created_by", "folder")
     return model_export_response(
         request,
-        (source.to_json() for source in sources.iterator(chunk_size=32)),
+        sources,
         format,
         name="importers",
     )
@@ -299,8 +299,8 @@ def export_sources(request, format):
 @superuser_required
 @require_GET
 def export_runs(request, source_id, format):
-    from archivebox.core.exports import model_export_response
+    from archivebox.exports.views import model_export_response
 
     source = get_object_or_404(ImporterSource, pk=source_id)
     runs = source.runs.select_related("source")
-    return model_export_response(request, (run.to_json() for run in runs.iterator(chunk_size=32)), format, name="importer-runs")
+    return model_export_response(request, runs, format, name="importer-runs")

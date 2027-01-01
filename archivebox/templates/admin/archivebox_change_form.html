@@ -57,10 +57,7 @@
 
 {% block toolbar_extras %}
   {% if original and snapshot_export_urls and opts.model_name != "crawl" %}
-    <div class="admin-dropdown">
-      <button type="button" popovertarget="ab-export" class="admin-btn">{% include "django_admin_change_form/action_icon.html" with action="download" %}{% translate "Export" %} <span class="admin-caret" aria-hidden="true">▾</span></button>
-      <div popover id="ab-export" class="admin-dropdown-menu">{% include "core/snapshot_export_links.html" with export_urls=snapshot_export_urls %}</div>
-    </div>
+    {% include "exports/snapshot_export_links.html#change_form" %}
   {% endif %}
 {% endblock %}
 

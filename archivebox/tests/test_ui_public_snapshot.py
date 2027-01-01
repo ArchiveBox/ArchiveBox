@@ -86,11 +86,11 @@ def _create_private_snapshot_over_full_server(
             "snapshot_max_size": "0",
             "crawl_max_concurrent_snapshots": "1",
             "main_plugins": ["wget"],
-            "tag": "private-replay-auth",
+            "tag": "private-snapshot-auth",
             "url_filters_allowlist": r"127\.0\.0\.1[:/].*",
             "url_filters_denylist": "",
             "schedule": "",
-            "notes": "private replay auth regression fixture",
+            "notes": "private snapshot auth regression fixture",
             "persona": "Default",
             "permissions": "private",
             "start_paused": "",
@@ -140,20 +140,20 @@ def _logout_admin_over_full_server(session: requests.Session, port: int) -> None
     assert response.status_code in (200, 302, 303), response.text
 
 
-def _replay_cookies(session: requests.Session):
+def _snapshot_cookies(session: requests.Session):
     return [cookie for cookie in session.cookies if cookie.name.startswith("archivebox_replay_")]
 
 
 @pytest.mark.timeout(120)
 @pytest.mark.django_db(transaction=True)
-def test_replay_security_upgrade_revokes_existing_sessions_once(tmp_path):
+def test_snapshot_security_upgrade_revokes_existing_sessions_once(tmp_path):
     init_archive(tmp_path)
     create_admin_and_token(tmp_path)
     port = get_free_port()
     env = cli_env(port=port, server=True, SERVER_SECURITY_MODE="safe-subdomains-fullreplay")
     # These requests need a real web stack, not a daemon that can outlive
     # the pytest worker and keep competing with the following tests.
-    server = start_archivebox_server(tmp_path, env=env, port=port, log_name="replay-before-upgrade.log")
+    server = start_archivebox_server(tmp_path, env=env, port=port, log_name="snapshot-before-upgrade.log")
     try:
         session, _ = _login_admin_over_full_server(port)
         before = session.get(f"http://admin.archivebox.localhost:{port}/admin/", timeout=10, allow_redirects=False)
@@ -168,7 +168,7 @@ def test_replay_security_upgrade_revokes_existing_sessions_once(tmp_path):
         migrated = run_archivebox_cmd(["manage", "migrate", "core", target, "--noinput"], cwd=tmp_path, env=env)
         assert migrated.returncode == 0, migrated.stderr
 
-    server = start_archivebox_server(tmp_path, env=env, port=port, log_name="replay-after-upgrade.log")
+    server = start_archivebox_server(tmp_path, env=env, port=port, log_name="snapshot-after-upgrade.log")
     try:
         revoked = session.get(f"http://admin.archivebox.localhost:{port}/admin/", timeout=10, allow_redirects=False)
         assert revoked.status_code == 302
@@ -316,7 +316,7 @@ def test_archive_url_with_multiple_snapshots_redirects_to_latest_snapshot(client
         response = client.get(f"/archive/{url}", HTTP_HOST=WEB_TEST_HOST, follow=True)
     queries = [query["sql"] for query in captured_queries]
     # The graph card may make one bounded child lookup; it must not
-    # reload the selected capture or add work to the replay's base budget.
+    # reload the selected capture or add work to the snapshot's base budget.
     child_queries = [sql for sql in queries if '"core_snapshot"."parent_snapshot_id" =' in sql]
     assert len(child_queries) <= 1 and all("LIMIT 2" in sql for sql in child_queries), queries
     assert len(queries) - len(child_queries) <= 7, queries
@@ -985,7 +985,7 @@ class TestPublicIndex:
         assert unlisted_response["Location"].rstrip("/").endswith(unlisted_snapshot.get_absolute_url().rstrip("/"))
         assert client.get(f"{unlisted_snapshot.get_absolute_url()}/index.html", HTTP_HOST=WEB_TEST_HOST).status_code == 200
         assert private_response.status_code == 302
-        assert "/admin/core/snapshot/replay-auth/" in private_response["Location"]
+        assert "/admin/core/snapshot/auth/" in private_response["Location"]
 
     def test_requested_url_snapshot_path_does_not_expose_private_snapshot(self, client, admin_user):
         from archivebox.core.models import Snapshot
@@ -1006,7 +1006,7 @@ class TestPublicIndex:
 
     @pytest.mark.timeout(180)
     @pytest.mark.django_db(transaction=True)
-    def test_private_snapshot_bookmark_authorizes_logged_in_admin_with_snap_scoped_replay_cookie(
+    def test_private_snapshot_bookmark_authorizes_logged_in_admin_with_snap_scoped_snapshot_cookie(
         self,
         tmp_path,
         recursive_test_site,
@@ -1022,7 +1022,7 @@ class TestPublicIndex:
             PUBLIC_INDEX="True",
         )
 
-        server = start_archivebox_server(tmp_path, env=env, port=port, log_name="private-bookmark-replay.log")
+        server = start_archivebox_server(tmp_path, env=env, port=port, log_name="private-bookmark-snapshot.log")
         try:
             session, csrf_token = _login_admin_over_full_server(port)
             snapshot = _create_private_snapshot_over_full_server(
@@ -1042,12 +1042,12 @@ class TestPublicIndex:
             assert "/admin/login/" not in response.url
             assert "/admin/login/" not in response.text
 
-            replay_cookies = _replay_cookies(session)
-            assert replay_cookies
-            assert any(cookie.domain == snapshot["host"].split(":", 1)[0] for cookie in replay_cookies)
-            assert not any(cookie.domain in {"archivebox.localhost", ".archivebox.localhost"} for cookie in replay_cookies)
+            snapshot_cookies = _snapshot_cookies(session)
+            assert snapshot_cookies
+            assert any(cookie.domain == snapshot["host"].split(":", 1)[0] for cookie in snapshot_cookies)
+            assert not any(cookie.domain in {"archivebox.localhost", ".archivebox.localhost"} for cookie in snapshot_cookies)
 
-            # Inspect exactly what crosses the replay origin, without the signing
+            # Inspect exactly what crosses the snapshot origin, without the signing
             # secret: signed JSON is readable by anyone who obtains the value.
             from django.core.signing import b64_decode
 
@@ -1058,18 +1058,18 @@ class TestPublicIndex:
                 if "grant" in parse_qs(urlsplit(hop.headers.get("Location", "")).query)
             ]
             assert grants
-            for credential in [*grants, *(cookie.value for cookie in replay_cookies)]:
+            for credential in [*grants, *(cookie.value for cookie in snapshot_cookies)]:
                 payload = json.loads(b64_decode(credential.rsplit(":", 2)[0].encode()))
-                assert "session_key" not in payload, "Replay credential exposes the admin session key"
-                assert "auth_hash" not in payload, "Replay credential exposes the admin authentication hash"
+                assert "session_key" not in payload, "Snapshot credential exposes the admin session key"
+                assert "auth_hash" not in payload, "Snapshot credential exposes the admin authentication hash"
                 assert admin_session_key is not None and admin_session_key not in json.dumps(payload)
 
-            # A stolen replay reference must not become an admin session, even
+            # A stolen snapshot reference must not become an admin session, even
             # if an attacker puts it under the real Django session cookie name.
-            replay_payload = json.loads(b64_decode(require(replay_cookies[0].value).rsplit(":", 2)[0].encode()))
+            snapshot_payload = json.loads(b64_decode(require(snapshot_cookies[0].value).rsplit(":", 2)[0].encode()))
             admin_cookie = next(cookie for cookie in session.cookies if cookie.name.startswith("archivebox_sessionid_"))
             attacker = localhost_session()
-            attacker.cookies.set(admin_cookie.name, replay_payload["replay_session"], domain=admin_cookie.domain, path="/")
+            attacker.cookies.set(admin_cookie.name, snapshot_payload["replay_session"], domain=admin_cookie.domain, path="/")
             denied_admin = attacker.get(f"http://admin.archivebox.localhost:{port}/admin/", timeout=10, allow_redirects=False)
             assert denied_admin.status_code == 302
             assert "/admin/login/" in denied_admin.headers["Location"]
@@ -1086,11 +1086,11 @@ class TestPublicIndex:
             attacker.cookies.set(ADMIN_LOGIN_HINT_COOKIE, "1", domain="archivebox.localhost", path="/")
             denied_hint = attacker.get(other_url, timeout=10, allow_redirects=False)
             assert denied_hint.status_code == 302
-            other_cookie_name = replay_cookies[0].name.rsplit("_", 1)[0] + "_" + other["id"][-12:]
-            attacker.cookies.set(other_cookie_name, replay_cookies[0].value, domain=other["host"].split(":", 1)[0], path="/")
+            other_cookie_name = snapshot_cookies[0].name.rsplit("_", 1)[0] + "_" + other["id"][-12:]
+            attacker.cookies.set(other_cookie_name, snapshot_cookies[0].value, domain=other["host"].split(":", 1)[0], path="/")
             denied_snapshot = attacker.get(other_url, timeout=10, allow_redirects=False)
             assert denied_snapshot.status_code == 302
-            assert "/admin/core/snapshot/replay-auth/" in denied_snapshot.headers["Location"]
+            assert "/admin/core/snapshot/auth/" in denied_snapshot.headers["Location"]
             denied_grant = attacker.get(
                 f"http://{other['host']}/_auth",
                 params={"grant": grants[0], "next": "/index.html"},
@@ -1099,7 +1099,7 @@ class TestPublicIndex:
             )
             assert denied_grant.status_code == 302
             assert not denied_grant.cookies
-            assert "/admin/core/snapshot/replay-auth/" in denied_grant.headers["Location"]
+            assert "/admin/core/snapshot/auth/" in denied_grant.headers["Location"]
 
             # Pre-fix credentials must fail closed, then transparently refresh
             # through the still-authenticated admin session on a normal visit.
@@ -1122,12 +1122,12 @@ class TestPublicIndex:
             )
             assert legacy_result.returncode == 0, legacy_result.stderr
             legacy = legacy_result.stdout.strip().splitlines()[-1]
-            session.cookies.set(replay_cookies[0].name, legacy, domain=replay_cookies[0].domain, path="/")
+            session.cookies.set(snapshot_cookies[0].name, legacy, domain=snapshot_cookies[0].domain, path="/")
             refreshed = session.get(snap_url, timeout=10, allow_redirects=True)
             assert refreshed.status_code == 200
             assert refreshed.url == snap_url
             assert not any("/admin/login/" in hop.url for hop in refreshed.history)
-            assert all(cookie.value != legacy for cookie in _replay_cookies(session))
+            assert all(cookie.value != legacy for cookie in _snapshot_cookies(session))
 
             # Reloading a saved bookmark must work without another auth handoff.
             reloaded = session.get(snap_url, timeout=10, allow_redirects=False)
@@ -1138,11 +1138,11 @@ class TestPublicIndex:
 
     @pytest.mark.parametrize(
         "revocation",
-        ["logout", "user_deleted", "user_inactive", "password_changed", "session_expired", "replay_expired"],
+        ["logout", "user_deleted", "user_inactive", "password_changed", "session_expired", "snapshot_expired"],
     )
     @pytest.mark.timeout(180)
     @pytest.mark.django_db(transaction=True)
-    def test_private_snapshot_replay_cookie_stops_working_after_admin_logout(
+    def test_private_snapshot_cookie_stops_working_after_admin_logout(
         self,
         tmp_path,
         recursive_test_site,
@@ -1159,7 +1159,7 @@ class TestPublicIndex:
             PUBLIC_INDEX="True",
         )
 
-        server = start_archivebox_server(tmp_path, env=env, port=port, log_name="private-replay-revocation.log")
+        server = start_archivebox_server(tmp_path, env=env, port=port, log_name="private-snapshot-revocation.log")
         try:
             session, csrf_token = _login_admin_over_full_server(port)
             snapshot = _create_private_snapshot_over_full_server(
@@ -1172,16 +1172,16 @@ class TestPublicIndex:
             if revocation == "user_deleted":
                 # Ownership changes queue asynchronous filesystem moves. Delete
                 # a second authenticated viewer so the capture survives and a
-                # missing file cannot masquerade as a revoked replay grant.
+                # missing file cannot masquerade as a revoked snapshot grant.
                 with use_archivebox_db(tmp_path):
-                    viewer = user_manager().create_superuser(username="replay-viewer", password="testpass123")
+                    viewer = user_manager().create_superuser(username="snapshot-viewer", password="testpass123")
                 session, _ = _login_admin_over_full_server(port, viewer.username)
             snap_url = f"http://{snapshot['host']}/index.html"
 
             authorized = session.get(snap_url, timeout=10, allow_redirects=True)
             assert authorized.status_code == 200
             assert authorized.url == snap_url
-            assert _replay_cookies(session)
+            assert _snapshot_cookies(session)
 
             if revocation == "logout":
                 _logout_admin_over_full_server(session, port)
@@ -1192,7 +1192,7 @@ class TestPublicIndex:
                     from django.core.signing import b64_decode
                     from django.utils import timezone
 
-                    admin = user_manager().get(username="replay-viewer" if revocation == "user_deleted" else "apitestadmin")
+                    admin = user_manager().get(username="snapshot-viewer" if revocation == "user_deleted" else "apitestadmin")
                     if revocation == "user_deleted":
                         from django.db import router
 
@@ -1204,21 +1204,21 @@ class TestPublicIndex:
                         admin.is_active = False
                         admin.save(update_fields=["is_active"])
                     elif revocation == "password_changed":
-                        admin.set_password("changed-replay-test-password")
+                        admin.set_password("changed-snapshot-test-password")
                         admin.save(update_fields=["password"])
                     else:
                         key = next(cookie.value for cookie in session.cookies if cookie.name.startswith("archivebox_sessionid_"))
-                        if revocation == "replay_expired":
-                            payload = json.loads(b64_decode(require(_replay_cookies(session)[0].value).rsplit(":", 2)[0].encode()))
+                        if revocation == "snapshot_expired":
+                            payload = json.loads(b64_decode(require(_snapshot_cookies(session)[0].value).rsplit(":", 2)[0].encode()))
                             key = payload["replay_session"]
                         Session.objects.filter(session_key=key).update(expire_date=timezone.now() - timedelta(seconds=1))
 
-            stale_replay = session.get(snap_url, timeout=10, allow_redirects=False)
-            assert stale_replay.status_code in (302, 303)
-            assert "/admin/core/snapshot/replay-auth/" in stale_replay.headers["Location"]
+            stale_snapshot = session.get(snap_url, timeout=10, allow_redirects=False)
+            assert stale_snapshot.status_code in (302, 303)
+            assert "/admin/core/snapshot/auth/" in stale_snapshot.headers["Location"]
 
             logged_out = session.get(snap_url, timeout=10, allow_redirects=True)
-            if revocation == "replay_expired":
+            if revocation == "snapshot_expired":
                 assert logged_out.status_code == 200
                 assert logged_out.url == snap_url
                 assert not any("/admin/login/" in hop.url for hop in logged_out.history)

@@ -300,7 +300,7 @@ def equivalent_urls(url: str) -> list[str]:
     """Spellings of one URL that may be stored: as given, as URI, and as IRI.
 
     Use for exact lookups (``url__in=equivalent_urls(url)``) so a snapshot
-    saved in one form is found, deduped and replayed when requested in another.
+    saved in one form is found, deduped and served when requested in another.
     """
     try:
         uri = iri_to_uri(url)

@@ -16,7 +16,7 @@ from django.test import override_settings
 from django.urls import reverse
 from playwright.sync_api import sync_playwright
 
-from archivebox.core.replay_admission import ReplayAdmission
+from archivebox.core.http_admission import HTTPAdmission
 from archivebox.core.routes_util import get_admin_base_url
 from archivebox.machine.models import Machine
 from archivebox.personas.models import Persona
@@ -117,7 +117,7 @@ def test_versioned_assets_follow_custom_static_overrides(tmp_path, present_at_st
         override.write_bytes(first_override)
 
     async def run():
-        app = ReplayAdmission(ASGIHandler())
+        app = HTTPAdmission(ASGIHandler())
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base_url, headers=request_headers) as client:
             stock = await client.get(path)
             assert stock.status_code == 200 and stock.content == installed
@@ -126,7 +126,7 @@ def test_versioned_assets_follow_custom_static_overrides(tmp_path, present_at_st
             with override_settings(CUSTOM_TEMPLATES_ENABLED=True, STATICFILES_DIRS=[str(custom_root), *settings.STATICFILES_DIRS]):
                 # A restarted worker and one whose finder settings were
                 # updated must both respect new files at the same URL.
-                restarted = ReplayAdmission(ASGIHandler())
+                restarted = HTTPAdmission(ASGIHandler())
                 async with httpx.AsyncClient(
                     transport=httpx.ASGITransport(app=restarted),
                     base_url=base_url,

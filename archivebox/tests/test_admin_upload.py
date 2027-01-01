@@ -15,7 +15,7 @@ def test_archivebox_exports_roundtrip_through_add(initialized_archive, browser_r
     from datetime import datetime, timezone
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.core.exports import write_snapshot_metadata
+    from archivebox.exports.queryset import write_snapshot_metadata
     from archivebox.core.models import Snapshot, Tag
     from archivebox.tests.conftest import (
         cli_env,
@@ -98,7 +98,7 @@ def test_large_csv_upload_preserves_full_input(live_server, admin_user, browser_
 
     from playwright.sync_api import expect, sync_playwright
 
-    from archivebox.core.exports import write_snapshot_metadata
+    from archivebox.exports.queryset import write_snapshot_metadata
     from archivebox.core.models import Snapshot
 
     base = f"http://archivebox.localhost:{urlsplit(live_server.url).port}"

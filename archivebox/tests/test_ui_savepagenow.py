@@ -43,7 +43,7 @@ def _run_savepagenow_script(
         if {public_add_view!r} and not {login!r}:
             from archivebox.crawls.models import Crawl
 
-            # The replay host redirects to staff sign-in without starting a capture.
+            # The snapshot host redirects to staff sign-in without starting a capture.
             for blocked in ("https://github.com/login", "https://mail.google.com/mail/u/0/"):
                 denied = client.get('/web/' + blocked, HTTP_HOST={host!r}, secure=False,
                     HTTP_SEC_FETCH_SITE='none', HTTP_SEC_FETCH_MODE='navigate', HTTP_SEC_FETCH_DEST='document', HTTP_SEC_FETCH_USER='?1')

@@ -127,7 +127,7 @@ def _runner_console_line(*, crawl=None, crawl_id=None, snapshot=None, status: st
 
 def _stream_hook_stdout(line: str) -> bool:
     # CrawlRunner projects discovery from urls.jsonl, including plugin
-    # provenance and depth checks. Replaying every link through the bus can
+    # provenance and depth checks. Sending every link again through the bus can
     # keep a finished parser busy for minutes. Intake uses its own service
     # and still needs Snapshot events. Keep diagnostics, tags and results.
     if not line.startswith("{"):

@@ -989,7 +989,7 @@ def test_favicon_fallbacks_request_each_saved_path_once(client, admin_user, list
     if public:
         private_icon = client.get("/favicon/favicon.ico", HTTP_HOST=get_snapshot_host(str(private_snapshot.pk)))
         assert private_icon.status_code == 302
-        assert urlsplit(private_icon["Location"]).path == "/admin/core/snapshot/replay-auth/"
+        assert urlsplit(private_icon["Location"]).path == "/admin/core/snapshot/auth/"
 
     for hook, name in (("option-1", "alternate.ico"), ("option-2", "alternate-two.ico")):
         _result(snapshot, "favicon", hook=hook, output_str=f"favicon/{name}", output_files={name: {"size": 300}})

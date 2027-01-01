@@ -4,7 +4,7 @@ import os
 from archivebox.misc.serve_static import _load_file_inventory
 
 
-def test_replay_hash_cache_releases_old_manifests(tmp_path):
+def test_snapshot_hash_cache_releases_old_manifests(tmp_path):
     first = None
     newest = None
     for index in range(256):
@@ -24,7 +24,7 @@ def test_replay_hash_cache_releases_old_manifests(tmp_path):
     assert reloaded is not first
 
 
-def test_replay_hash_cache_refreshes_changed_manifest(tmp_path):
+def test_snapshot_hash_cache_refreshes_changed_manifest(tmp_path):
     hashes = tmp_path / "hashes" / "hashes.json"
     hashes.parent.mkdir()
     hashes.write_text(json.dumps({"files": [{"path": "singlefile/singlefile.html", "hash": "before"}]}))
@@ -35,7 +35,7 @@ def test_replay_hash_cache_refreshes_changed_manifest(tmp_path):
     assert _load_file_inventory(tmp_path) == {"singlefile/singlefile.html": {"size": 0, "hash": "after", "is_dir": False}}
 
 
-def test_replay_hash_cache_does_not_retain_failed_reads(tmp_path):
+def test_snapshot_hash_cache_does_not_retain_failed_reads(tmp_path):
     hashes = tmp_path / "hashes" / "hashes.json"
     hashes.parent.mkdir()
     hashes.write_text("{")

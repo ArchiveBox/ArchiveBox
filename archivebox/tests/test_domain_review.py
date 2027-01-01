@@ -162,7 +162,7 @@ def test_explicit_empty_native_filters_clear_generic_config(admin_client):
     assert crawl.url_passes_filters("https://example.com/")
 
 
-def test_replay_toggle_preserves_config_changed_after_machine_cache(admin_client):
+def test_snapshot_toggle_preserves_config_changed_after_machine_cache(admin_client):
     from archivebox.machine.models import Machine
 
     cached = Machine.current()
@@ -170,7 +170,7 @@ def test_replay_toggle_preserves_config_changed_after_machine_cache(admin_client
     updated = {**(cached.config or {}), "TIMEOUT": 127}
     Machine.objects.filter(pk=cached.pk).update(config=updated)
     response = admin_client.post(
-        "/admin/domains/site/replay-settings/",
+        "/admin/domains/site/link-settings/",
         {"scope": "example.com", "rewrite_archived_links": "on"},
         HTTP_HOST=ADMIN_TEST_HOST,
     )
@@ -178,13 +178,13 @@ def test_replay_toggle_preserves_config_changed_after_machine_cache(admin_client
     assert Machine.objects.get(pk=cached.pk).config == {**updated, "REWRITE_ARCHIVED_LINKS": True}
 
 
-def test_replay_toggle_with_null_machine_config(admin_client):
+def test_snapshot_toggle_with_null_machine_config(admin_client):
     from archivebox.machine.models import Machine
 
     machine = Machine.current()
     Machine.objects.filter(pk=machine.pk).update(config=None)
     response = admin_client.post(
-        "/admin/domains/site/replay-settings/",
+        "/admin/domains/site/link-settings/",
         {"scope": "archivebox.io", "rewrite_archived_links": "on"},
         HTTP_HOST=ADMIN_TEST_HOST,
     )

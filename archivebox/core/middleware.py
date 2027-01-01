@@ -36,9 +36,9 @@ from archivebox.core.routes_util import (
     split_host_port,
 )
 from archivebox.core.health import HealthCheckView
-from archivebox.core.replay_timing import mark_replay_phase
+from archivebox.core.snapshot_timing import mark_snapshot_phase
 from archivebox.core.settings_stream import stream_ui_response
-from archivebox.core.views import REPLAY_COOKIE_PREFIX, OriginalDomainHostView, SnapshotHostView
+from archivebox.core.views import SNAPSHOT_COOKIE_PREFIX, OriginalDomainHostView, SnapshotHostView
 from archivebox.misc.serve_static import FAVICON_CACHE_CONTROL
 from archivebox.plugins.forms import PluginConfigFormMixin
 
@@ -100,7 +100,7 @@ class MigrationMiddleware:
         from django.db import DatabaseError, connection
         from archivebox.misc.db import collection_read_only, read_only_connection
 
-        # Replay can issue hundreds of reads per page. Allow a short delay for
+        # A saved page can issue hundreds of reads per page. Allow a short delay for
         # the banner, but recheck submissions and GETs that can create captures.
         read = request.method in READ_ONLY_METHODS
         checked, read_only = self.cached
@@ -111,7 +111,7 @@ class MigrationMiddleware:
         if (
             ready
             or not read
-            or request.path_info.startswith(("/web/", "/admin/core/snapshot/replay-auth/"))
+            or request.path_info.startswith(("/web/", "/admin/core/snapshot/auth/"))
             or now - checked >= 1
             or (not read_only and _has_signed_session(request))
         ):
@@ -257,7 +257,7 @@ def CurrentRequestMiddleware(get_response):
 
 def TimezoneMiddleware(get_response):
     def middleware(request):
-        mark_replay_phase(request, "timezone_entry")
+        mark_snapshot_phase(request, "timezone_entry")
         detect_timezone(request, activate=True)
         return get_response(request)
 
@@ -337,9 +337,9 @@ def AdminCookieIsolationMiddleware(get_response):
 
         # Provider integrations can introduce temporary cookies beyond Django's
         # session/CSRF pair (e.g. SAML's cross-site ACS handoff). None belong on
-        # isolated content/API hosts. Preserve only the existing replay grants.
+        # isolated content/API hosts. Preserve only the existing snapshot grants.
         for cookie_name in tuple(response.cookies.keys()):
-            if cookie_name != ADMIN_LOGIN_HINT_COOKIE and not cookie_name.startswith(REPLAY_COOKIE_PREFIX):
+            if cookie_name != ADMIN_LOGIN_HINT_COOKIE and not cookie_name.startswith(SNAPSHOT_COOKIE_PREFIX):
                 response.cookies.pop(cookie_name, None)
         return response
 
@@ -391,7 +391,7 @@ def CacheControlMiddleware(get_response):
         # A shared record can be revoked while the browser still has an
         # immutable copy. Require a fresh permission check before reusing it.
         if getattr(request, "archivebox_cache_policy", None) == "private" and (
-            getattr(request, "archivebox_revalidate_replay", False) or (request.user.is_authenticated and not request.user.is_superuser)
+            getattr(request, "archivebox_revalidate_snapshot", False) or (request.user.is_authenticated and not request.user.is_superuser)
         ):
             response["Cache-Control"] = "private, no-store"
             patch_vary_headers(response, ("Cookie", "Authorization"))
@@ -520,10 +520,10 @@ def ServerSecurityModeMiddleware(get_response):
 
 
 def HostRoutingMiddleware(get_response):
-    snapshot_replay_path_re = re.compile(
+    snapshot_file_path_re = re.compile(
         r"^/snapshot/(?P<snapshot_id>[0-9a-fA-F-]{8,36})(?:/(?P<path>.*))?$",
     )
-    original_replay_path_re = re.compile(r"^/original/(?P<domain>[^/]+)(?:/(?P<path>.*))?$")
+    original_domain_path_re = re.compile(r"^/original/(?P<domain>[^/]+)(?:/(?P<path>.*))?$")
 
     def middleware(request):
         if request.path in {"/health", "/health/"}:
@@ -539,14 +539,14 @@ def HostRoutingMiddleware(get_response):
         listen_host = get_listen_host(config=config)
         subdomain = get_listen_subdomain(request_host, config=config, request=request)
 
-        # Built-in admin/API/snapshot/original replay routing stays unchanged.
+        # Built-in admin, API, snapshot and original-domain routing stays unchanged.
         # Do not infer permission from request Host when BASE_URL is unset.
         configured_subdomain = subdomain if config.BASE_URL else get_listen_subdomain(request_host, config=config)
-        builtin_replay_host = config.USES_SUBDOMAIN_ROUTING and configured_subdomain and configured_subdomain != "web"
-        if not builtin_replay_host and not is_public_host(request_host, config):
+        builtin_snapshot_host = config.USES_SUBDOMAIN_ROUTING and configured_subdomain and configured_subdomain != "web"
+        if not builtin_snapshot_host and not is_public_host(request_host, config):
             raise DisallowedHost(f"Public ArchiveBox host {request_host!r} is not in ALLOWED_HOSTS or BASE_URL.")
 
-        # Framework-owned assets must bypass snapshot/original-domain replay routing.
+        # Framework-owned assets must bypass snapshot/original-domain routing.
         # Otherwise pages on snapshot subdomains can receive HTML for JS/CSS requests.
         if request.path.startswith("/static/") or request.path in {"/favicon.ico", "/robots.txt"}:
             return get_response(request)
@@ -556,7 +556,7 @@ def HostRoutingMiddleware(get_response):
             and config.BASE_URL
             and not host_matches(request_host, admin_host)
             # A dated snapshot path can belong to an owner named admin/accounts/add.
-            # Keep it on the replay path instead of cycling through the admin host.
+            # Keep it on the snapshot path instead of cycling through the admin host.
             and not SNAPSHOT_PATH_RE.match(request.path)
         ):
             add_should_redirect = request.path == "/add" or request.path.startswith("/add/")
@@ -587,24 +587,24 @@ def HostRoutingMiddleware(get_response):
             return get_response(request)
 
         if config.USES_SUBDOMAIN_ROUTING:
-            snapshot_replay_match = snapshot_replay_path_re.match(request.path)
-            if snapshot_replay_match:
+            snapshot_file_match = snapshot_file_path_re.match(request.path)
+            if snapshot_file_match:
                 target = build_snapshot_url(
-                    snapshot_replay_match.group("snapshot_id"),
-                    (snapshot_replay_match.group("path") or "").strip("/"),
+                    snapshot_file_match.group("snapshot_id"),
+                    (snapshot_file_match.group("path") or "").strip("/"),
                     request=request,
                 )
                 if request.META.get("QUERY_STRING"):
                     target = f"{target}?{request.META['QUERY_STRING']}"
                 return redirect(target)
 
-            original_replay_match = original_replay_path_re.match(request.path)
-            if original_replay_match:
+            original_domain_match = original_domain_path_re.match(request.path)
+            if original_domain_match:
                 view = OriginalDomainHostView.as_view()
                 return view(
                     request,
-                    domain=original_replay_match.group("domain"),
-                    path=(original_replay_match.group("path") or "").strip("/"),
+                    domain=original_domain_match.group("domain"),
+                    path=(original_domain_match.group("path") or "").strip("/"),
                 )
 
         if not config.USES_SUBDOMAIN_ROUTING:
@@ -625,10 +625,10 @@ def HostRoutingMiddleware(get_response):
             snapshot_match = SNAPSHOT_PATH_RE.match(request.path)
             if config.USES_SUBDOMAIN_ROUTING and snapshot_match:
                 snapshot_id = snapshot_match.group("snapshot_id")
-                replay_path = (snapshot_match.group("path") or "").strip("/")
-                if replay_path == "index.html":
-                    replay_path = ""
-                target = build_snapshot_url(snapshot_id, replay_path, request=request)
+                output_path = (snapshot_match.group("path") or "").strip("/")
+                if output_path == "index.html":
+                    output_path = ""
+                target = build_snapshot_url(snapshot_id, output_path, request=request)
                 if request.META.get("QUERY_STRING"):
                     target = f"{target}?{request.META['QUERY_STRING']}"
                 return redirect(target)

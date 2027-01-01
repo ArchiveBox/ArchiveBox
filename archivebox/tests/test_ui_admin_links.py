@@ -209,7 +209,7 @@ def test_archiveresult_admin_links_plugin_and_process(real_hook_result):
     assert len(result_queries) == 1, [query["sql"] for query in result_queries]
     for query in captured_queries:
         assert all(f'"machine_process"."{field}"' not in query["sql"] for field in ("env", "stdout", "stderr"))
-    assert reverse("admin:core_archiveresult_replay_command", args=[result.pk]) in inline_html
+    assert reverse("admin:core_archiveresult_command", args=[result.pk]) in inline_html
     assert f"/admin/machine/process/{process.id}/change" in inline_html
     assert f">{process.pid}</a>" in inline_html
     assert ">-</a>" not in inline_html
@@ -236,7 +236,7 @@ def test_archiveresult_admin_links_plugin_and_process(real_hook_result):
 @pytest.mark.django_db(transaction=True)
 def test_deleting_binary_and_process_records_preserves_results(real_hook_result, admin_client):
     from archivebox.tests.conftest import ADMIN_TEST_HOST
-    from archivebox.core.admin_archiveresults import ArchiveResultAdmin, build_abx_dl_replay_command, render_archiveresults_list
+    from archivebox.core.admin_archiveresults import ArchiveResultAdmin, build_abx_dl_command, render_archiveresults_list
     from archivebox.core.models import ArchiveResult
     from archivebox.machine.admin import ProcessAdmin
     from archivebox.machine.models import Process
@@ -272,11 +272,11 @@ def test_deleting_binary_and_process_records_preserves_results(real_hook_result,
     admin = ArchiveResultAdmin(ArchiveResult, AdminSite())
     assert admin.process_link(result) == "-"
     assert admin.machine_link(result) == "-"
-    assert "cd " in build_abx_dl_replay_command(result)
-    url = reverse("admin:core_archiveresult_replay_command", args=[result.pk])
+    assert "cd " in build_abx_dl_command(result)
+    url = reverse("admin:core_archiveresult_command", args=[result.pk])
     response = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
-    assert response.json()["command"] == build_abx_dl_replay_command(result)
+    assert response.json()["command"] == build_abx_dl_command(result)
     assert "hashes" in render_archiveresults_list(ArchiveResult.objects.filter(id=result.id))
 
 

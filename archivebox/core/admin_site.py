@@ -53,15 +53,11 @@ class FirstAdminForm(ArchiveBoxUserCreationForm):
 
 class ArchiveBoxLoginView(LoginView):
     def get_success_url(self):
-        # Keep replay handoffs intact, but never send a member back into
+        # Keep snapshot handoffs intact, but never send a member back into
         # the staff login loop after following an admin bookmark.
         target = super().get_success_url()
         path = urlsplit(target).path
-        if (
-            not cast(User, self.request.user).is_staff
-            and path.startswith("/admin/")
-            and not path.startswith("/admin/core/snapshot/replay-auth/")
-        ):
+        if not cast(User, self.request.user).is_staff and path.startswith("/admin/") and not path.startswith("/admin/core/snapshot/auth/"):
             return "/public/"
         return target
 

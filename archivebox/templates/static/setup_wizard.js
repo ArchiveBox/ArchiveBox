@@ -278,7 +278,7 @@
     var selectedTlsMode = selectedValue(tlsInputs);
     var selectedLocalhost = selectedHosting === 'localhost' && selectedDnsMode === 'localhost' && selectedTlsMode === 'localhost';
     var usesSubdomains = securityModeInput.value === 'safe-subdomains-fullreplay' || (securityModeInput.value === 'auto' && selectedLocalhost);
-    var fullJsReplay = usesSubdomains || securityModeInput.value === 'unsafe-onedomain-noadmin' || securityModeInput.value === 'danger-onedomain-fullreplay';
+    var archivedJavaScript = usesSubdomains || securityModeInput.value === 'unsafe-onedomain-noadmin' || securityModeInput.value === 'danger-onedomain-fullreplay';
     var controlPlaneEnabled = securityModeInput.value !== 'unsafe-onedomain-noadmin';
     var baseHost = parsed.host;
     var originFor = function(role) { return parsed.protocol + '//' + (usesSubdomains ? role + '.' + baseHost : baseHost); };
@@ -296,7 +296,7 @@
     const baseUrls = origins.map(url => url.origin).join(', ');
     const browserOrigins = origins.map(url => {
       // Auto mode resolves each host separately. A bare IP has no admin
-      // subdomain even when the canonical hostname supports isolated replay.
+      // subdomain even when the canonical hostname supports snapshot subdomains.
       const isolated = securityModeInput.value === 'auto' ? url.hostname.endsWith('.localhost') : usesSubdomains;
       return isolated ? url.protocol + '//admin.' + url.host : url.origin;
     });
@@ -304,18 +304,18 @@
 
     if (securityModeInput.value === 'auto') {
       effectiveMode.textContent = selectedLocalhost
-        ? 'Effective result for this BASE_URL: isolated full replay. Localhost needs no DNS or HTTPS setup.'
-        : 'Effective result for this BASE_URL: one-domain replay with archived JavaScript disabled. Only one DNS record is needed; HTTPS unlocks service-worker replay viewers.';
+        ? 'Effective result for this BASE_URL: archived JavaScript runs on isolated snapshot subdomains. Localhost needs no DNS or HTTPS setup.'
+        : 'Effective result for this BASE_URL: one domain with archived JavaScript disabled. Only one DNS record is needed; HTTPS unlocks viewers that use service workers.';
     } else if (securityModeInput.value === 'safe-onedomain-nojsreplay') {
-      effectiveMode.textContent = 'Effective result: one-domain replay with archived JavaScript disabled. Only one DNS record is needed; ' + (httpsReady ? 'high-fidelity replay viewers are available.' : 'add HTTPS to enable service-worker replay viewers.');
+      effectiveMode.textContent = 'Effective result: one domain with archived JavaScript disabled. Only one DNS record is needed; ' + (httpsReady ? 'viewers that use service workers are available.' : 'add HTTPS to enable viewers that use service workers.');
     } else if (securityModeInput.value === 'safe-subdomains-fullreplay') {
       effectiveMode.textContent = selectedLocalhost
-        ? 'Effective result: isolated full replay with no manual DNS or HTTPS setup.'
-        : 'Effective result: isolated full replay. Configure wildcard DNS and a wildcard HTTPS certificate for all replay features.';
+        ? 'Effective result: archived JavaScript runs on isolated snapshot subdomains with no manual DNS or HTTPS setup.'
+        : 'Effective result: archived JavaScript runs on isolated snapshot subdomains. Configure wildcard DNS and a wildcard HTTPS certificate for the snapshot subdomains.';
     } else if (securityModeInput.value === 'unsafe-onedomain-noadmin') {
-      effectiveMode.textContent = 'Effective result: full replay on one shared domain, with login, admin, API, submissions, and mutations disabled.';
+      effectiveMode.textContent = 'Effective result: archived JavaScript runs on one shared domain, with login, admin, API, submissions, and mutations disabled.';
     } else {
-      effectiveMode.textContent = 'Effective result: full replay and privileged UI/API share one domain. Malicious archived JavaScript can compromise the archive and your browser session.';
+      effectiveMode.textContent = 'Effective result: archived JavaScript shares a domain with the admin UI and API. Malicious archived JavaScript can compromise the archive and your browser session.';
     }
 
     setPreviewValue('archivebox-preview-admin', adminOrigin + '/admin/');
@@ -347,17 +347,17 @@
       ? '✅ No HTTPS setup is needed with localhost.'
       : (selectedTlsMode === 'wildcard' ? '✱ Configure a browser-trusted wildcard HTTPS certificate.' : (selectedTlsMode === 'single' ? '🔒 Configure one browser-trusted HTTPS certificate for the base hostname.' : (selectedTlsMode === 'none' ? '⚠️ Direct HTTP selected; in-browser WARC viewing will not work.' : '❌ Choose an ingress and TLS mode.')));
     document.getElementById('archivebox-preview-warc').textContent = httpsReady ? '✅ Available' : '❌ Requires HTTPS (or localhost)';
-    document.getElementById('archivebox-preview-js').textContent = fullJsReplay ? (usesSubdomains ? '✅ Available with per-snapshot isolation' : '⚠️ Available on the shared archive origin') : '❌ Archived JavaScript is disabled';
+    document.getElementById('archivebox-preview-js').textContent = archivedJavaScript ? (usesSubdomains ? '✅ Available with per-snapshot isolation' : '⚠️ Available on the shared archive origin') : '❌ Archived JavaScript is disabled';
 
     var risks = [];
     if (usesSubdomains) {
-      risks.push('✅ Snapshot replay origins are isolated from the admin UI, API, and other snapshots.');
+      risks.push('✅ Snapshot origins are isolated from the admin UI, API, and other snapshots.');
     } else if (securityModeInput.value === 'unsafe-onedomain-noadmin') {
       risks.push('⚠️ Untrusted archived JavaScript can read any anonymous public or unlisted archive content on the shared origin. Admin UI, API, login, submissions, and all state-changing requests are disabled; private snapshots are unavailable because every visitor is anonymous.');
     } else if (securityModeInput.value === 'danger-onedomain-fullreplay') {
       risks.push('🛑 Malicious archived JavaScript shares an origin with the archive index, every reachable snapshot, saved headers, admin UI, and REST API. It can trivially read sensitive data and use your authenticated browser to change configuration, install or invoke binaries, archive intranet URLs, or delete data. Use only on a disposable isolated server with no secrets or trusted browser session.');
     } else {
-      risks.push('⚠️ UI, API, and archive replay share one origin. CSP disables risky archived scripts, but a CSP or content-type bypass could expose the archive index, other snapshots, saved headers, admin pages, API data, and canonical-host mutations.');
+      risks.push('⚠️ UI, API, and archived pages share one origin. CSP disables risky archived scripts, but a CSP or content-type bypass could expose the archive index, other snapshots, saved headers, admin pages, API data, and canonical-host mutations.');
     }
     if (!publicIndex) {
       risks.push('✅ Anonymous visitors cannot browse the snapshot index.');
@@ -365,11 +365,11 @@
       risks.push('⚠️ Anonymous visitors can browse the public snapshot index; saved URLs may contain private share tokens or other secrets.');
     }
     risks.push(!controlPlaneEnabled
-      ? '✅ URL submission and other state-changing requests are disabled for everyone in this replay-only mode.'
+      ? '✅ URL submission and other state-changing requests are disabled for everyone in this read-only mode.'
       : '✅ Staff with Add Crawl permission can submit URLs.');
     risks.push(permission === 'public'
-      ? '⚠️ New snapshots are listed and readable anonymously. Replayed pages, metadata, headers, cookies, PII, and API keys captured in an archive may become public.'
-      : (permission === 'unlisted' ? '⚠️ New snapshots are hidden from listings but remain readable by anyone who discovers or receives their URL.' : (controlPlaneEnabled ? '✅ Owners choose who can open private snapshots.' : '⚠️ Private snapshots cannot be viewed while the replay-only mode disables authentication.')));
+      ? '⚠️ New snapshots are listed and readable anonymously. Archived pages, metadata, headers, cookies, PII, and API keys captured in an archive may become public.'
+      : (permission === 'unlisted' ? '⚠️ New snapshots are hidden from listings but remain readable by anyone who discovers or receives their URL.' : (controlPlaneEnabled ? '✅ Owners choose who can open private snapshots.' : '⚠️ Private snapshots cannot be viewed while the snapshot-only mode disables authentication.')));
     document.getElementById('archivebox-setup-risks').innerHTML = risks.map(function(risk) { return '<li>' + risk + '</li>'; }).join('');
 
     currentPreview = {

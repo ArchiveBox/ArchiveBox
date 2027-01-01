@@ -37,7 +37,8 @@ from archivebox.core.permissions import (
     render_permission_icon,
     scoped_records,
 )
-from archivebox.core.routes_util import build_snapshot_detail_url, build_snapshot_export_urls, domain_favicon_url
+from archivebox.exports.urls import build_snapshot_export_urls
+from archivebox.core.routes_util import build_snapshot_detail_url, domain_favicon_url
 from archivebox.core.forms import URLFiltersField
 from django_schedule_presets.widgets import ScheduleField
 from archivebox.core.widgets import FolderPicker, TagEditorWidget

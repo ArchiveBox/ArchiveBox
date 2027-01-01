@@ -306,7 +306,7 @@ def check_real_provider_login(keycloak, initialized_archive, browser_runtime, pr
                 page.goto(f"{origin}/admin/")
                 assert urlsplit(page.url).path == ("/admin/login/" if mode == "closed" else "/accounts/login/")
             else:
-                private_replay_url = None
+                private_snapshot_url = None
                 page.goto(f"{origin}/")
                 assert urlsplit(page.url).path == "/public/", page.content()
                 assert context.request.get(f"{origin}/admin/login/").status == 403
@@ -315,7 +315,7 @@ def check_real_provider_login(keycloak, initialized_archive, browser_runtime, pr
                 assert session.get("domain") == admin_host and session.get("httpOnly")
                 if isolated:
                     # Inspect the browser's actual cookie selection for every host family.
-                    # Public replay has only the non-authorizing login hint.
+                    # Public snapshot access has only the non-authorizing login hint.
                     for prefix in ("web", "api", "snap-0123456789abcdef0123456789abcdef", "example.com"):
                         host_url = f"http://{prefix}.{base_host}:{port}/"
                         selected = context.cookies([host_url])
@@ -324,7 +324,7 @@ def check_real_provider_login(keycloak, initialized_archive, browser_runtime, pr
                     # The API hostname must still reject a browser that logged in via SSO.
                     response = context.request.get(f"http://api.{base_host}:{port}/api/v1/core/snapshots")
                     assert response.status == 401, response.text()
-                    # Exercise the existing private-replay handoff with the
+                    # Exercise the existing private snapshot handoff with the
                     # actual SSO session and a persisted private snapshot.
                     result = run_archivebox_cmd(
                         [
@@ -344,8 +344,8 @@ snapshot = Snapshot.objects.create(url='https://private.example/', crawl=crawl, 
 snapshot.shared_with.add(user)
 output = snapshot.output_dir / 'responses/private.example/index.html'
 output.parent.mkdir(parents=True, exist_ok=True)
-output.write_text('<p>Private SSO replay</p>')
-print('REPLAY=' + json.dumps({'id': str(snapshot.id), 'host': get_snapshot_host(str(snapshot.id))}))
+output.write_text('<p>Private SSO snapshot</p>')
+print('SNAPSHOT=' + json.dumps({'id': str(snapshot.id), 'host': get_snapshot_host(str(snapshot.id))}))
 """,
                         ],
                         cwd=initialized_archive,
@@ -355,42 +355,42 @@ print('REPLAY=' + json.dumps({'id': str(snapshot.id), 'host': get_snapshot_host(
                     assert result.returncode == 0, result.stderr
                     assert isinstance(result.stdout, str)
                     snapshot = json.loads(
-                        next(line.removeprefix("REPLAY=") for line in result.stdout.splitlines() if line.startswith("REPLAY=")),
+                        next(line.removeprefix("SNAPSHOT=") for line in result.stdout.splitlines() if line.startswith("SNAPSHOT=")),
                     )
-                    private_replay_url = f"http://{snapshot['host']}/responses/private.example/index.html?raw=1"
+                    private_snapshot_url = f"http://{snapshot['host']}/responses/private.example/index.html?raw=1"
                     anonymous = browser.new_context()
-                    response = anonymous.request.get(private_replay_url, max_redirects=0)
+                    response = anonymous.request.get(private_snapshot_url, max_redirects=0)
                     assert response.status == 302
                     anonymous.close()
                     response = context.request.get(
-                        f"{origin}/admin/core/snapshot/replay-auth/?snapshot={snapshot['id']}&next=/responses/private.example/index.html?raw=1",
+                        f"{origin}/admin/core/snapshot/auth/?snapshot={snapshot['id']}&next=/responses/private.example/index.html?raw=1",
                     )
-                    assert response.status == 200 and response.text() == "<p>Private SSO replay</p>"
-                    replay_cookies = context.cookies([private_replay_url])
-                    grants = [cookie for cookie in replay_cookies if cookie.get("name", "").startswith("archivebox_replay_")]
+                    assert response.status == 200 and response.text() == "<p>Private SSO snapshot</p>"
+                    snapshot_cookies = context.cookies([private_snapshot_url])
+                    grants = [cookie for cookie in snapshot_cookies if cookie.get("name", "").startswith("archivebox_replay_")]
                     assert len(grants) == 1 and grants[0].get("httpOnly")
-                    assert grants[0].get("domain") == urlsplit(private_replay_url).hostname
-                    assert all(cookie.get("name") == "archivebox_admin_logged_in" or cookie in grants for cookie in replay_cookies)
+                    assert grants[0].get("domain") == urlsplit(private_snapshot_url).hostname
+                    assert all(cookie.get("name") == "archivebox_admin_logged_in" or cookie in grants for cookie in snapshot_cookies)
                 # Local logout requires a CSRF-protected POST; GET only asks for confirmation.
                 page.goto(f"{origin}/accounts/logout/")
                 page.get_by_role("button", name="Sign Out").click()
                 page.goto(f"{origin}/admin/")
                 assert urlsplit(page.url).path == ("/admin/login/" if mode == "closed" else "/accounts/login/")
-                if private_replay_url:
+                if private_snapshot_url:
                     # The host-only grant remains in the browser, but logout
                     # revokes its authority through the server-side session.
-                    response = context.request.get(private_replay_url, max_redirects=0)
+                    response = context.request.get(private_snapshot_url, max_redirects=0)
                     assert response.status == 302
             if protocol == "saml":
                 assert len(saml_posts) == (2 if mode == "connect" else 1)
                 # A captured, valid signed assertion cannot log in a new browser session.
-                replay = browser.new_context()
-                replay_page = replay.new_page()
+                snapshot_context = browser.new_context()
+                snapshot_page = snapshot_context.new_page()
                 # The fixture listens on IPv4. Use Chromium's loopback
                 # resolution, as in the original login, instead of Node's
                 # separate API client, which can select the unbound ::1.
-                replay_page.goto(f"{origin}/accounts/login/")
-                response_url = replay_page.evaluate(
+                snapshot_page.goto(f"{origin}/accounts/login/")
+                response_url = snapshot_page.evaluate(
                     """async body => (await fetch('/accounts/saml/keycloak/acs/', {
                         method: 'POST',
                         body,
@@ -398,10 +398,10 @@ print('REPLAY=' + json.dumps({'id': str(snapshot.id), 'host': get_snapshot_host(
                     })).url""",
                     saml_posts[0],
                 )
-                replay_page.goto(response_url)
-                replay_page.goto(f"{origin}/admin/")
-                assert urlsplit(replay_page.url).path == ("/admin/login/" if mode == "closed" else "/accounts/login/")
-                replay.close()
+                snapshot_page.goto(response_url)
+                snapshot_page.goto(f"{origin}/admin/")
+                assert urlsplit(snapshot_page.url).path == ("/admin/login/" if mode == "closed" else "/accounts/login/")
+                snapshot_context.close()
             if protocol == "saml" and mode == "open":
                 # Obtain a fresh assertion from the real IdP without submitting its HTML form.
                 page.goto(f"{origin}/accounts/saml/keycloak/login/")

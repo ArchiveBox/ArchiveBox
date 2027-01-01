@@ -1,4 +1,4 @@
 {% extends "admin/actions.html" %}
 {% block actions-extra %}
-{% include "core/snapshot_export_links.html" with export_urls=domain_export_urls export_caption=True export_class="site-domain-export-control" export_hide_import=True %}
+{% include "exports/snapshot_export_links.html" with export_urls=domain_export_urls export_caption=True export_class="site-domain-export-control" export_hide_import=True %}
 {% endblock %}

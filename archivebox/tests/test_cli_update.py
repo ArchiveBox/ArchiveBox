@@ -269,7 +269,7 @@ def test_rescan_imports_current_layout_and_is_idempotent(initialized_archive, tm
             ) == expected_result
             assert (destination / relative_path / "singlefile" / "singlefile.html").read_text() == output.read_text()
 
-    # A later rescan repairs files/results, but must not replay an imported
+    # A later rescan repairs files/results, but must not reapply an imported
     # tag after a destination user has deliberately removed it (#1626).
     with use_archivebox_db(destination):
         Snapshot.objects.get(pk=snapshot_id).save_tags(["portable"])

@@ -1976,7 +1976,7 @@ with archive_storage().open(entry.path.name) as remote:
     result = run_archivebox_cmd(["manage", "shell", "-c", cold + replicate], cwd=data, env=env)
     assert result.returncode == 0, result.stderr
 
-    # A cold replay and a previous upload both leave local copies. Stop both
+    # A cold snapshot and a previous upload both leave local copies. Stop both
     # processes before Lime deletes the snapshot, then start fresh workers
     # after even the remote cleanup job has been removed.
     restore = (

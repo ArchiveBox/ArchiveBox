@@ -95,16 +95,16 @@
   - ```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_role_paths
     :summary:
     ```
-* - {py:obj}`get_replay_asset_bundle <archivebox.plugins.discovery.get_replay_asset_bundle>`
-  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_replay_asset_bundle
+* - {py:obj}`get_snapshot_asset_bundle <archivebox.plugins.discovery.get_snapshot_asset_bundle>`
+  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_asset_bundle
     :summary:
     ```
-* - {py:obj}`get_snapshot_replay_asset_providers <archivebox.plugins.discovery.get_snapshot_replay_asset_providers>`
-  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_replay_asset_providers
+* - {py:obj}`get_snapshot_asset_providers <archivebox.plugins.discovery.get_snapshot_asset_providers>`
+  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_asset_providers
     :summary:
     ```
-* - {py:obj}`read_replay_assets <archivebox.plugins.discovery.read_replay_assets>`
-  - ```{autodoc2-docstring} archivebox.plugins.discovery.read_replay_assets
+* - {py:obj}`read_snapshot_assets <archivebox.plugins.discovery.read_snapshot_assets>`
+  - ```{autodoc2-docstring} archivebox.plugins.discovery.read_snapshot_assets
     :summary:
     ```
 * - {py:obj}`get_plugin_presentation_modules <archivebox.plugins.discovery.get_plugin_presentation_modules>`
@@ -135,24 +135,24 @@
   - ```{autodoc2-docstring} archivebox.plugins.discovery.get_extra_snapshot_output_cards
     :summary:
     ```
-* - {py:obj}`serve_plugin_replay_asset <archivebox.plugins.discovery.serve_plugin_replay_asset>`
-  - ```{autodoc2-docstring} archivebox.plugins.discovery.serve_plugin_replay_asset
+* - {py:obj}`serve_plugin_preview_asset <archivebox.plugins.discovery.serve_plugin_preview_asset>`
+  - ```{autodoc2-docstring} archivebox.plugins.discovery.serve_plugin_preview_asset
     :summary:
     ```
-* - {py:obj}`get_replay_document_providers <archivebox.plugins.discovery.get_replay_document_providers>`
-  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_replay_document_providers
+* - {py:obj}`get_snapshot_document_providers <archivebox.plugins.discovery.get_snapshot_document_providers>`
+  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_document_providers
     :summary:
     ```
-* - {py:obj}`get_replay_document_hooks <archivebox.plugins.discovery.get_replay_document_hooks>`
-  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_replay_document_hooks
+* - {py:obj}`get_snapshot_document_hooks <archivebox.plugins.discovery.get_snapshot_document_hooks>`
+  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_document_hooks
     :summary:
     ```
-* - {py:obj}`rewrite_plugin_replay_document <archivebox.plugins.discovery.rewrite_plugin_replay_document>`
-  - ```{autodoc2-docstring} archivebox.plugins.discovery.rewrite_plugin_replay_document
+* - {py:obj}`rewrite_plugin_preview_document <archivebox.plugins.discovery.rewrite_plugin_preview_document>`
+  - ```{autodoc2-docstring} archivebox.plugins.discovery.rewrite_plugin_preview_document
     :summary:
     ```
-* - {py:obj}`get_plugin_replay_roots <archivebox.plugins.discovery.get_plugin_replay_roots>`
-  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_plugin_replay_roots
+* - {py:obj}`get_plugin_output_roots <archivebox.plugins.discovery.get_plugin_output_roots>`
+  - ```{autodoc2-docstring} archivebox.plugins.discovery.get_plugin_output_roots
     :summary:
     ```
 * - {py:obj}`render_plugin_full_response <archivebox.plugins.discovery.render_plugin_full_response>`
@@ -441,24 +441,24 @@ Bases: {py:obj}`typing.TypedDict`
 ```
 ````
 
-````{py:function} get_replay_asset_bundle(format: str, provider: str | None = None) -> tuple[str, tuple[str, ...]]
-:canonical: archivebox.plugins.discovery.get_replay_asset_bundle
+````{py:function} get_snapshot_asset_bundle(format: str, provider: str | None = None) -> tuple[str, tuple[str, ...]]
+:canonical: archivebox.plugins.discovery.get_snapshot_asset_bundle
 
-```{autodoc2-docstring} archivebox.plugins.discovery.get_replay_asset_bundle
+```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_asset_bundle
 ```
 ````
 
-````{py:function} get_snapshot_replay_asset_providers()
-:canonical: archivebox.plugins.discovery.get_snapshot_replay_asset_providers
+````{py:function} get_snapshot_asset_providers()
+:canonical: archivebox.plugins.discovery.get_snapshot_asset_providers
 
-```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_replay_asset_providers
+```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_asset_providers
 ```
 ````
 
-````{py:function} read_replay_assets(config, provider: str, paths: tuple[str, ...]) -> dict[str, bytes]
-:canonical: archivebox.plugins.discovery.read_replay_assets
+````{py:function} read_snapshot_assets(config, provider: str, paths: tuple[str, ...]) -> dict[str, bytes]
+:canonical: archivebox.plugins.discovery.read_snapshot_assets
 
-```{autodoc2-docstring} archivebox.plugins.discovery.read_replay_assets
+```{autodoc2-docstring} archivebox.plugins.discovery.read_snapshot_assets
 ```
 ````
 
@@ -511,38 +511,38 @@ Bases: {py:obj}`typing.TypedDict`
 ```
 ````
 
-````{py:function} serve_plugin_replay_asset(path: str, config, response_class, *, provider: str | None = None)
-:canonical: archivebox.plugins.discovery.serve_plugin_replay_asset
+````{py:function} serve_plugin_preview_asset(path: str, config, response_class, *, provider: str | None = None)
+:canonical: archivebox.plugins.discovery.serve_plugin_preview_asset
 
-```{autodoc2-docstring} archivebox.plugins.discovery.serve_plugin_replay_asset
+```{autodoc2-docstring} archivebox.plugins.discovery.serve_plugin_preview_asset
 ```
 ````
 
-````{py:function} get_replay_document_providers()
-:canonical: archivebox.plugins.discovery.get_replay_document_providers
+````{py:function} get_snapshot_document_providers()
+:canonical: archivebox.plugins.discovery.get_snapshot_document_providers
 
-```{autodoc2-docstring} archivebox.plugins.discovery.get_replay_document_providers
+```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_document_providers
 ```
 ````
 
-````{py:function} get_replay_document_hooks(rel_path: str, content_type: str)
-:canonical: archivebox.plugins.discovery.get_replay_document_hooks
+````{py:function} get_snapshot_document_hooks(rel_path: str, content_type: str)
+:canonical: archivebox.plugins.discovery.get_snapshot_document_hooks
 
-```{autodoc2-docstring} archivebox.plugins.discovery.get_replay_document_hooks
+```{autodoc2-docstring} archivebox.plugins.discovery.get_snapshot_document_hooks
 ```
 ````
 
-````{py:function} rewrite_plugin_replay_document(text: str, *, snapshot_root: pathlib.Path, rel_path: str, content_type: str, page_url: str | None = None, replay_url: str | None = None, source_text: str | None = None) -> tuple[str, int]
-:canonical: archivebox.plugins.discovery.rewrite_plugin_replay_document
+````{py:function} rewrite_plugin_preview_document(text: str, *, snapshot_root: pathlib.Path, rel_path: str, content_type: str, page_url: str | None = None, snapshot_url: str | None = None, source_text: str | None = None) -> tuple[str, int]
+:canonical: archivebox.plugins.discovery.rewrite_plugin_preview_document
 
-```{autodoc2-docstring} archivebox.plugins.discovery.rewrite_plugin_replay_document
+```{autodoc2-docstring} archivebox.plugins.discovery.rewrite_plugin_preview_document
 ```
 ````
 
-````{py:function} get_plugin_replay_roots(snapshot_root: pathlib.Path, url: str)
-:canonical: archivebox.plugins.discovery.get_plugin_replay_roots
+````{py:function} get_plugin_output_roots(snapshot_root: pathlib.Path, url: str)
+:canonical: archivebox.plugins.discovery.get_plugin_output_roots
 
-```{autodoc2-docstring} archivebox.plugins.discovery.get_plugin_replay_roots
+```{autodoc2-docstring} archivebox.plugins.discovery.get_plugin_output_roots
 ```
 ````
 

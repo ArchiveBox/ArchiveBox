@@ -118,7 +118,7 @@ jobs:
           echo "${output[0]}"
           "$JQ_BINARY" -e 'length > 0 and length <= 256 and ([.[].paths[]] | length == (unique | length))' <<< "${output[1]}"
           echo "tests=$("$JQ_BINARY" -c '[.[] | select(.environment == "")]' <<< "${output[1]}")" >> "$GITHUB_OUTPUT"
-          # Cookie-dependent entries run in provider-replay.yml, outside release CI.
+          # Cookie-dependent entries run in provider-preview.yml, outside release CI.
           "$JQ_BINARY" -e '[.[] | select(.environment == "")] | length > 0' <<< "${output[1]}"
 
       # A busy push can start ninety clean hosted machines. Share the one

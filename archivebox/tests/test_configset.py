@@ -189,7 +189,7 @@ def test_migrate_process_env_keeps_non_object_json_and_continues(caplog):
     assert migrate_process_env() == 0
 
 
-def test_process_env_admin_search_and_replay(admin_client, snapshot, django_user_model):
+def test_process_env_admin_search_and_abx_dl_command(admin_client, snapshot, django_user_model):
     from django.urls import reverse
     from archivebox.core.models import ArchiveResult
     from archivebox.tests.conftest import ADMIN_TEST_HOST
@@ -213,7 +213,7 @@ def test_process_env_admin_search_and_replay(admin_client, snapshot, django_user
     assert b"USER_AGENT=SharedAgent" in detail.content
     assert b"TITLE_TIMEOUT=31" in detail.content
     assert b"private-value" not in detail.content
-    command = admin_client.get(reverse("admin:core_archiveresult_replay_command", args=[result.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+    command = admin_client.get(reverse("admin:core_archiveresult_command", args=[result.pk]), HTTP_HOST=ADMIN_TEST_HOST)
     assert command.status_code == 200
     assert "USER_AGENT=SharedAgent" in command.json()["command"]
     assert "TITLE_TIMEOUT=31" in command.json()["command"]
@@ -227,7 +227,7 @@ def test_process_env_admin_search_and_replay(admin_client, snapshot, django_user
     ):
         if user:
             admin_client.force_login(user)
-        for view, pk in (("machine_process_change", hook.pk), ("core_archiveresult_replay_command", result.pk)):
+        for view, pk in (("machine_process_change", hook.pk), ("core_archiveresult_command", result.pk)):
             response = admin_client.get(reverse(f"admin:{view}", args=[pk]), HTTP_HOST=ADMIN_TEST_HOST)
             assert response.status_code in (302, 403)
             assert b"SharedAgent" not in response.content

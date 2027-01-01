@@ -425,7 +425,7 @@ SETUP = """Help me set up a new ArchiveBox server
 
 Infer the user's preferences, ask about gaps and confirm a plan before making changes.
 Prepare the first-time wizard answers:
-- Access: local, LAN/Tailscale or public, BASE_URL, DNS, HTTPS and replay isolation.
+- Access: local, LAN/Tailscale or public, BASE_URL, DNS, HTTPS and snapshot isolation.
 - Sign-in: administrators, local accounts, allauth or LDAP, password resets via SMTP.
 - Sharing: who can view or add pages, default visibility and whether to submit to archive.org.
 - Storage: ask the user to choose the data directory. Check capacity, persistence and backups. Preserve existing collections.

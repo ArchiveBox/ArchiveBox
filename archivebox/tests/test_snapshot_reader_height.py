@@ -26,7 +26,10 @@ from archivebox.tests.test_snapshot_accessibility import save_output
 def test_article_card_is_visible_on_a_single_origin(snapshot, live_server, browser_runtime, plugin):
     set_machine_config(BASE_URL=live_server.url, UI_THEME="dark")
     snapshot.permissions = "public"
-    snapshot.save(update_fields=["permissions"])
+    # A saved bookmark opens a completed capture. Live progress can push the
+    # reader offscreen, where the browser defers sandbox viewport updates.
+    snapshot.status = snapshot.StatusChoices.SEALED
+    snapshot.save(update_fields=["permissions", "status"])
     root = Path(snapshot.output_dir) / plugin
     root.mkdir(parents=True)
     output = root / "content.html"
@@ -102,7 +105,7 @@ def test_article_previewer_height_grows_and_shrinks_without_nested_scrolling(sna
     fixtures = Path(__file__).parent / "fixtures"
     shutil.copyfile(captured_page(), root / "short.html")
     shutil.copyfile(fixtures / "crontab-resources/page.html", root / "tall.html")
-    (root / "table.html").write_bytes(gzip.decompress((fixtures / "original-domain-replay/front.html.gz").read_bytes()))
+    (root / "table.html").write_bytes(gzip.decompress((fixtures / "original-domain/front.html.gz").read_bytes()))
     original = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in root.iterdir()}
     result = ArchiveResult.objects.create(
         snapshot=snapshot,

@@ -4,7 +4,7 @@
 import pytest
 
 from archivebox.tests.conftest import ADMIN_TEST_HOST
-from archivebox.tests.test_original_domain_replay import saved_site  # noqa: F401
+from archivebox.tests.test_original_domain import saved_site  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -12,7 +12,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_site_scope_authority_wildcard_and_prefix_boundaries(crawl):
     from archivebox.core.models import Snapshot
     from archivebox.domains.scope import site_snapshots, site_snapshot_filters
-    from archivebox.core.exports import get_export_queryset
+    from archivebox.exports.queryset import get_export_queryset
 
     urls = [
         "https://news.ycombinator.com/",

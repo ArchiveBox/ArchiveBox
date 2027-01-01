@@ -382,7 +382,7 @@ def run_runner(
                     break
                 except OperationalError as error:
                     # libpq selects a writable host on connect. Return to queue
-                    # selection after failover, never replay an interrupted SQL
+                    # selection after failover, never retry an interrupted SQL
                     # statement or hide errors on a working connection.
                     from asgiref.sync import sync_to_async
 

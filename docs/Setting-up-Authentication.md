@@ -307,26 +307,26 @@ For a SAML-only new user, use the same inactive-account approval flow shown abov
 
 | Mode | Authentication |
 | --- | --- |
-| `auto` | Uses the resolved mode: isolated subdomains on `.localhost`, otherwise safe single-domain replay. |
+| `auto` | Uses the resolved mode: isolated subdomains on `.localhost`, otherwise safe single-domain access. |
 | `safe-subdomains-fullreplay` | Login and every provider callback live on `admin.*`; session, CSRF, and temporary SAML cookies stay host-only there. |
 | `safe-onedomain-nojsreplay` | Login and callbacks use the configured server hostname; archived scripts remain disabled. |
 | `danger-onedomain-fullreplay` | Login works on the configured hostname, with that mode's existing shared-origin risks. |
 | `unsafe-onedomain-noadmin` | All login, account, callback, and admin routes remain forbidden. SSO does not bypass this mode. |
 
 In isolated mode, `api.*` still requires API credentials. Browser SSO does not
-make API requests authenticated. The only cookie shared with the public/replay
+make API requests authenticated. The only cookie shared with the public/snapshot
 hostname family is `archivebox_admin_logged_in=1`, a UI hint that grants no
 permission. Neither the admin session nor temporary provider state is shared
-with `web.*`, `snap-*.*`, or original-domain replay hosts such as
+with `web.*`, `snap-*.*`, or original-domain hosts such as
 `example.com.archivebox.example`. Login redirects may return to the explicitly
 configured ArchiveBox hostname family, but not arbitrary external destinations.
 
-Private replay retains its existing host-only, snapshot-scoped replay grants.
+Private snapshot access retains its existing host-only, snapshot-scoped snapshot grants.
 These are separate from the shared one-bit hint: they authorize reading the
 granted private snapshot, never administration or API access. They contain no
 admin, API, CSRF, or SSO credentials and are checked against the live server-side
-login session; local logout or password changes revoke their authority. Replay
-hosts may receive only the shared hint and their own scoped replay grant.
+login session; local logout or password changes revoke their authority. Snapshot
+hosts may receive only the shared hint and their own scoped snapshot grant.
 
 #### Registration, permissions, and linking
 
@@ -407,7 +407,7 @@ refresh tokens are not stored in the ArchiveBox database.
 | Symptom | Check |
 | --- | --- |
 | Provider is absent | Install the extra, enable allauth, configure its `SOCIALACCOUNT_PROVIDERS` entry, run migrations, and restart. |
-| Redirect URI or SAML destination mismatch | Register the exact admin-host URL, scheme, port, provider slug, and trailing slash. Do not send the ACS POST through a redirect from a replay host. |
+| Redirect URI or SAML destination mismatch | Register the exact admin-host URL, scheme, port, provider slug, and trailing slash. Do not send the ACS POST through a redirect from a snapshot host. |
 | OIDC third-party login failure | Check IdP/server logs, issuer reachability, copied client secret, callback, and PKCE. A masked password field is not the secret; use the provider's copy button. |
 | SAML signature error | Enable IdP assertion signing, use current IdP metadata/certificate, and keep host clocks synchronized. |
 | Account Inactive | An administrator must activate the new user when approval is enabled. |

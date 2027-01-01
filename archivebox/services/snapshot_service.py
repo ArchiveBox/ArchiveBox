@@ -501,7 +501,6 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
             has_results = first and snapshot.archiveresult_set.exists()
             if first and not has_results:
                 if snapshot.status in Snapshot.RUNNABLE_STATES:
-                    emit_event(snapshot, "BEFORE_QUEUE")
                     emit_event(snapshot, "BEFORE_CAPTURE")
                     # A plain refresh drops the joined owner and persona. Path
                     # resolution would then query Django from a file worker.

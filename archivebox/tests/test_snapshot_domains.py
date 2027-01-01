@@ -683,7 +683,7 @@ def test_domain_hierarchy_preserves_filters_sorting_and_actions(admin_client, ad
     (row,) = response.context["domains"]
     assert row["snapshot_count"] == 2
     # Selecting the parent must not widen a pre-existing exact-host filter.
-    from archivebox.core.exports import get_export_queryset
+    from archivebox.exports.queryset import get_export_queryset
 
     assert set(
         get_export_queryset(urlsplit(row["snapshot_url"]).query, user=admin_user, public_only=False).values_list("pk", flat=True),

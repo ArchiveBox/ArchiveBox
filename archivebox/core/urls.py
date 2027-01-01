@@ -19,9 +19,9 @@ from archivebox.core.views import (
     HomepageView,
     SnapshotView,
     SnapshotPathView,
-    SnapshotReplayView,
-    SnapshotReplayAuthView,
-    OriginalDomainReplayView,
+    SnapshotFileView,
+    SnapshotAuthView,
+    OriginalDomainView,
     PublicIndexView,
     AddView,
     WebAddView,
@@ -67,8 +67,8 @@ urlpatterns = [
     path("public.html", RedirectView.as_view(url="/public/"), name="public-index-html"),
     path("archive/", RedirectView.as_view(url="/")),
     path("archive/<path:path>", SnapshotView.as_view(), name="Snapshot"),
-    re_path(r"^snapshot\/(?P<snapshot_id>[0-9a-fA-F-]{8,36})(?:\/(?P<path>.*))?$", SnapshotReplayView.as_view(), name="snapshot-replay"),
-    re_path(r"^original\/(?P<domain>[^/]+)(?:\/(?P<path>.*))?$", OriginalDomainReplayView.as_view(), name="original-replay"),
+    re_path(r"^snapshot\/(?P<snapshot_id>[0-9a-fA-F-]{8,36})(?:\/(?P<path>.*))?$", SnapshotFileView.as_view(), name="snapshot-file"),
+    re_path(r"^original\/(?P<domain>[^/]+)(?:\/(?P<path>.*))?$", OriginalDomainView.as_view(), name="original-domain"),
     re_path(r"^web/(?P<url>(?!\d{4}(?:\d{2})?(?:\d{2})?(?:/|$)).+)$", WebAddView.as_view(), name="web-add"),
     re_path(
         r"^(?P<username>[^/]+)/(?P<date>\d{4}(?:\d{2})?(?:\d{2})?)/(?P<url>https?://.*)$",
@@ -87,7 +87,7 @@ urlpatterns = [
         name="snapshot-path-nodate",
     ),
     path("admin/core/snapshot/add/", RedirectView.as_view(url="/add/")),
-    path("admin/core/snapshot/replay-auth/", SnapshotReplayAuthView.as_view(), name="snapshot-replay-auth"),
+    path("admin/core/snapshot/auth/", SnapshotAuthView.as_view(), name="snapshot-auth"),
     path("add/", AddView.as_view(), name="add"),
     # Polling contract: read-only DB/cache, <100 ms, no archive/persona file I/O
     # or reconciliation. Keep this route on the shared live_progress_view.

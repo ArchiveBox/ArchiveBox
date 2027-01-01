@@ -57,7 +57,7 @@ def test_crawl_visibility_requires_ownership(role, member, library, admin_user):
     assert crawl.permissions == snapshot.permissions == ("public" if role == "owner" else "private")
 
 
-def test_member_library_and_replay_follow_live_grants(member, admin_user, library):
+def test_member_library_and_snapshot_follow_live_grants(member, admin_user, library):
     set_machine_config(PUBLIC_INDEX=False, PUBLIC_ADD_VIEW=False)
     own = capture(member, "https://docs.djangoproject.com/en/stable/topics/auth/")
     other = capture(admin_user, "https://www.python.org/community/")
@@ -71,7 +71,7 @@ def test_member_library_and_replay_follow_live_grants(member, admin_user, librar
         response = library.get("/public/", params)
         assert {row.pk for row in response.context["object_list"]} == {own.pk, public.pk}
         assert "private" in response["Cache-Control"]
-    auth = "/admin/core/snapshot/replay-auth/"
+    auth = "/admin/core/snapshot/auth/"
     assert library.get(auth, {"snapshot": own.id}).status_code == 302
     assert library.get(auth, {"snapshot": other.id}).status_code == 404
     own.shared_with.remove(member)
@@ -206,7 +206,7 @@ def test_public_library_has_no_management_routes(member, library):
     assert library.get("/public/organizations/").status_code == 404
     assert library.post("/public/organizations/", {"name": "history"}).status_code == 404
     for path in (f"/public/snapshot/{own.pk}/", f"/public/folder/{own.pk}/"):
-        # ArchiveBox's username/domain catch-all still resolves these paths as replay URLs.
+        # ArchiveBox's username/domain catch-all still resolves these paths as snapshot URLs.
         assert library.get(path).resolver_match.url_name == "snapshot-path-nodate"
         assert library.post(path, {"action": "delete"}).resolver_match.url_name == "snapshot-path-nodate"
     for path in ("change", "delete", "set-permissions"):
@@ -438,7 +438,7 @@ def test_restricted_keys_intersect_grants_and_ownership(member, admin_user):
 def test_sharing_changes_read_scope_without_transferring_ownership(member, library, admin_user, admin_client):
     own = capture(admin_user, "https://www.computerhistory.org/")
     endpoint = f"/admin/core/snapshot/{own.pk}/set-permissions/"
-    auth = "/admin/core/snapshot/replay-auth/"
+    auth = "/admin/core/snapshot/auth/"
 
     set_machine_config(EMAIL_HOST="")
     assert b"data-send-email" not in admin_client.get("/admin/core/snapshot/", HTTP_HOST=ADMIN_TEST_HOST).content
@@ -621,8 +621,8 @@ def test_tag_assignment_follows_snapshot_access(member, library, client, admin_u
         assert (b"bookclub" in b"".join(export.streaming_content)) == published
     redirect = client.get(f"/snapshot/{own.pk}/", HTTP_HOST=ADMIN_TEST_HOST)
     assert redirect.status_code == 302
-    replay = client.get(redirect.url, HTTP_HOST=WEB_TEST_HOST)
-    assert replay.status_code == 200 and b"bookclub" in replay.content
+    snapshot_response = client.get(redirect.url, HTTP_HOST=WEB_TEST_HOST)
+    assert snapshot_response.status_code == 200 and b"bookclub" in snapshot_response.content
 
 
 def test_member_folder_visibility_and_metadata(member, admin_user, library, client):
@@ -783,7 +783,7 @@ def test_folder_grants_stay_in_the_snapshot_query(member, admin_user):
     assert not can_read_private_snapshot(member, article)
 
 
-def test_shared_snapshot_graph_uses_only_its_replay_grant(member, library, admin_user):
+def test_shared_snapshot_graph_uses_only_its_snapshot_grant(member, library, admin_user):
     from urllib.parse import urlsplit
 
     from archivebox.core.routes_util import build_snapshot_url
@@ -813,22 +813,22 @@ def test_shared_snapshot_graph_uses_only_its_replay_grant(member, library, admin
     route = urlsplit(build_snapshot_url(str(snapshot.pk), f"_card/{result.pk}"))
     card = route.path + "?card=networkgraph"
     preview = "/parse_dom_outlinks/urls.jsonl?card=networkgraph&preview=1"
-    replay = Client(HTTP_HOST=route.netloc)
+    snapshot_client = Client(HTTP_HOST=route.netloc)
     for path in (route.path, card, preview):
-        assert replay.get(path).status_code == 302
-    auth = library.get("/admin/core/snapshot/replay-auth/", {"snapshot": snapshot.pk, "next": route.path})
+        assert snapshot_client.get(path).status_code == 302
+    auth = library.get("/admin/core/snapshot/auth/", {"snapshot": snapshot.pk, "next": route.path})
     assert auth.status_code == 302
     target = urlsplit(auth["Location"])
-    assert replay.get(f"{target.path}?{target.query}", HTTP_HOST=target.netloc).status_code == 302
+    assert snapshot_client.get(f"{target.path}?{target.query}", HTTP_HOST=target.netloc).status_code == 302
     for path in (route.path, card, preview):
-        response = replay.get(path)
+        response = snapshot_client.get(path)
         assert response.status_code == 200
         assert b"pypi.org" not in response.content
     assert b"networkGraph(" in response.content
-    assert b"docs.python.org" in b"".join(streaming_content(replay.get("/parse_dom_outlinks/urls.jsonl")))
+    assert b"docs.python.org" in b"".join(streaming_content(snapshot_client.get("/parse_dom_outlinks/urls.jsonl")))
     snapshot.shared_with.remove(member)
     for path in (route.path, card, preview):
-        assert replay.get(path).status_code == 302
+        assert snapshot_client.get(path).status_code == 302
 
 
 def test_shared_paper_uses_snapshot_scope_for_collection_and_pdf_metadata(member, library, admin_user):

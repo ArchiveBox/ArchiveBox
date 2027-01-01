@@ -29,9 +29,8 @@ from archivebox.config.django import setup_django
 from archivebox.core.card_cache import CardCache, capture_card
 from archivebox.core.health import HealthCheckView, is_liveness_request
 from archivebox.core.installed_static_assets import REQUEST_CONFIG_MACHINE
-from archivebox.core.replay_admission import DEFER_BUFFERED_RESPONSE, MAX_DEFERRED_RESPONSE_BYTES, ReplayAdmission
-from archivebox.core.replay_timing import ReplayPhaseObserver
-from archivebox.workers.request_activity import request_stats
+from archivebox.core.http_admission import DEFER_BUFFERED_RESPONSE, MAX_DEFERRED_RESPONSE_BYTES, HTTPAdmission
+from archivebox.core.snapshot_timing import SnapshotTiming
 from archivebox.plugins.discovery import wrap_plugin_asgi
 
 setup_django(check_db=True)
@@ -39,7 +38,7 @@ setup_django(check_db=True)
 
 class ArchiveBoxASGIHandler(ASGIHandler):
     async def send_response(self, response, send):
-        # Include health and replay responses so operators can identify the
+        # Include health and snapshot responses so operators can identify the
         # serving node in the browser even when requests use one public host.
         node = os.environ.get("ARCHIVEBOX_MACHINE_ID", "").strip()
         if node and node.isascii() and node.isprintable():
@@ -144,7 +143,6 @@ class ArchiveBoxASGIHandler(ASGIHandler):
         if request is not None:
             if REQUEST_CONFIG_MACHINE in scope:
                 setattr(request, "_archivebox_config_machine", scope[REQUEST_CONFIG_MACHINE])
-            request_stats.bind(request)
             return request, None
         assert error is not None
         return None, error
@@ -153,11 +151,10 @@ class ArchiveBoxASGIHandler(ASGIHandler):
 card_handler = BaseHandler()
 card_handler.load_middleware()
 django_handler = ArchiveBoxASGIHandler()
-django_application = ReplayPhaseObserver(CardCache(django_handler))
+django_application = SnapshotTiming(CardCache(django_handler))
 liveness_response = convert_exception_to_response(SecurityMiddleware(HealthCheckView.as_view()))
 
 
-@request_stats.observe
 async def django_request(scope, receive, send):
     if is_liveness_request(scope):
         # Keep transport tracing and the existing security response headers,
@@ -186,4 +183,4 @@ async def django_request(scope, receive, send):
     return await django_application(scope, receive, send)
 
 
-application = ReplayAdmission(wrap_plugin_asgi(django_request, settings.CONFIG.model_dump(mode="json")))
+application = HTTPAdmission(wrap_plugin_asgi(django_request, settings.CONFIG.model_dump(mode="json")))

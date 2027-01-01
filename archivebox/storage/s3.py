@@ -543,7 +543,7 @@ class ArchiveS3Storage(S3Storage):
 
     def open_range(self, name, start, stop):
         def fetch(key):
-            # Range reads run on the replay thread pool. As with full reads,
+            # Range reads run on the snapshot thread pool. As with full reads,
             # share the client so each thread doesn't retain a boto3 resource
             # and its own connection pool for the lifetime of the web worker.
             return self.transfer_client.get_object(

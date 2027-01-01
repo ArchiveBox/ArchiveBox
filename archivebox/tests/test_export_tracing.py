@@ -27,7 +27,7 @@ def test_export_subprocess_continues_request_trace(initialized_archive, httpserv
         timeout=120,
     )
     token = create_admin_and_token(initialized_archive)
-    fixture = Path(__file__).parent / "fixtures/original-domain-replay/front.html.gz"
+    fixture = Path(__file__).parent / "fixtures/original-domain/front.html.gz"
     run_archivebox_cmd(
         [
             "manage",

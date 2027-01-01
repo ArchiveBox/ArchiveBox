@@ -1,4 +1,4 @@
-# Responsive-image replay regression
+# Responsive-image snapshot regression
 
 `google-drive.wacz` contains two unmodified, gzip-compressed WARC response
 records from a real ArchiveWeb.page capture on 2026-10-04:
@@ -10,4 +10,4 @@ The public folder's HTML declares both 1x and 2x logo URLs, but the recording
 only contains the 1x image. These records were copied byte-for-byte from the
 capture's `archive/data.warc.gz` using its CDX offsets; the subset CDX offsets and datapackage hashes were recomputed. No HTTP
 responses were synthesized or edited. Other resources were omitted to keep the fixture small.
-The test replays this actual archive at DPR 1 and 2, entirely from local storage.
+The test opens this archive at DPR 1 and 2, entirely from local storage.

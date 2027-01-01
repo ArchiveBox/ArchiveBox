@@ -91,9 +91,9 @@ def importer_catalog(request):
 def list_sources(request, format: str | None = None):
     sources = ImporterSource.objects.select_related("created_by", "persona", "folder")
     if format:
-        from archivebox.core.exports import model_export_response
+        from archivebox.exports.views import model_export_response
 
-        return model_export_response(request, (source.to_json() for source in sources.iterator(chunk_size=32)), format, name="importers")
+        return model_export_response(request, sources, format, name="importers")
     return [source.to_json() for source in sources]
 
 
@@ -150,9 +150,9 @@ def list_runs(request, source_id: UUID | None = None, limit: int = 100, offset: 
         runs = runs.filter(source_id=source_id)
     runs = runs[offset : offset + limit]
     if format:
-        from archivebox.core.exports import model_export_response
+        from archivebox.exports.views import model_export_response
 
-        return model_export_response(request, (run.to_json() for run in runs.iterator(chunk_size=32)), format, name="importer-runs")
+        return model_export_response(request, runs, format, name="importer-runs")
     return [run.to_json() for run in runs]
 
 

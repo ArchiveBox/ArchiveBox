@@ -235,7 +235,7 @@ function setupSnapshotPermissionsQuickEdit() {
         positionMenu()
     }
     function restoreDraft(menu, edits) {
-        // A parent save can add or remove inherited rows. Replay only the
+        // A parent save can add or remove inherited rows. Snapshot only the
         // child's unsaved choices that are still available under the new grants.
         function select(control, value) {
             if (!control?.querySelector('option[value="' + value + '"]')) return

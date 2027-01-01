@@ -14,14 +14,14 @@ document.querySelector('body').addEventListener('error', function (e) {
 window.TIME_ZONE = document.body.dataset.timeZone
 
 // List rows and snapshot inlines show the shorthand. Fetch the recorded
-// environment only for the result whose replay command was requested.
+// environment only for the result whose abx-dl command was requested.
 document.addEventListener('click', async (event) => {
     const button = event.target.closest('button[data-command-url]')
     if (!button) return
     const command = fetch(button.dataset.commandUrl, {redirect: 'error'}).then(async response => {
         if (!response.ok) throw new Error(response.statusText)
         const {command} = await response.json()
-        // Only inline replay previews have a shorthand next to the button.
+        // Only inline command previews have a shorthand next to the button.
         const preview = button.nextElementSibling
         if (preview?.matches('code')) preview.title = command
         return command

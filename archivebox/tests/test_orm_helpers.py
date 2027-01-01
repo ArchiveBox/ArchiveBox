@@ -76,8 +76,8 @@ def use_archivebox_db(path: str | Path = ".") -> Generator[None]:
         getattr(connections, "_connections").default = original_connection
 
 
-def public_replay_snapshot(capture):
-    """Replay the real local article and plugin outputs on a public snapshot."""
+def public_snapshot(capture):
+    """Open the real local article and plugin outputs on a public snapshot."""
     from archivebox.core.models import ArchiveResult, Snapshot
 
     # Loopback URLs are always private. Keep the original capture intact and

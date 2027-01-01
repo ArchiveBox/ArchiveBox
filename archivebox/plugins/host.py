@@ -16,7 +16,7 @@ def _read_remote_output(path: Path, stop: int) -> bytes:
 
     from botocore.exceptions import ClientError
 
-    from archivebox.storage.replay import RemoteFileReader
+    from archivebox.storage.files import RemoteFileReader
 
     reader = RemoteFileReader(path)
     reader.stop = stop
@@ -700,7 +700,7 @@ class ArchiveBoxHost:
                     data = source.read_bytes()
             except FileNotFoundError:
                 # Remote collections can retain only a manifest locally. Read
-                # the indexed icon directly, since replay reserves /favicon.ico
+                # the indexed icon directly, since snapshot reserves /favicon.ico
                 # for ArchiveBox on older snapshot subdomains.
                 storage = archive_storage()
                 if storage.remote is None:
@@ -726,7 +726,7 @@ class ArchiveBoxHost:
 
         icons = {}
         # Only the full collection administrator can reuse a global list of
-        # replay URLs. Other viewers may still request a specific visible icon.
+        # snapshot URLs. Other viewers may still request a specific visible icon.
         fallbacks = fallbacks and request.user.is_active and request.user.is_staff and request.user.is_superuser
         # A viewer with a specific capture can use its own icon first.
         preferred = {str(snapshot): domain for domain, snapshot in (preferred or {}).items() if domain in domains[:30]}
@@ -744,7 +744,7 @@ class ArchiveBoxHost:
             # Single-icon viewers can use the same lazy URL as list rows.
             # Graph requests explicit alternatives for invisible or stale icons.
             if not fallbacks:
-                # Replay candidates can include captures outside this viewer's scope.
+                # Snapshot candidates can include captures outside this viewer's scope.
                 if url := domain_favicon_url(f"https://{domain}"):
                     icons[domain] = [url]
                 continue
@@ -857,6 +857,9 @@ class ArchiveBoxHost:
         query = ArchiveResult.objects.filter(recent | deadline, process_id__isnull=False).order_by().values_list(*fields)
         # The background reader runs outside Django's request lifecycle. Close
         # its own connection after materializing the batch, never the UI's.
+        query = query.annotate(
+            total=Count("id", filter=recent), first=Min("start_ts", filter=recent), until=Max("retry_at", filter=deadline)
+        )
         try:
             # A background sample can outlive the scheduling pass that requested
             # it. Give the aggregate query its own operation in the reader thread.
@@ -865,13 +868,7 @@ class ArchiveBoxHost:
                 normalize_runtime_config(settings.CONFIG),
                 attributes=current_process_attributes(),
             ):
-                rows = list(
-                    query.annotate(
-                        total=Count("id", filter=recent),
-                        first=Min("start_ts", filter=recent),
-                        until=Max("retry_at", filter=deadline),
-                    ),
-                )
+                rows = list(query)
         except DatabaseError:
             if persona_setting:
                 raise
@@ -879,40 +876,24 @@ class ArchiveBoxHost:
         finally:
             if not persona_setting:
                 connections.close_all()
-        return [
-            (
-                ip,
-                domain_label_from_key(key),
-                count,
-                first.timestamp() if first else now.timestamp(),
-                until.timestamp() if until else 0,
-                *persona,
-                domain_authority_from_key(key) if until else None,
-            )
-            for ip, key, *persona, count, first, until in rows
-            if key
-        ]
+        results = []
+        for ip, key, *persona, count, first, until in rows:
+            if key:
+                deadline = until.timestamp() if until else 0
+                authority = domain_authority_from_key(key) if until else None
+                results.append((ip, domain_label_from_key(key), count, (first or now).timestamp(), deadline, *persona, authority))
+        return results
 
-    def process_records(self, request, *, limit=128):
-        """Only sample PIDs owned by hooks running on this machine."""
+    def process_records(self, request):
+        """Count running local hooks by interface without reading their logs."""
+        from django.db.models import Count
         from archivebox.machine.models import Machine, Process
 
         require_superuser(request)
-        machine = Machine.current_readonly()
-        if not machine:
-            return []
-        rows = Process.objects.filter(machine=machine, status="running", process_type=Process.TypeChoices.HOOK)
-        return list(
-            rows.order_by().values_list(
-                "pid",
-                "started_at",
-                "archiveresult__plugin",
-                "archiveresult__snapshot__crawl_id",
-                "iface__iface",
-                "iface__ip_local",
-                "iface__ip_public",
-            )[: min(max(1, limit), 128)]
-        )
+        if not (machine := Machine.current_readonly()):
+            return {}
+        hooks = Process.objects.filter(machine=machine, status="running", process_type=Process.TypeChoices.HOOK)
+        return dict(hooks.order_by().values_list("iface__iface").annotate(Count("pk")))
 
     @staticmethod
     def _snapshot_output_dirs(snapshot_ids):
@@ -934,123 +915,62 @@ class ArchiveBoxHost:
             )
         }
 
-    def archive_result_sizes(self, request, since, *, plugins=False, plugin=None):
-        """Group output and hook time before looking up snapshot or process metadata."""
+    def archive_result_sizes(self, request, since, source, plugin=""):
+        """Group before reading labels so a snapshot's URL never repeats for each hook."""
         from itertools import batched
-        from django.db.models import CharField, Count, F, Min, Q, Sum
+        from django.db.models import CharField, Count, Min, Q, Sum
         from django.db.models.functions import Cast, Substr, TruncMinute
-        from archivebox.core.domain_grouping import domain_label_from_key
+        from archivebox.core.domain_grouping import domain_label_from_key, group_host
         from archivebox.core.models import ArchiveResult, Snapshot
-        from archivebox.crawls.models import Crawl
-        from archivebox.machine.models import Process
-
-        require_superuser(request)
-        # Retained files still count after process cleanup. Skipped hooks with
-        # neither a process nor files contribute nothing to any total.
-        results = ArchiveResult.objects.filter(Q(output_size__gt=0) | Q(process_id__isnull=False)).order_by()
-        if since:
-            results = results.filter(start_ts__gt=since)
-        if plugin:
-            # Only the selected plugin needs links to individual snapshots.
-            ids = results.filter(plugin=plugin).values_list("snapshot_id", flat=True).distinct()[:20]
-            return {str(pk): url for pk, url in Snapshot.objects.filter(pk__in=ids).order_by().values_list("pk", Substr("url", 1, 256))}
-        disk = Sum("output_size")
-        elapsed = Sum(F("end_ts") - F("start_ts"), filter=~Q(hook_name__contains=".bg.") & Q(end_ts__gt=F("start_ts")))
-        if plugins:
-            return {
-                name: dict(disk=size or 0, time=duration.total_seconds() if duration else 0, snapshots=count)
-                for name, size, duration, count in results.values_list("plugin").annotate(
-                    disk, elapsed=elapsed, count=Count("snapshot_id", distinct=True)
-                )
-            }
-
-        # Hooks for one snapshot usually share a worker. Resolve one public
-        # IP per snapshot-minute instead of joining every result to its log.
-        rows = list(
-            results.values_list("snapshot_id", TruncMinute("start_ts")).annotate(
-                disk,
-                elapsed=elapsed,
-                hits=Count("process_id", filter=Q(start_ts__isnull=False)),
-                pid=Min(Cast("process_id", CharField())),
-            )
-        )
-        ids = {row[0] for row in rows}
-        pids = {UUID(row[-1]) for row in rows if row[-1]}
-        # Bound SQL parameters even for All time on SQLite.
-        meta = {
-            pk: (str(crawl), url, domain_label_from_key(domain))
-            for batch in batched(ids, 8000)
-            for pk, crawl, url, domain in Snapshot.objects.filter(pk__in=batch)
-            .order_by()
-            .values_list("pk", "crawl_id", Substr("url", 1, 256), "reversed_domain")
-        }
-        ips = {
-            pk: ip
-            for batch in batched(pids, 8000)
-            for pk, ip in Process.objects.filter(pk__in=batch).order_by().values_list("pk", "iface__ip_public")
-        }
-        labels = {
-            str(pk): (label, (urls or "").partition("\n")[0])
-            for batch in batched({v[0] for v in meta.values()}, 8000)
-            for pk, label, urls in Crawl.objects.filter(pk__in=batch)
-            .order_by()
-            .values_list("pk", Substr("label", 1, 256), Substr("urls", 1, 256))
-        }
-        return labels, (
-            (
-                str(pk),
-                *meta[pk],
-                minute.timestamp() if minute else 0,
-                size or 0,
-                duration.total_seconds() if duration else 0,
-                hits,
-                ips.get(UUID(pid)) if pid else None,
-            )
-            for pk, minute, size, duration, hits, pid in rows
-            if pk in meta
-        )
-
-    def completed_downloads(self, request, since):
-        """Reuse parsed downloads across overlapping ranges without caching logs."""
-        from collections import Counter
-        from itertools import batched, groupby
-        from django.core.cache import caches
-        from django.utils import timezone
-        from django.db.models.functions import Right
-        from archivebox.core.domain_grouping import domain_suffixes
-        from archivebox.core.models import ArchiveResult
         from archivebox.machine.models import Process
         from archivebox.plugins.discovery import plugin_modules
 
         require_superuser(request)
-        reporters = plugin_modules("downloads")
-        results = ArchiveResult.objects.filter(plugin__in=reporters, process_id__isnull=False, start_ts__isnull=False)
+        results = ArchiveResult.objects.order_by()
         if since:
-            # Keep the oldest day's cache key stable as a long range moves.
-            start = since.replace(hour=0, minute=0, second=0, microsecond=0) if (timezone.now() - since).days > 1 else since
-            results = results.filter(start_ts__gte=start)
-        rows = results.order_by("start_ts", "pk").values_list("start_ts", "snapshot__crawl_id", "plugin", "process_id")
-        suffixes = domain_suffixes()
-        # Cache by day and process span so extending a range reuses the
-        # completed days. Read only missing days' logs in bounded batches.
-        for day, group in groupby(rows.iterator(), key=lambda row: row[0].date()):
-            jobs = {pid: (start.timestamp(), str(crawl), plugin) for start, crawl, plugin, pid in group}
-            key = f"downloads:{day}:{next(iter(jobs))}:{next(reversed(jobs))}:{len(jobs)}"
-            totals = caches["progress"].get(key)
-            if totals is None:
-                totals = Counter()
-                for batch in batched(jobs, 512):
-                    logs = Process.objects.filter(pk__in=batch).order_by().values_list("pk", "status", Right("stderr", 65536))
-                    for pid, status, log in logs:
-                        if status != Process.StatusChoices.EXITED:
-                            continue
-                        stamp, crawl, plugin = jobs[pid]
-                        for name, size in reporters[plugin].completed_downloads(log):
-                            domain = suffixes(name, include_psl_private_domains=False).top_domain_under_public_suffix or name
-                            totals[stamp, crawl, plugin, domain] += size
-                caches["progress"].set(key, totals, 86400 if day < timezone.now().date() else 30)
-            cutoff = since.timestamp() if since else float("-inf")
-            yield from (item for item in totals.items() if item[0][0] > cutoff)
+            results = results.filter(start_ts__gt=since)
+        if source == "transfers":
+            # The hook has already summed completed responses by hostname.
+            # Restrict JSON lookups to reporting hooks, including retained
+            # results whose process and original logs have been deleted.
+            reports = results.filter(plugin__in=plugin_modules("downloads"), output_json__has_key="downloads")
+            fields = ("start_ts", "snapshot__crawl_id", "snapshot__crawl__label", "snapshot_id", Substr("snapshot__url", 1, 256))
+            rows = reports.values_list(*fields, "plugin", "output_json__downloads")
+            for start, crawl, label, pk, url, name, amounts in rows:
+                if isinstance(amounts, dict):
+                    stamp = start.timestamp() if start else 0
+                    for host, size in amounts.items():
+                        if isinstance(size, int) and size >= 0 and host:
+                            yield stamp, str(crawl), label, str(pk), url, name, group_host(host)[0], size
+            return
+
+        results = results.filter(Q(output_size__gt=0) | Q(process_id__isnull=False))
+        if plugin:
+            ids = results.filter(plugin=plugin).values("snapshot_id").distinct()[:20]
+            yield from Snapshot.objects.filter(pk__in=ids).order_by().values_list(Cast("pk", CharField()), Substr("url", 1, 256))
+            return
+        if source == "plugins":
+            yield from results.values_list("plugin").annotate(Sum("output_size"), snaps=Count("snapshot_id", distinct=True))
+            return
+
+        # Resolve a representative IP per snapshot-minute instead of
+        # joining millions of results to their processes. Batching bounds
+        # SQLite parameters. Evaluate the grouped query normally because a
+        # server cursor biases PostgreSQL toward expensive index walks.
+        groups = results.values_list("snapshot_id", TruncMinute("start_ts")).annotate(
+            Sum("output_size"),
+            hits=Count("process_id", filter=Q(start_ts__isnull=False)),
+            pid=Min(Cast("process_id", CharField())),
+        )
+        for rows in batched(groups, 8000):
+            pids = [UUID(pid) for *_, pid in rows if pid]
+            ips = dict(Process.objects.filter(pk__in=pids).order_by().values_list("pk", "iface__ip_public"))
+            snapshots = Snapshot.objects.filter(pk__in={r[0] for r in rows}).order_by()
+            fields = ("pk", "crawl_id", "reversed_domain", Substr("url", 1, 256), "crawl__label")
+            meta = {pk: (str(c), domain_label_from_key(d), url, label) for pk, c, d, url, label in snapshots.values_list(*fields)}
+            for pk, minute, size, hits, pid in rows:
+                if pk in meta:
+                    yield str(pk), *meta[pk], minute.timestamp() if minute else 0, size, hits, ips.get(UUID(pid)) if pid else None
 
     def storage_domain(self, request):
         from archivebox.storage.transfers import storage_domain

@@ -1,0 +1,13 @@
+{% partialdef folders %}
+<li><a href="{% url 'admin:core_folder_export' 'csv' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">CSV</a></li>
+<li><a href="{% url 'admin:core_folder_export' 'jsonl' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">JSONL</a></li>
+{% endpartialdef %}
+
+{% partialdef importers %}
+<p class="actions"><a href="{% url 'importers:export' 'csv' %}">CSV</a><a href="{% url 'importers:export' 'jsonl' %}">JSONL</a></p>
+{% endpartialdef %}
+
+{% partialdef history %}
+<a href="{% url 'importers:export-runs' source_id 'csv' %}">History CSV</a>
+<a href="{% url 'importers:export-runs' source_id 'jsonl' %}">History JSONL</a>
+{% endpartialdef %}

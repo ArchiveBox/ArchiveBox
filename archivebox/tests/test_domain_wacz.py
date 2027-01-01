@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from archivebox.domains.wacz import write_site_wacz
+from archivebox.exports.wacz import write_site_wacz
 
 
-def test_site_wacz_preserves_recordings_and_replay_offsets(tmp_path):
+def test_site_wacz_preserves_recordings_and_snapshot_offsets(tmp_path):
     fixtures = Path(__file__).parent / "fixtures"
     sources = [fixtures / "memento/iframetest.wacz", fixtures / "responsive-images/google-drive.wacz"]
     before = [path.read_bytes() for path in sources]
@@ -116,7 +116,7 @@ def test_capped_site_wacz_start_url_belongs_to_this_part(tmp_path, crawl):
     from warcio.warcwriter import WARCWriter
 
     from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.domains.exports import write_wacz_site
+    from archivebox.exports.snapshot_exports import write_wacz_site
 
     urls = ("https://fixture.test/articles/" + "résumé-" * 110, "https://fixture.test/")
     paths = []

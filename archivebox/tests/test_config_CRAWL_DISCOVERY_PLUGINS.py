@@ -54,7 +54,7 @@ def test_cli_extract_limits_discovery_without_disabling_parsers(initialized_arch
         parent = Snapshot.objects.get(id=parent_id)
         source_dir = parent.output_dir
         crawl_id = parent.crawl_id
-    # Replay saved page and attached-document text through the real hooks. The
+    # Snapshot saved page and attached-document text through the real hooks. The
     # PDF citation is content worth preserving, but is not a homepage anchor.
     page = source_dir / "dom/output.html"
     page.parent.mkdir(parents=True, exist_ok=True)

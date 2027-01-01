@@ -42,7 +42,7 @@ def test_saved_output_path_resolution(snapshot, requested, files, expected):
     assert result.output_file_path(requested) == expected
 
 
-def test_replay_resolves_manifest_paths_without_constructing_path_objects(snapshot, client):
+def test_snapshot_resolves_manifest_paths_without_constructing_path_objects(snapshot, client):
     snapshot.config = {"PERMISSIONS": "public"}
     snapshot.save(update_fields=["config"])
     save_output(snapshot, "readability")
@@ -63,7 +63,7 @@ def test_replay_resolves_manifest_paths_without_constructing_path_objects(snapsh
 
 
 @pytest.mark.parametrize(("explicit_primary", "preview"), [(False, False), (True, False), (True, True)])
-def test_replay_reuses_normalized_large_manifest(snapshot, client, django_assert_num_queries, explicit_primary, preview):
+def test_snapshot_reuses_normalized_large_manifest(snapshot, client, django_assert_num_queries, explicit_primary, preview):
     snapshot.config = {"PERMISSIONS": "public"}
     snapshot.save(update_fields=["config"])
     output = snapshot.output_dir / "wget/assets/page.css"
@@ -95,7 +95,7 @@ def test_replay_reuses_normalized_large_manifest(snapshot, client, django_assert
         for (caller_source, _caller_line, caller), calls in values[4].items()
         if caller == "from_files" and caller_source.endswith("output_files.py")
     )
-    assert normalized_files == 0, "Replay should not validate every stored file again to serve one asset"
+    assert normalized_files == 0, "Snapshot should not validate every stored file again to serve one asset"
     from archivebox.core.views import _resolve_archiveresult_relpath
 
     path, result, _fallbacks = _resolve_archiveresult_relpath(snapshot, "wget/assets/page.css", include_all_files=preview)
@@ -105,12 +105,12 @@ def test_replay_reuses_normalized_large_manifest(snapshot, client, django_assert
         if explicit_primary and not preview:
             assert result.output_file_map() == {"index.html": files["index.html"], "assets/page.css": files["assets/page.css"]}
             assert "output_files" in result.get_deferred_fields()
-            assert len(result._replay_primary_files) < 256
+            assert len(result._primary_output_files) < 256
         else:
             assert result.output_file_map() == files
 
 
-def test_replay_reuses_fallback_across_assets_until_manifest_changes(snapshot, client):
+def test_snapshot_reuses_fallback_across_assets_until_manifest_changes(snapshot, client):
     from django.utils import timezone
 
     snapshot.config = {"PERMISSIONS": "public"}
@@ -152,7 +152,7 @@ def test_replay_reuses_fallback_across_assets_until_manifest_changes(snapshot, c
 
 @pytest.mark.parametrize("manifest_kind", ["mapping", "paths", "records", "json", "null", "scalar"])
 @pytest.mark.parametrize("filename", ["style.css", "123", 'space & café ".css', "nested/style.css"])
-def test_replay_projection_preserves_legacy_manifest_paths(snapshot, client, manifest_kind, filename):
+def test_snapshot_projection_preserves_legacy_manifest_paths(snapshot, client, manifest_kind, filename):
     snapshot.config = {"PERMISSIONS": "public"}
     snapshot.save(update_fields=["config"])
     output = snapshot.output_dir / "wget" / filename
@@ -182,7 +182,7 @@ def test_replay_projection_preserves_legacy_manifest_paths(snapshot, client, man
 
 
 @pytest.mark.parametrize("root_relative", [False, True])
-def test_replay_projection_preserves_replacement_primary_and_root_precedence(snapshot, client, root_relative):
+def test_snapshot_projection_preserves_replacement_primary_and_root_precedence(snapshot, client, root_relative):
     from django.utils import timezone
 
     snapshot.config = {"PERMISSIONS": "public"}

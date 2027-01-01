@@ -30,11 +30,7 @@
 <div class="field"><label for="object-type">Object type</label><select id="object-type"></select></div>
 <fieldset class="event-fieldset"><legend>Event</legend><div id="event-timeline" class="event-timeline"></div></fieldset>
 <div class="event-arguments">
-<div id="match-fields" hidden>
-<div class="field" id="snapshot-search"><label for="match-query">Snapshot search</label>{% search_field "" "rule_query" "match-query" placeholder="status:sealed tags:research" %}</div>
-<div class="field" id="result-search" hidden><label for="result-query">ArchiveResult search</label>
-{% include "django_abx_search/field.html" with assets_in_head=True operators=result_operators lookups=result_lookups field_id="result-query" name="result_query" value="" label="ArchiveResult search" placeholder="status:succeeded output_size__gt:1MB" only %}</div>
-</div>
+<div class="field" id="match-fields" hidden><label for="match-query">Snapshot search</label>{% search_field "" "rule_query" "match-query" placeholder="status:sealed tags:research" %}</div>
 <div class="field" id="scope-field"><label for="scope" id="scope-label">Folder</label><div class="scope-line"><div id="scope-control"></div><button class="icon-btn scope-open" id="open-scope" title="Open folder" aria-label="Open folder"><svg class="icon"><use href="#external"/></svg></button></div></div>
 </div>
 <div class="divider"></div><div id="local-fields"><div class="section-head" style="margin-top:0"><h3>Actions <span class="count" id="action-count">0</span></h3><span class="small muted">Run in order</span></div><div id="actions"></div><select id="add-action" class="add-action" aria-label="Add action"><option value="">＋ Add action…</option></select><div class="execution-options"><label class="execution"><input type="checkbox" id="stop-on-failure">Stop the actions in this rule if any step fails</label><label class="execution"><input type="checkbox" id="stop">Stop processing other rules if this one fails</label><label class="execution" id="keep-last-response-option" hidden><input type="checkbox" id="keep-last-response">Keep last response</label></div></div>

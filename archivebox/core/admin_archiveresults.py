@@ -54,7 +54,7 @@ def build_abx_dl_display_command(result: ArchiveResult) -> str:
     return shlex.join(cmd)
 
 
-def build_abx_dl_replay_command(result: ArchiveResult, config=None) -> str:
+def build_abx_dl_command(result: ArchiveResult, config=None) -> str:
     display_command = build_abx_dl_display_command(result)
     process = result.process
     env_items = env_to_shell_exports(process.env if process else {})
@@ -181,7 +181,7 @@ def render_archiveresults_list(archiveresults_qs, config=None, can_delete=False)
 
         display_cmd = build_abx_dl_display_command(result)
         cmd_str_escaped = html.escape(display_cmd)
-        command_url = html.escape(reverse("admin:core_archiveresult_replay_command", args=[result.pk]), quote=True)
+        command_url = html.escape(reverse("admin:core_archiveresult_command", args=[result.pk]), quote=True)
 
         # Build output link - use embed_path() which checks output_files first
         embed_path = result.embed_path()
@@ -506,9 +506,9 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
     def get_urls(self):
         return [
             path(
-                "<hexuuid:object_id>/replay-command/",
-                self.admin_site.admin_view(self.replay_command),
-                name="core_archiveresult_replay_command",
+                "<hexuuid:object_id>/abx-dl-command/",
+                self.admin_site.admin_view(self.abx_dl_command),
+                name="core_archiveresult_command",
             ),
             *super().get_urls(),
         ]
@@ -534,8 +534,8 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             visible.append((title, fields))
         return tuple(visible)
 
-    def replay_command(self, request, object_id):
-        # Replaying includes the machine's recorded environment. A grant
+    def abx_dl_command(self, request, object_id):
+        # The abx-dl command includes the machine's recorded environment. A grant
         # to the result itself covers its output, not host configuration.
         require_superuser(request)
         # Only Copy needs the recorded environment. Loading it while rendering
@@ -559,7 +559,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
         )
         if not self.has_view_or_change_permission(request, result):
             raise PermissionDenied
-        return JsonResponse({"command": build_abx_dl_replay_command(result, config=request.archivebox_config)})
+        return JsonResponse({"command": build_abx_dl_command(result, config=request.archivebox_config)})
 
     def get_changelist(self, request, **kwargs):
         return ArchiveResultChangeList
@@ -632,9 +632,9 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
             "files_url": self.get_output_files_url(result, request=request),
             "output_url": self.get_output_view_url(result, request=request),
             "isolated_frames": request.archivebox_config.USES_SUBDOMAIN_ROUTING,
-            # Anonymous single-host frames cannot complete a private replay
+            # Anonymous single-host frames cannot complete a private snapshot
             # handoff. Leave the authenticated top-level links available.
-            "public_replay": get_snapshot_permissions(snapshot) != PERMISSIONS_PRIVATE,
+            "public_snapshot": get_snapshot_permissions(snapshot) != PERMISSIONS_PRIVATE,
         }
 
     def get_admin_toolbar_actions(self, request, obj):
@@ -977,7 +977,7 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
                 </code>
             </div>
             """,
-            reverse("admin:core_archiveresult_replay_command", args=[result.pk]),
+            reverse("admin:core_archiveresult_command", args=[result.pk]),
             display_cmd,
             display_cmd,
         )

@@ -467,7 +467,7 @@ def _result_status_counts(rows) -> dict[str, int]:
 def live_progress_view(request, *, authorized_snapshot=None):
     """Read-only live progress; keep the server-side request below 100 ms.
 
-    Every caller, including snapshot replay, must use bounded DB reads and
+    Every caller, including snapshot requests, must use bounded DB reads and
     cached metadata only. Never walk, stat, open, or reconcile archive/persona
     files here, probe Supervisor, or perform network/subprocess work. Captures
     publish their state to the DB; file existence and freshness belong to the
@@ -528,7 +528,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             url = str(url or "")
             return url if len(url) <= 96 else f"{url[:93]}..."
 
-        # A single snapshot can be open on either the admin or replay host.
+        # A single snapshot can be open on either the admin or snapshot host.
         # Keep admin previews same-origin for first-paint detection and the
         # worker's thumbnail route while the original is still uploading.
         admin_previews = is_admin and host_matches(request.get_host(), get_admin_host(request=request, config=request_config))
@@ -1370,7 +1370,7 @@ def live_progress_view(request, *, authorized_snapshot=None):
             crawl_label = (first_url or crawl_id)[:60]
             if not is_admin:
                 # WHY: non-admins only reach this through one public/unlisted
-                # snapshot (or its replay cookie on hostile snap-* JS). Its crawl
+                # snapshot (or its snapshot cookie on hostile snap-* JS). Its crawl
                 # may be private: seed URLs, tags, and persona identity stay admin-only.
                 crawl_label = str(scoped_snapshot.url)[:60] if scoped_snapshot is not None else ""
                 urls_preview, crawl_tags, persona_name, persona_details = None, [], None, None

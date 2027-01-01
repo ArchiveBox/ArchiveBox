@@ -343,7 +343,7 @@ def test_unconfigured_superuser_banner_uses_browser_assisted_setup_wizard():
     assert "Modern browsers support wildcard <code>*.archivebox.localhost</code> with no DNS or HTTPS setup required." in html
     assert "A archivebox.example.com" in html
     assert "JavaScript still runs during capture" in html
-    assert "will not replay JavaScript unless wildcard DNS is used" in html
+    assert "ArchiveBox blocks archived scripts when you view the saved page." in html
     assert "Wildcard TLS" in html
     assert "Never enable on-demand TLS or request individual certificates for snapshot subdomains." in html
     assert "Restart ArchiveBox after saving an HTTPS <code>BASE_URL</code> for the first time." in html

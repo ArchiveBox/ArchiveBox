@@ -67,8 +67,8 @@ _FS_SYSCALLS = frozenset(
 # so reading data/archive is their job. They are always scoped to one
 # snapshot/crawl and one requested path, never to a collection-wide listing.
 FILE_SERVING_ROUTES_EXEMPT = (
-    "/snapshot/<id>/<path>  and  /<user>/<date>/<domain>/<id>/<path>  (replay of saved files)",
-    "/original/<domain>/<path>  (original-domain replay of saved files)",
+    "/snapshot/<id>/<path>  and  /<user>/<date>/<domain>/<id>/<path>  (snapshot of saved files)",
+    "/original/<domain>/<path>  (serving files by original domain of saved files)",
     "/archive/<timestamp>/<path>  (legacy static archive file serving)",
     "/api/v1/crawls/crawl/<id>/files/...  (crawl output files, screencast/live frame jpgs)",
     "snapshot/crawl zip downloads  (stream the whole output dir by design)",
@@ -381,7 +381,7 @@ def test_collection_wide_routes_never_read_archive_storage(client, admin_user, a
 def test_current_layout_detail_routes_render_from_db_without_archive_reads(client, admin_user, api_headers, real_collection):
     """Single-object views may fall back to disk for stale rows, but a sealed
     snapshot at the latest fs_version has complete DB metadata, so its detail
-    pages (not the raw file replay routes) must not need archive storage."""
+    pages (not the raw file snapshot routes) must not need archive storage."""
     from archivebox.config import CONSTANTS
     from archivebox.machine.models import Process
 
@@ -402,7 +402,7 @@ def test_current_layout_detail_routes_render_from_db_without_archive_reads(clien
         (f"/api/v1/core/snapshot/{public_snapshot.pk}", API_TEST_HOST, [public_snapshot.url, "hashes", "parse_txt_urls"]),
         (f"/api/v1/core/archiveresult/{hashes_result.pk}", API_TEST_HOST, ["hashes", "hashes.json"]),
         (f"/api/v1/crawls/crawl/{public_crawl.pk}", API_TEST_HOST, [str(public_crawl.pk)]),
-        # Main snapshot detail HTML (not raw file replay): outputs come from DB rows.
+        # Main snapshot detail HTML (not raw file snapshot): outputs come from DB rows.
         ("/" + public_snapshot.archive_path_from_db, WEB_TEST_HOST, [public_snapshot.url, "urls.jsonl"]),
         ("/" + private_snapshot.archive_path_from_db, WEB_TEST_HOST, [private_snapshot.url, "urls.jsonl"]),
     ]

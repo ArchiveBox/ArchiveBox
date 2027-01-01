@@ -8,10 +8,6 @@ from django.db import migrations
 def create_rules(apps, schema_editor, *, reverse=False):
     # Existing archives need the same rules as new ones. Seed in a migration
     # so later edits, disabling and deletion survive every init and restart.
-    from archivebox.plugins.discovery import get_plugin_apps
-
-    # The installed capture hooks own their retry conditions.
-    retry_queries = "".join(getattr(app, "RETRY_QUERY", "") for app in get_plugin_apps().values())
     db = schema_editor.connection.alias
     rules = apps.get_model("api", "Rule").objects.using(db)
     tags = apps.get_model("core", "Tag").objects.using(db)
@@ -74,6 +70,21 @@ def create_rules(apps, schema_editor, *, reverse=False):
             {"type": "add_tags", "add_tags": "stalled"},
         ],
     )
+    create("↻ Auto-retry-failed-snapshots", "PERIODIC", retry_actions())
+    tag = tags.filter(name__iexact="depth=1").first()
+    if tag is None:
+        if reverse:
+            return
+        tag = tags.create(name="depth=1")
+    create(
+        "🏷️ Set-depth-via-tags",
+        "TAGGED",
+        [{"type": "new_crawl", "max_depth": 1, "only_new": True}],
+        relationship=str(tag.pk),
+    )
+
+
+def retry_actions():
     # Keep the delay calculation in the rule's editable Python action.
     retry_code = """\
 MAX_RETRIES = 8  # Match retries= in Snapshot search.
@@ -87,7 +98,6 @@ def retry_days(attempt):
 import os
 import sys
 from datetime import timedelta
-from uuid import NAMESPACE_URL, uuid5
 from archivebox.config.django import setup_django
 
 setup_django()
@@ -133,49 +143,26 @@ with sqlite_immediate_transaction_mode("default"), transaction.atomic():
     count, _ = Tag.get_or_create_by_name(f"retries={attempt + 1}", defaults=owner)
     seed.remove_tag_ids([tag.pk for tag in counts])
     seed.add_tag_ids([count.pk])
-    # Each new attempt gets its own classification. Keep explicit crawl tags.
-    explicit = {tag.casefold() for tag in seed.crawl.parse_tag_names(seed.crawl.tags_str)}
-    if "blocked" not in explicit and Rule.objects.filter(
-        pk=uuid5(NAMESPACE_URL, "https://archivebox.io/admin/rules/🏷️ Tag-blocked-snapshots"),
-        enabled=True, actions__1__add_tags="blocked",
-    ).exists():
-        seed.remove_tag_ids(seed.tags.filter(name__iexact="blocked").values_list("pk", flat=True))
-
     # Mark the source after copying its tags. Creation can precede capture by months.
     tag, _ = Tag.get_or_create_by_name(f"retried={localdate(seed.created_at)}", defaults=owner)
     source.add_tag_ids([tag.pk])
     print(job, due)
 """
-    create(
-        "↻ Auto-retry-failed-snapshots",
-        "PERIODIC",
-        [
-            {
-                "type": "search",
-                "query": (
-                    "status:sealed retry_at__isnull:true ~modified_at__past_days:4 ~downloaded_at__past_days:4\n"
-                    "~tags__name__istartswith:retried= ~tags__name__exact:retries=8 AND (\n"
-                    "  (tags__name__exact:stalled AND ~tags__name__exact:retry) OR\n"
-                    f"{retry_queries}"
-                    "  (failed_plugins__gte:4 AND failed_plugins__gte:saved_plugins) OR\n"
-                    # Older captures can have successful outputs without recorded byte sizes.
-                    "  ((failed_plugins__gt:0 OR tags__name__exact:stalled) AND ~archiveresult__status__exact:succeeded)\n)"
-                ),
-            },
-            {"type": "python", "code": retry_code},
-        ],
-    )
-    tag = tags.filter(name__iexact="depth=1").first()
-    if tag is None:
-        if reverse:
-            return
-        tag = tags.create(name="depth=1")
-    create(
-        "🏷️ Set-depth-via-tags",
-        "TAGGED",
-        [{"type": "new_crawl", "max_depth": 1, "only_new": True}],
-        relationship=str(tag.pk),
-    )
+    return [
+        {
+            "type": "search",
+            "query": (
+                "status:sealed retry_at__isnull:true ~modified_at__past_days:4 ~downloaded_at__past_days:4\n"
+                "~tags__name__istartswith:retried= ~tags__name__exact:retries=8 AND (\n"
+                "  (tags__name__exact:stalled AND ~tags__name__exact:retry) OR\n"
+                "  archiveresult__output_json__has_key:retry_reason OR\n"
+                "  (failed_plugins__gte:4 AND failed_plugins__gte:saved_plugins) OR\n"
+                # Older captures can have successful outputs without recorded byte sizes.
+                "  ((failed_plugins__gt:0 OR tags__name__exact:stalled) AND ~archiveresult__status__exact:succeeded)\n)"
+            ),
+        },
+        {"type": "python", "code": retry_code},
+    ]
 
 
 def remove_defaults(apps, schema_editor):

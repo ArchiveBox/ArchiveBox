@@ -479,7 +479,13 @@ def test_add_view_rejects_fractional_crawl_size_before_creation(client, admin_us
     assert Crawl.objects.count() == count
 
 
-def test_add_view_previews_feed_items(client, admin_user):
+def test_add_view_previews_feed_items(client, admin_user, cached_abxpkg_lib_dir):
+    from archivebox.plugins.discovery import get_plugin_catalog
+    from archivebox.tests.conftest import resolve_abxpkg_binary_env
+
+    # Add previews use installed tools only. A clean runner has no parser dependencies yet.
+    parsers = [plugin.path / "config.json" for plugin in get_plugin_catalog().values() if plugin.config.x_accepts_internal_input]
+    resolve_abxpkg_binary_env(cached_abxpkg_lib_dir, deps_from=parsers)
     client.force_login(admin_user)
     # The feed URL and the comments link are both in the source. Only the
     # article link is a Snapshot emitted by the feed parser.
@@ -1407,10 +1413,12 @@ def test_plugin_grid_includes_settings_for_its_page_and_timestamps_last(admin_cl
         expected -= SYSTEM_PLUGIN_NAMES
         expected.discard("base")
         expected.add("crawl_defaults")
+        # The Persona form folds shared base settings into Crawl Defaults.
+        # Read their scope from the manifest so new shared fields are checked too.
         expected_keys = {
             key
             for key, metadata in config_field_metadata(include_execution=True).items()
-            if metadata["plugin"] == "archivebox"
+            if metadata["plugin"] in {"archivebox", "base"}
             and key != "PLUGINS"
             and key.isupper()
             and key not in CONSTANTS_CONFIG
@@ -1420,7 +1428,8 @@ def test_plugin_grid_includes_settings_for_its_page_and_timestamps_last(admin_cl
         }
         core_cards = [plugin for group in form.plugin_groups for plugin in group["plugins"] if plugin.get("is_core")]
         assert [plugin["name"] for plugin in core_cards] == ["crawl_defaults"]
-        expected_keys |= {"BANDWIDTH_PER_DOMAIN", "TIMEOUT", "MEMORY_LIMIT", "MEMORY_MIN_FREE", "USER_AGENT"}
+        expected_keys.add("BANDWIDTH_PER_DOMAIN")
+        assert {"COOKIES_FILE", "TIMEOUT", "MEMORY_LIMIT", "MEMORY_MIN_FREE", "USER_AGENT"} <= expected_keys
         assert {field["key"] for field in core_cards[0]["config_fields"]} == expected_keys
     assert set(names) == expected
     assert len(names) == len(expected)
@@ -1658,7 +1667,7 @@ def test_web_add_nonpublic_needs_login_and_explicit_confirmation(admin_user, pub
     assert Client().get(path, HTTP_HOST=ADMIN_HOST).status_code == 200
     denied = Client().get(urlsplit(result["Location"]).path, HTTP_HOST=WEB_HOST)
     assert denied.status_code == 302
-    assert "replay-auth" in denied["Location"] or "/admin/login/" in denied["Location"]
+    assert "/admin/core/snapshot/auth/" in denied["Location"] or "/admin/login/" in denied["Location"]
     assert snapshot.crawl.created_by == admin_user
     assert client.get(path, HTTP_HOST=ADMIN_HOST)["Location"] == result["Location"]
     assert Crawl.objects.count() == Snapshot.objects.count() == 1
