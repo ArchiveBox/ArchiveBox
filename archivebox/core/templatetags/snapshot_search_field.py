@@ -44,7 +44,13 @@ def search_field(context, value="", name="q", field_id="searchbar", placeholder=
         if catalog and not any(key not in {"q", "p", "page", "search_mode", "o", "sidebar"} for key in request.GET):
             next(op for op in operators if op["key"] == "plugins")["choices"] = snapshot_plugin_choices()
     # Public search restricts advanced fields.
-    examples = ["tags__name__istartswith:retried", "created_at__past_days:7", "output_size__gte:50MB"]
+    examples = [
+        "domain:^docs.",
+        "tags:^python$,^django$",
+        "tags__name__istartswith:retried",
+        "created_at__past_days:7",
+        "output_size__gte:50MB",
+    ]
     if admin:
         examples.insert(0, "failed_plugins__gt:5")
     return render_search_field(

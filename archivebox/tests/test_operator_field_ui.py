@@ -46,7 +46,14 @@ def test_operator_editor_on_phone(live_server, admin_user, crawl, browser_runtim
         expect(examples).to_have_attribute("aria-selected", "true")
         field.press("Enter")
         expect(options.locator(".suggestion-name")).to_have_text(
-            ["failed_plugins__gt:5", "tags__name__istartswith:retried", "created_at__past_days:7", "output_size__gte:50MB"],
+            [
+                "failed_plugins__gt:5",
+                "domain:^docs.",
+                "tags:^python$,^django$",
+                "tags__name__istartswith:retried",
+                "created_at__past_days:7",
+                "output_size__gte:50MB",
+            ],
         )
         field.press("Tab")
         expect(hidden).to_have_value("failed_plugins__gt:5 ")
