@@ -15,10 +15,7 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
 
     check = "from archivebox.api.models import Rule; print(list(Rule.objects.filter(enabled=True).values_list('name', flat=True)))"
     initial = run("manage", "shell", "-c", check)
-    assert all(
-        name in initial
-        for name in ("Stalled-snapshot-cleanup", "Auto-retry-failed-snapshots", "Set-depth-via-tags")
-    )
+    assert all(name in initial for name in ("Stalled-snapshot-cleanup", "Auto-retry-failed-snapshots", "Set-depth-via-tags"))
     tags = run("manage", "shell", "-c", "from archivebox.core.models import Tag; print(list(Tag.objects.values_list('name', flat=True)))")
     assert "['depth=1']" in tags
     run(

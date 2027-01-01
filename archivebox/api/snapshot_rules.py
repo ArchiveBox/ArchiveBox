@@ -56,9 +56,10 @@ def matching_snapshots(rule, candidates, compiler=None):
                 predicate,
                 Q(crawl__persona_id=persona) | Q(IsNull(persona, True), crawl__persona_id=None),
                 url=OuterRef("url"),
+                created_at__lt=OuterRef("created_at"),
                 crawl__created_by_id=OuterRef("crawl__created_by_id"),
                 permissions=OuterRef("permissions"),
-            ).exclude(pk=OuterRef("pk"))
+            )
             setattr(previous.query, "_candidate_row", True)
             return candidates.filter(Exists(previous))
         if rule.signal == "PERIODIC":

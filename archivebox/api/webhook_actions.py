@@ -207,7 +207,7 @@ def _apply_capture_action(action, instance):
 
 
 def _apply_model_action(action, instance, hook, payload):
-    from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
+    from archivebox.core.models import Folder, Snapshot, Tag
 
     kind = action["type"]
     if kind == "seal_snapshot":
@@ -249,8 +249,13 @@ def rendered_crawl_url(action, payload, snapshot):
     # Only load plugin output for URL templates that use it. Different
     # plugins can report the same key, so keep their values separate.
     if "output_json." in action.get("url", ""):
-        outputs = snapshot.archiveresult_set.exclude(output_json={}).order_by("end_ts").values_list("plugin", "output_json")
-        payload = {**payload, "output_json": dict(outputs)}
+        # Later hooks can add fields without repeating the URL from an earlier hook.
+        results = snapshot.archiveresult_set.exclude(output_json={}).order_by("end_ts", "pk")
+        outputs = {}
+        for plugin, fields in results.values_list("plugin", "output_json"):
+            if isinstance(fields, dict):
+                outputs.setdefault(plugin, {}).update(fields)
+        payload = {**payload, "output_json": outputs}
     url = _render(action["url"], payload) if "url" in action else snapshot.url
     if not isinstance(url, str):
         raise ValueError("The crawl URL must be text.")

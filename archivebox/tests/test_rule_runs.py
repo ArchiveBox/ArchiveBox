@@ -109,9 +109,7 @@ def test_plugin_rule_ownership(editor):
     # Check every installed row, including renamed defaults and custom copies.
     installed = {pk.hex for pk in Rule.objects.values_list("pk", flat=True)}
     assert set(owners) == installed
-    assert {pk: owner for pk, owner in owners.items() if owner} == {
-        pk.hex: name for pk, name in plugins.items() if pk.hex in installed
-    }
+    assert {pk: owner for pk, owner in owners.items() if owner} == {pk.hex: name for pk, name in plugins.items() if pk.hex in installed}
 
 
 def test_capture_outcomes_and_manual_retry(editor):
@@ -611,7 +609,10 @@ def test_snapshot_search_and_new_crawl(editor, captures):
     # Only the completed Snapshot can start a crawl, even if another
     # plugin has already reported a different URL under the same key.
     source.archiveresult_set.filter(status="succeeded").update(output_json={"final_url": source.url})
-    source.archiveresult_set.filter(pk=result.pk).update(status="noresults", output_json={"final_url": url})
+    # A later hook from the same plugin can report unrelated metadata.
+    later = source.archiveresult_set.get(status="noresults")
+    source.archiveresult_set.filter(pk=result.pk).update(status="noresults", output_json={"final_url": url}, end_ts=timezone.now())
+    source.archiveresult_set.filter(pk=later.pk).update(plugin=result.plugin, output_json={"status": 200}, end_ts=timezone.now())
     assert not Snapshot.objects.filter(url=url).exists()
     preview = post(editor, "preview/", {"id": hook["id"]}).json()["objects"]
     assert [row["id"] for row in preview] == [str(source.pk)]
