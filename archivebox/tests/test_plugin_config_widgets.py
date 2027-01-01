@@ -137,7 +137,11 @@ def test_config_widget_overrides_in_browser(initialized_archive, browser_runtime
                 page.locator(".plugin-config-form").screenshot(path=str(output / f"{surface}-appearance.png"))
                 search.fill("SCREENSHOT_RESOLUTION")
                 expect(page.locator('[role="tab"]:visible')).to_have_count(1)
-                expect(page.locator(".plugin-config-field:visible")).to_have_count(1)
+                # The persona's separate key-value editor also uses plugin-config-field.
+                # Search filters only the settings panel, so verify the exact match there.
+                match = page.locator("#plugin-settings .plugin-config-field:visible")
+                expect(match).to_have_count(1)
+                expect(match.locator('input[data-config-key="SCREENSHOT_RESOLUTION"]')).to_have_value("1440,2000")
                 page.locator(".plugin-config-form").screenshot(path=str(output / f"{surface}-search.png"))
                 search.fill("no matching setting xyz")
                 expect(page.get_by_text("No settings found", exact=True)).to_be_visible()
