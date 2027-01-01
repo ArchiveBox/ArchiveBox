@@ -369,7 +369,7 @@
       : '✅ Staff with Add Crawl permission can submit URLs.');
     risks.push(permission === 'public'
       ? '⚠️ New snapshots are listed and readable anonymously. Archived pages, metadata, headers, cookies, PII, and API keys captured in an archive may become public.'
-      : (permission === 'unlisted' ? '⚠️ New snapshots are hidden from listings but remain readable by anyone who discovers or receives their URL.' : (controlPlaneEnabled ? '✅ Owners choose who can open private snapshots.' : '⚠️ Private snapshots cannot be viewed while the snapshot-only mode disables authentication.')));
+      : (permission === 'unlisted' ? '⚠️ New snapshots are hidden from listings but remain readable by anyone who discovers or receives their URL.' : (controlPlaneEnabled ? '✅ Owners choose who can open private snapshots.' : '⚠️ Read-only public archive disables sign-in, so private snapshots are unavailable.')));
     document.getElementById('archivebox-setup-risks').innerHTML = risks.map(function(risk) { return '<li>' + risk + '</li>'; }).join('');
 
     currentPreview = {
