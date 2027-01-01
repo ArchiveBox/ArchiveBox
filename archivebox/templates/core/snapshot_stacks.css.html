@@ -348,14 +348,18 @@ html.archivebox-windows-app .stack-browser [data-plugin-name="readability"] .thu
     .stack-shelf:has(> .stack-slot:nth-child(-n+3) > [aria-expanded=true]) > .stack-tray {
         grid-row: 2;
     }
-    .stack-pile { height:126px; }
+    /* Leave at least 100px below the title for the preview, including on phones. */
+    .stack-pile { height:130px; }
+    .stack-browser .stack-cover .thumb-card .thumbnail-wrapper {
+        min-height: 100px;
+        flex: 1 1 0;
+    }
 }
 @media (max-width:600px) {
     .stack-shelf { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 8px; }
     .stack-heading { font-size:10px; column-gap:2px; }
     .stack-heading strong { letter-spacing:-0.02em; }
     .stack-heading-right { gap:2px; }
-    .stack-pile { height:88px; }
     .stack-tray-cards { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .snapshot-stacks .header-bottom { padding:5px 6px 6px; }
 }

@@ -13,8 +13,8 @@ from django.db.models.functions import Cast, Coalesce
 from django.db.models.lookups import Exact, IRegex, Regex
 
 from archivebox.core.models import ArchiveResult, Snapshot
-from django_rules_engine import RuleQuery as ModelQuery, clean_field_value
-from django_abx_search.language import leaves, parse, sql_bounds, substring
+from django_rules_engine import clean_field_value
+from django_abx_search.language import substring
 from django_abx_search.language.search import SQLSearch
 from django_smart_folders.models import NEGATIVE_LOOKUPS, OPERATORS
 from archivebox.core.smart_folders import RuleQuery
@@ -218,38 +218,3 @@ def field_value(spec, lookup, text):
     except (ValueError, RecursionError) as error:
         raise ValidationError("Enter a valid JSON value for this comparison.") from error
     return value
-
-
-@lru_cache(maxsize=1)
-def result_fields():
-    # The result itself is the search root. Restrict lookups to its columns,
-    # so a rule cannot silently match a sibling result via the parent snapshot.
-    return ModelQuery(ArchiveResult, [f.name for f in ArchiveResult._meta.concrete_fields])
-
-
-def result_query(query):
-    tree = parse(query, django=True)
-    rules = result_fields()
-    predicates = {}
-    for term in leaves(tree):
-        field, _, lookup = term.field.partition("__")
-        spec = rules.specs.get(field)
-        lookup = lookup or "exact"
-        if not spec:
-            raise ValidationError(f"Unknown ArchiveResult field: {field}")
-        # JSON keys aren't model fields. Django's isnull on a key checks
-        # whether it exists, unlike isnull on the whole JSON column.
-        if lookup == "isnull" or (spec["type"] == "json" and lookup.endswith("__isnull")):
-            if term.value.lower() not in {"true", "false"}:
-                raise ValidationError("Use true or false for isnull.")
-            predicates[term] = Q(**{term.field: term.value.lower() == "true"})
-            continue
-        if lookup not in spec["operators"]:
-            raise ValidationError(f"Unsupported comparison for {field}: {lookup}")
-        value = field_value(spec, lookup, term.value)
-        if term.lookup and spec["type"] == "text" and (lookup in {"icontains", "not_contains"} or field == term.field):
-            predicate = substring(field, term)
-            predicates[term] = ~predicate if lookup == "not_contains" else predicate
-        else:
-            predicates[term] = rules.compile_field(field, lookup, value)
-    return sql_bounds(tree, predicates)[0]

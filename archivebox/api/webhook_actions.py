@@ -51,11 +51,10 @@ def validate_actions(hook):
                 raise ValueError("Choose a supported action.")
             kind = action["type"]
             snapshot = hook.ref == "archivebox.core.models.Snapshot"
-            result = hook.ref == "archivebox.core.models.ArchiveResult"
             crawl = hook.ref == "archivebox.crawls.models.Crawl"
             if kind in CAPTURE_ACTIONS and not (snapshot or crawl):
                 raise ValueError("Capture settings apply to Snapshot or Crawl.")
-            if kind in SNAPSHOT_ACTIONS and not snapshot and not (result and kind == "new_crawl"):
+            if kind in SNAPSHOT_ACTIONS and not snapshot:
                 raise ValueError("This action requires a Snapshot.")
             if kind in CAPTURE_ACTIONS | SNAPSHOT_ACTIONS and hook.signal == "DELETE":
                 raise ValueError("A deleted object cannot be modified.")
@@ -66,13 +65,8 @@ def validate_actions(hook):
 
                 if index != 1 or len(hook.actions) == 1:
                     raise ValueError("Place the search before the actions.")
-                if (result and hook.signal in {"CREATE", "UPDATE", "CAPTURE_COMPLETED"}) or (snapshot and hook.signal == "BEFORE_CAPTURE"):
-                    from archivebox.search.advanced import result_query
-
-                    result_query(action.get("query") or "")
-                    continue
-                if not snapshot or hook.signal not in {"UPDATE", "CAPTURE_COMPLETED", "PERIODIC"}:
-                    raise ValueError("Choose Before capture, Updated, Capture completed or Periodic for snapshots.")
+                if not snapshot or hook.signal not in {"BEFORE_CAPTURE", "UPDATE", "CAPTURE_COMPLETED", "PERIODIC"}:
+                    raise ValueError("Choose an event that supports Snapshot search.")
                 RuleQuery(validate=True).compile({"query": action.get("query")})
             elif kind in {"enable_plugins", "disable_plugins"}:
                 names = action.get(kind)
@@ -213,7 +207,7 @@ def _apply_capture_action(action, instance):
 
 
 def _apply_model_action(action, instance, hook, payload):
-    from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
+    from archivebox.core.models import Folder, Snapshot, Tag
 
     kind = action["type"]
     if kind == "seal_snapshot":
@@ -222,8 +216,7 @@ def _apply_model_action(action, instance, hook, payload):
     if kind == "new_crawl":
         from archivebox.api.snapshot_rules import new_crawl
 
-        snapshot = instance.snapshot if isinstance(instance, ArchiveResult) else instance
-        return new_crawl(snapshot, action, payload)
+        return new_crawl(instance, action, payload)
     if kind in CAPTURE_ACTIONS:
         return _apply_capture_action(action, instance)
     if kind == "add_tags":
@@ -251,8 +244,21 @@ def _apply_model_action(action, instance, hook, payload):
 
 
 def rendered_crawl_url(action, payload, snapshot):
+    from django.db.models.functions import Coalesce
+
     from archivebox.misc.util import validate_url
 
+    # Only load plugin output for URL templates that use it. Different
+    # plugins can report the same key, so keep their values separate.
+    if "output_json." in action.get("url", ""):
+        # Later hooks can add fields without repeating the URL from an earlier hook.
+        # A retry clears end_ts while the last reported fields are still available.
+        results = snapshot.archiveresult_set.filter(output_json__isnull=False).order_by(Coalesce("end_ts", "modified_at"), "pk")
+        outputs = {}
+        for plugin, fields in results.values_list("plugin", "output_json"):
+            if isinstance(fields, dict):
+                outputs.setdefault(plugin, {}).update(fields)
+        payload = {**payload, "output_json": outputs}
     url = _render(action["url"], payload) if "url" in action else snapshot.url
     if not isinstance(url, str):
         raise ValueError("The crawl URL must be text.")
