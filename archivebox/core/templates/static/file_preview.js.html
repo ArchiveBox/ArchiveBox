@@ -114,7 +114,10 @@
             // A second iframe navigation would add a separate history entry.
             const frame = content.querySelector("iframe");
             const next = frame.cloneNode(false);
-            next.src = url.href;
+            // A portable reader already has its input. Keep the generated
+            // source viewer for Source and use the plugin for document modes.
+            const viewer = file.row?.dataset.viewer;
+            next.src = viewer && documentPreviewers.includes(mode) ? viewer : url.href;
             frame.replaceWith(next);
           } else if (content.querySelector("pre")) {
             {% if output_path %}

@@ -29,6 +29,7 @@ from archivebox.plugins.discovery import (
     get_plugin_catalog,
     get_plugin_name,
     get_plugin_template,
+    get_snapshot_role_names,
     plugin_has_custom_full_response,
     plugin_module,
 )
@@ -77,6 +78,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
     snapshot = context["snapshot"]
     directory = Path(context["STATIC_EXPORT_DIR"])
     previews = context["STATIC_PREVIEW_PATHS"]
+    pages = previews.copy()
     generated = directory / "_archivebox"
     if generated.is_symlink():
         raise ValueError("Invalid snapshot preview directory")
@@ -120,7 +122,9 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
         else:
             previews[path] = name
 
-    directory_previews = {}
+    directory_previews = context["STATIC_DIRECTORY_PREVIEWS"] = {}
+    directory_viewers = {}
+    file_roles = get_snapshot_role_names("files")
     preview_directories = set()
     full_paths = set()
     files = {}
@@ -204,6 +208,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
                 context={**context, "STATIC_EXPORT_DIR": generated},
             )
             document = portable_document(document, previewer[0], path)
+            document = document.replace("</head>", CARD_TITLEBAR_SCRIPT + "</head>", 1)
         elif previewer:
             provider = previewer[0]
             from archivebox.config.common import get_config
@@ -219,10 +224,13 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
             static_base = quote(os.path.relpath(asset_root / "_static", generated), safe=_STATIC_URL_SAFE) + "/"
             document = render_plugin_file_preview(provider, source.name, output_url, static_base=static_base)
         elif asset_provider := player_files.get(path):
+            # As on the live file route, let the viewer inspect the recording.
+            # After redirects the submitted URL may never have been captured.
             response = render_plugin_full_response(
                 source.name,
                 output_url,
                 provider=asset_provider,
+                source_path=source,
                 fallback_url=snapshot.url,
                 static_base=f"viewers/{quote(asset_provider, safe='')}/_static/",
             )
@@ -269,16 +277,22 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
         if not index.exists():
             # file:// cannot fetch sibling source bytes. Give folder links a
             # portable viewer while keeping the rendered README/card targets.
+            # The same file browser hosts saved documents on both surfaces.
+            # Offline it needs local source bytes to switch views without HTTP.
+            extensions = {".md", ".markdown", ".html", ".htm"}
+            if str(relative) in file_roles:
+                extensions.add(".txt")
             for source in folder.iterdir():
-                if (
-                    source.suffix.lower() not in {".md", ".markdown", ".html", ".htm"}
-                    or not source.is_file()
-                    or source.stat().st_size > 10 * 1024 * 1024
-                ):
+                if source.suffix.lower() not in extensions or not source.is_file() or source.stat().st_size > 10 * 1024 * 1024:
                     continue
                 path = source.relative_to(directory).as_posix()
-                if path in rendered_files:
+                if path in rendered_files and str(relative) not in file_roles:
                     continue
+                if path in rendered_files:
+                    # Source and the plugin reader use the same toolbar. Route
+                    # the reader to its existing card so it keeps its heading,
+                    # typography and discussion without fetching live options.
+                    directory_viewers[path] = previews[path]
                 output_url = "../" + quote(path, safe=_STATIC_URL_SAFE)
                 save(
                     path,
@@ -304,6 +318,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
                 folder,
                 directory,
                 static_previews=previews | directory_previews,
+                static_viewers=directory_viewers,
                 zip_url=quote(os.path.relpath(bundle, folder), safe="/"),
                 static_export_root=context.get("STATIC_EXPORT_ROOT", CONSTANTS.DATA_DIR),
             )
@@ -350,7 +365,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
         if not path or not source.resolve().is_relative_to(directory.resolve()) or not source.exists():
             continue
         result = output.get("result")
-        output_url = "../" + quote(path, safe=_STATIC_URL_SAFE)
+        output_url = "../" + quote(pages.get(path, path), safe=_STATIC_URL_SAFE)
         plugin = get_plugin_name(result.plugin) if result else Path(path).parts[0]
         document = ""
         if in_place and (previewer := get_file_previewer(path, file_mimes.get(path, ""), root=directory)) and previewer[1]:
@@ -369,9 +384,13 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
         if plugin_has_custom_full_response(plugin) and source.is_file():
             if in_place:
                 continue
-            # The live index transport requires a same-path ?preview=1 URL.
-            # Portable viewers let the player read the unchanged WACZ directly.
-            response = render_plugin_full_response(source.name, output_url, fallback_url=snapshot.url, static_base="../_static/")
+            response = render_plugin_full_response(
+                source.name,
+                output_url,
+                source_path=source,
+                fallback_url=snapshot.url,
+                static_base="../_static/",
+            )
             if response is not None:
                 document = response[0]
         else:
@@ -404,7 +423,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
             continue
         # Discovery can choose a different existing output from the result's
         # original embed path, especially for partial or older collections.
-        card_context = {**context, "STATIC_EXPORT_DIR": generated, "output_path_raw": output["path"]}
+        card_context = {**context, "STATIC_EXPORT_DIR": generated, "output_path_raw": pages.get(output["path"], output["path"])}
         fragment = render_plugin_card_document(template.Context(card_context), result, plugin=plugin)
         document = card_document(fragment, card_context)
         cards[key] = save(str(key), portable_document(document, plugin, output["path"]), "card")
@@ -425,7 +444,6 @@ def to_html(
 
     from archivebox.config import VERSION
     from archivebox.config.version import get_COMMIT_HASH
-    from archivebox.plugins.discovery import get_snapshot_role_names
     from django.template.loader import render_to_string
 
     config = get_config()

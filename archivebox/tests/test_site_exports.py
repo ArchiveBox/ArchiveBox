@@ -41,6 +41,13 @@ def test_static_site_command_preserves_sources_and_exports_links(saved_site, tmp
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
+    from archivebox.core.models import ArchiveResult
+
+    newest, _, body = saved_site[1]
+    mirror = newest.output_dir / "wget/news.ycombinator.com/newest.html"
+    mirror.parent.mkdir(parents=True)
+    mirror.write_bytes(body)
+    ArchiveResult.objects.create(snapshot=newest, plugin="wget", status="succeeded", output_str="wget/news.ycombinator.com/newest.html")
     destination = tmp_path / "export"
     with CaptureQueriesContext(connection) as queries:
         call_command("site_export", query="domain=news.ycombinator.com", format="html", destination=str(destination))
@@ -54,7 +61,11 @@ def test_static_site_command_preserves_sources_and_exports_links(saved_site, tmp
     homepage = destination / paths["https://news.ycombinator.com/"]
     body = homepage.read_text()
     assert "archivebox-links.js" in body
-    assert "newest" in (destination / "archivebox-links.js").read_text()
+    links = (destination / "archivebox-links.js").read_text()
+    assert "newest" in links
+    assert f'"//news.ycombinator.com/newest.html": "{paths["https://news.ycombinator.com/newest"]}"' in links
+    assert "//news.ycombinator.com/index.html" not in links
+    assert b"archivebox-links.js" in (destination / f"pages/{newest.pk}/wget/news.ycombinator.com/newest.html").read_bytes()
     assert "../" in body
     assert "https://news.ycombinator.com/ask" in body
     assert not list(destination.rglob("*.sqlite3"))
@@ -838,6 +849,16 @@ def test_native_static_zip_keeps_all_snapshots_outputs_and_portable_details(save
         output_str="image.png",
         output_files={"image.png": {"size": image.stat().st_size, "mimetype": "image/png"}},
     )
+    # The same URL can appear in more than one crawl. Each detail must
+    # preview its own output even though navigation has one target per URL.
+    second_html = second.output_dir / "dom/output.html"
+    second_html.parent.mkdir()
+    shutil.copyfile(saved_site[0][1], second_html)
+    ArchiveResult.objects.create(snapshot=second, plugin="dom", status="succeeded", output_str="dom/output.html")
+    recording = first.output_dir / "archivewebpage/archive.wacz"
+    recording.parent.mkdir(parents=True)
+    shutil.copyfile(Path(__file__).parent / "fixtures/memento/iframetest.wacz", recording)
+    ArchiveResult.objects.create(snapshot=first, plugin="archivewebpage", status="succeeded", output_str="archivewebpage/archive.wacz")
     # Preserve real repository metadata, including hidden paths in saved Git output.
     repo = tmp_path / "repository"
     subprocess.run(["git", "init", str(repo)], cwd=tmp_path, check=True, capture_output=True)
@@ -877,6 +898,19 @@ def test_native_static_zip_keeps_all_snapshots_outputs_and_portable_details(save
         assert archive.read(f"{first.static_archive_path}/git/.git/HEAD") == git_head.read_bytes()
         assert f"{first.static_archive_path}/outside.png" not in archive.namelist()
         assert archive.read(f"{first.static_archive_path}/dom/output.html") == saved_site[0][2]
+        assert len(json.loads(archive.read("pages.json"))) == 1
+        for snapshot in (first, second):
+            viewers = [
+                archive.read(name)
+                for name in archive.namelist()
+                if name.startswith(f"{snapshot.static_archive_path}/_archivebox/") and name.endswith("-full.html")
+            ]
+            if snapshot == first:
+                # A recording can open on a different URL from the submitted link.
+                assert any(b'data-url="http://localhost:20000/"' in viewer for viewer in viewers)
+            page = f"pages/{snapshot.pk}/dom/output.html"
+            assert any(f'/{page}"'.encode() in viewer for viewer in viewers)
+            assert b"archivebox-links.js" in archive.read(page)
         for snapshot, _, _ in saved_site[1:]:
             assert f"{snapshot.static_archive_path}/index.html" not in archive.namelist()
     assert saved_image.read_bytes() == image.read_bytes()

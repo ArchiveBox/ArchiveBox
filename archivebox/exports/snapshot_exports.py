@@ -11,7 +11,7 @@ import time
 import zipfile
 from itertools import batched
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from abx_plugins.plugins.base.html import Resources
 from archivebox.config.common import get_config
@@ -22,6 +22,7 @@ from archivebox.misc.serve_static import (
 from archivebox.plugins.discovery import (
     get_file_previewer,
     get_full_card_asset_providers,
+    get_saved_page_roots,
     get_snapshot_canonical_html,
     read_static_assets,
     rewrite_saved_document,
@@ -42,13 +43,10 @@ class ExportLimitExceeded(ValueError):
 
 
 def captured_pages(snapshots):
-    """Use the same saved HTML as the original URL."""
+    """Collect saved HTML in the same order as the original URL viewer."""
     pages = []
-    seen = set()
     for snapshot in snapshots:
         key = urlsplit(snapshot.url)._replace(scheme="", fragment="").geturl()
-        if key in seen:
-            continue
         results = snapshot._admin_archiveresults if hasattr(snapshot, "_admin_archiveresults") else list(snapshot.archiveresult_set.all())
         if not results:
             continue
@@ -57,25 +55,22 @@ def captured_pages(snapshots):
             source = (root / path).resolve()
             if source.is_relative_to(root) and source.is_file():
                 pages.append((snapshot.pk, snapshot.url, root, source.relative_to(root).as_posix(), key))
-                seen.add(key)
-                break
     return pages
 
 
 def _write_page(destination, snapshot_id, page_url, root, path, links, report_bytes):
     prefix = f"pages/{snapshot_id}/"
     pending = [path]
-    written = set()
     asset_roots = [root / Path(path).parts[0], root / "responses"]
     while pending:
         relative = pending.pop()
-        if relative in written:
+        # Multiple saved representations share assets in the same new export.
+        target = destination / prefix / relative
+        if target.exists():
             continue
         source = (root / relative).resolve()
         if not source.is_relative_to(root) or not source.is_file():
             continue
-        written.add(relative)
-        target = destination / prefix / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         resources = []
         if source.suffix.lower() in {".html", ".htm", ".css"}:
@@ -195,7 +190,22 @@ def write_static_site(destination, snapshots, *, snapshot_order, title, progress
     archive_paths = {snapshot_id: relative_root for snapshot_id, _, relative_root in sources}
     if public_only:
         _check_public_selection(snapshot_order)
-    links = {key: f"pages/{snapshot_id}/{path}" for snapshot_id, _, _, path, key in pages}
+    # Each card needs its own rewritten document. Links between snapshots
+    # still open the first available document in the live preference order.
+    links = {}
+    manifest = []
+    for snapshot_id, page_url, _, path, key in pages:
+        if key not in links:
+            links[key] = f"pages/{snapshot_id}/{path}"
+            manifest.append({"url": page_url, "path": links[key]})
+    # Match original-domain lookups for mirrored filenames. Only accept
+    # paths the provider actually saved, and prefer exact captured URLs.
+    for _, page_url, root, path, key in pages:
+        for base in get_saved_page_roots(root, page_url, check_exists=False):
+            if (root / path).is_relative_to(base):
+                relative = (root / path).relative_to(base).as_posix()
+                alias = urlsplit(key)._replace(path="/" + quote(relative, safe="/%")).geturl()
+                links.setdefault(alias, links[key])
     (destination / "archivebox-links.js").write_text(
         "globalThis.__archiveboxExport={links:"
         + json.dumps(links).replace("<", "\\u003c")
@@ -269,8 +279,14 @@ def write_static_site(destination, snapshots, *, snapshot_order, title, progress
 
     previews = {}
     for snapshot_id, page_url, root, path, key in pages:
+        # A registered file viewer (e.g. the article reader) owns its own
+        # presentation. Only materialize its HTML if it is the link target.
+        target = f"pages/{snapshot_id}/{path}"
+        if not get_file_previewer(path, root=root):
+            previews.setdefault(str(snapshot_id), {})[path] = posixpath.relpath(target, archive_paths[snapshot_id])
+        elif links[key] != target:
+            continue
         _write_page(destination, snapshot_id, page_url, root, path, links, report_bytes)
-        previews[str(snapshot_id)] = {path: posixpath.relpath(links[key], archive_paths[snapshot_id])}
 
     # The collection index and details are the same renderers used by the CLI
     # and live snapshot UI; only their destination and relative URLs differ.
@@ -305,7 +321,7 @@ def write_static_site(destination, snapshots, *, snapshot_order, title, progress
                 # none of its snapshots have files yet. Charge them as written.
                 report_bytes(sum((destination / row.static_archive_path / "index.html").stat().st_size for row in batch))
             progress({"pages": completed, "total_pages": len(snapshot_order), "bytes": size})
-    (destination / "pages.json").write_text(json.dumps([{"url": page_url, "path": links[key]} for _, page_url, _, _, key in pages]))
+    (destination / "pages.json").write_text(json.dumps(manifest))
     final_size = sum(path.stat().st_size for path in destination.rglob("*") if path.name != ".DS_Store" and path.is_file())
     report_bytes(final_size - size)
     progress({"pages": len(snapshot_order), "total_pages": len(snapshot_order), "bytes": final_size})
