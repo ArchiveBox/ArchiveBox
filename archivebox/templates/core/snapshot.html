@@ -1882,6 +1882,9 @@
                 // Old bookmarks name the saved output. Folder previews put only
                 // its filename in the query, while grouped views use the full path.
                 const outputLink = previewLinks.find(link => {
+                    // The exported Files viewer keeps its selection in the
+                    // fragment so file:// bookmarks work without a server.
+                    if (link.hash.startsWith('#browse_mode=preview&')) return link.closest('.thumb-card').dataset.outputPath === hashValue
                     const params = new URL(link.href).searchParams
                     if (params.get('files') !== '1' || !params.has('browse_focus')) return false
                     const output = params.has('browse_selection') ? params.get('browse_focus') : link.closest('.thumb-card').dataset.outputPath
