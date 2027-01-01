@@ -1431,7 +1431,7 @@ def test_plugin_grid_includes_settings_for_its_page_and_timestamps_last(admin_cl
         }
         core_cards = [plugin for group in form.plugin_groups for plugin in group["plugins"] if plugin.get("is_core")]
         assert [plugin["name"] for plugin in core_cards] == ["crawl_defaults"]
-        expected_keys.add("DOMAIN_RATE_LIMITS")
+        expected_keys.add("BANDWIDTH_PER_DOMAIN")
         assert {"COOKIES_FILE", "TIMEOUT", "MEMORY_LIMIT", "MEMORY_MIN_FREE", "USER_AGENT"} <= expected_keys
         assert {field["key"] for field in core_cards[0]["config_fields"]} == expected_keys
     assert set(names) == expected

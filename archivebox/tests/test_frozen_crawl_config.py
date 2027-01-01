@@ -694,8 +694,6 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
     machine = Machine.current()
     overrides = {
         "BANDWIDTH_ENABLED": True,
-        "BANDWIDTH_POLL_MS": 2530,
-        "BANDWIDTH_MAX_PROCESSES": 111,
         "NETWORKGRAPH_ENABLED": False,
         "NETWORKGRAPH_BATCH_SIZE": 7,
         "NODE_PATH": "/tmp/machine-node-path",
@@ -706,8 +704,6 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
     persona = _persona(admin, name="App settings Persona")
     forged = {
         "BANDWIDTH_ENABLED": False,
-        "BANDWIDTH_POLL_MS": 4130,
-        "BANDWIDTH_MAX_PROCESSES": 112,
         "NETWORKGRAPH_ENABLED": True,
         "NETWORKGRAPH_BATCH_SIZE": 9,
         "NODE_PATH": "/tmp/persona-node-path",
@@ -744,11 +740,11 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
             "name": persona.name,
             "created_by": str(admin.pk),
             "permissions": "private",
-            "config": json.dumps({"BANDWIDTH_POLL_MS": 4999}),
-            "plugin_config__bandwidth__BANDWIDTH_POLL_MS": "4998",
+            "config": json.dumps({"NETWORKGRAPH_BATCH_SIZE": 11}),
+            "plugin_config__networkgraph__NETWORKGRAPH_BATCH_SIZE": "12",
             "plugin_config__archivebox__TIMEOUT": "83",
             "settings_editor": "1",
-            "settings_changed": ["BANDWIDTH_POLL_MS", "TIMEOUT"],
+            "settings_changed": ["NETWORKGRAPH_BATCH_SIZE", "TIMEOUT"],
             "import_mode": "none",
             "_save": "Save",
         },
@@ -757,7 +753,7 @@ def test_app_and_host_toolchain_settings_only_render_and_resolve_on_machine(arch
     assert saved.status_code == 302
     persona.refresh_from_db()
     assert persona.config["TIMEOUT"] == 83
-    assert persona.config["BANDWIDTH_POLL_MS"] == forged["BANDWIDTH_POLL_MS"]
+    assert persona.config["NETWORKGRAPH_BATCH_SIZE"] == forged["NETWORKGRAPH_BATCH_SIZE"]
     assert not forged.keys() & persona.get_derived_config().keys()
     persona_config = get_config(persona=persona, machine=machine)
     assert {key: persona_config[key] for key in overrides} == overrides

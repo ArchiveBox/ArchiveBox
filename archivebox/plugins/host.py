@@ -1,5 +1,7 @@
 """ArchiveBox data and request operations supplied to plugin web integrations."""
 
+from datetime import timedelta
+from django.db.models import CharField, Count, F, Max, Min, Q, Sum
 from django.http import HttpResponse
 import json
 import os
@@ -55,32 +57,6 @@ def plugin_command_env(config=None) -> dict[str, str]:
     # Use the same runtime bootstrap as hooks so the installation's abxpkg
     # entrypoint remains available even without an activated virtualenv.
     return BinProvider.build_exec_env(base_env=PluginEnv.model_validate(dict(os.environ)).to_env(), extra_env=env)
-
-
-PROCESS_RECORD_FIELDS = (
-    "id",
-    "pid",
-    "parent_id",
-    "status",
-    "process_type",
-    "worker_type",
-    "cmd__0",
-    "started_at",
-    "ended_at",
-    "exit_code",
-    "archiveresult__plugin",
-    "archiveresult__snapshot__url",
-    "archiveresult__snapshot_id",
-    "archiveresult__hook_name",
-    "archiveresult__output_size",
-    "archiveresult__snapshot__title",
-    "archiveresult__snapshot__crawl_id",
-    "archiveresult__snapshot__crawl__label",
-    "iface__iface",
-    "iface__ip_local",
-    "iface__ip_public",
-    "iface__modified_at",
-)
 
 
 class ArchiveBoxHost:
@@ -862,10 +838,8 @@ class ArchiveBoxHost:
     @staticmethod
     def recent_hook_starts(seconds, *, persona_setting=None):
         """Read recent hook counts and any outstanding server deadlines."""
-        from datetime import timedelta
         from django.conf import settings
         from django.db import DatabaseError, connections
-        from django.db.models import Count, Min, Max, Q
         from django.utils import timezone
         from archivebox.config.common import normalize_runtime_config
         from archivebox.core.domain_grouping import domain_authority_from_key, domain_label_from_key
@@ -884,8 +858,13 @@ class ArchiveBoxHost:
         # this to the aggregate too, since recent starts include all statuses.
         deadline = Q(retry_at__gt=now, status=ArchiveResult.StatusChoices.FAILED, output_json__has_key="retry_at")
         query = ArchiveResult.objects.filter(recent | deadline, process_id__isnull=False).order_by().values_list(*fields)
-        # The bandwidth reader runs outside Django's request lifecycle. Close
+        # The background reader runs outside Django's request lifecycle. Close
         # its own connection after materializing the batch, never the UI's.
+        query = query.annotate(
+            total=Count("id", filter=recent),
+            first=Min("start_ts", filter=recent),
+            until=Max("retry_at", filter=deadline),
+        )
         try:
             # A background sample can outlive the scheduling pass that requested
             # it. Give the aggregate query its own operation in the reader thread.
@@ -894,13 +873,7 @@ class ArchiveBoxHost:
                 normalize_runtime_config(settings.CONFIG),
                 attributes=current_process_attributes(),
             ):
-                rows = list(
-                    query.annotate(
-                        total=Count("id", filter=recent),
-                        first=Min("start_ts", filter=recent),
-                        until=Max("retry_at", filter=deadline),
-                    ),
-                )
+                rows = list(query)
         except DatabaseError:
             if persona_setting:
                 raise
@@ -908,45 +881,33 @@ class ArchiveBoxHost:
         finally:
             if not persona_setting:
                 connections.close_all()
-        return [
-            (
-                ip,
-                domain_label_from_key(key),
-                count,
-                first.timestamp() if first else now.timestamp(),
-                until.timestamp() if until else 0,
-                *persona,
-                domain_authority_from_key(key) if until else None,
-            )
-            for ip, key, *persona, count, first, until in rows
-            if key
-        ]
+        results = []
+        for ip, key, *persona, count, first, until in rows:
+            if key:
+                deadline = until.timestamp() if until else 0
+                authority = domain_authority_from_key(key) if until else None
+                results.append((ip, domain_label_from_key(key), count, (first or now).timestamp(), deadline, *persona, authority))
+        return results
 
-    def process_records(self, request, *, after=None, ids=(), limit=128):
-        """Bounded current-machine processes plus newly created lifecycle rows."""
+    def process_records(self, request):
+        """Only sample the hooks currently running on this machine."""
         from archivebox.machine.models import Machine, Process
 
         require_superuser(request)
-        limit = min(max(limit, 1), 128)
-        processes = Process.objects.filter(machine=Machine.current_readonly())
-        fields = PROCESS_RECORD_FIELDS
-        if after:
-            # Advance a bounded primary-key window before filtering by machine.
-            # Sorting all historical rows for one machine would grow with the collection.
-            keys = list(Process.objects.filter(pk__gt=UUID(after)).order_by("pk").values_list("pk", flat=True)[:limit])
-            rows = list(processes.filter(pk__in=keys).values(*fields))
-            cursor = str(keys[-1]) if keys else after
-        else:
-            # Uses the existing (machine, process_type, -modified_at) index.
-            rows = list(processes.filter(process_type=Process.TypeChoices.HOOK).order_by("-modified_at").values(*fields)[:limit])
-            cursor = str(max(row["id"] for row in rows)) if rows else None
-        active = list(processes.filter(status="running").order_by().values(*fields)[:limit])
-        tracked = list(processes.filter(pk__in=[UUID(value) for value in ids[:128]]).values(*fields))
-        records = list({str(row["id"]): row for row in [*rows, *tracked, *active]}.values())
-        snapshot_ids = list(
-            dict.fromkeys(row["archiveresult__snapshot_id"] for row in [*active, *rows, *tracked] if row["archiveresult__snapshot_id"]),
-        )[:16]
-        return {"records": records, "cursor": cursor, "output_dirs": self._snapshot_output_dirs(snapshot_ids)}
+        if not (machine := Machine.current_readonly()):
+            return []
+        hooks = Process.objects.filter(machine=machine, status="running", process_type=Process.TypeChoices.HOOK)
+        return list(
+            hooks.order_by().values_list(
+                "pid",
+                "started_at",
+                "archiveresult__plugin",
+                "archiveresult__snapshot__crawl_id",
+                "iface__iface",
+                "iface__ip_local",
+                "iface__ip_public",
+            )
+        )
 
     @staticmethod
     def _snapshot_output_dirs(snapshot_ids):
@@ -968,123 +929,134 @@ class ArchiveBoxHost:
             )
         }
 
-    def process_history_records(self, request, *, before=None, since=None, limit=128):
-        """Page recorded downloads for the collection across machine identities."""
-        require_superuser(request)
-        reporters = self.download_reporters(request, self.plugin_catalog())
-        return self._process_history_page(request, reporters, before, since, limit)
-
-    def process_artifact_history_records(self, request, *, plugin, before=None, since=None, limit=32):
-        """Page completed plugin captures with their saved output directories."""
-        page = self._process_history_page(request, (plugin,), before, since, limit)
-        page["output_dirs"] = self._snapshot_output_dirs({row["archiveresult__snapshot_id"] for row in page["records"]})
-        return page
-
-    def bandwidth_groups(self, request, *, before=None, limit=256):
-        """Page the collection's crawl, plugin, and interface identities."""
-        from archivebox.core.models import ArchiveResult
-        from archivebox.crawls.models import Crawl
-        from archivebox.machine.models import NetworkInterface
-
-        require_superuser(request)
-        limit = min(max(limit, 1), 256)
-        crawls = Crawl.objects.order_by("-pk")
-        if before:
-            crawls = crawls.filter(pk__lt=UUID(before))
-        rows = list(crawls.values_list("pk", "label")[: limit + 1])
-        plugins, interfaces = [], {}
-        if not before:
-            plugins = list(ArchiveResult.objects.exclude(plugin="").order_by("plugin").values_list("plugin", flat=True).distinct())
-            for name, local, wan in (
-                NetworkInterface.objects.exclude(iface="").order_by("-modified_at", "-pk").values_list("iface", "ip_local", "ip_public")
-            ):
-                interfaces.setdefault(name, {"local": local, "wan": wan})
-        return {
-            "crawls": [(str(pk), label) for pk, label in rows[:limit]],
-            "plugins": plugins,
-            "interfaces": interfaces,
-            "cursor": str(rows[limit - 1][0]) if len(rows) > limit else None,
-        }
-
-    def _process_history_page(self, request, plugins, before, since, limit):
-        from datetime import timedelta
-
-        from django.utils import timezone
-
-        from archivebox.core.models import ArchiveResult
-        from archivebox.machine.models import Machine, Process
-
-        require_superuser(request)
-        limit = min(max(limit, 1), 128)
-        before_id = UUID(before) if before else None
-        complete = Process.objects.filter(status=Process.StatusChoices.EXITED, ended_at__isnull=False)
-        if since:
-            complete = complete.filter(ended_at__gt=since)
-        if since and timezone.now() - since <= timedelta(days=1, seconds=1):
-            # Hook completion updates modified_at. Use the existing recent
-            # machine/process index before joining archive results or logs.
-            recent = Process.objects.filter(
-                machine_id__in=Machine.objects.values("pk"),
-                process_type=Process.TypeChoices.HOOK,
-                modified_at__gt=since,
-            ).order_by()
-            if before_id:
-                recent = recent.filter(pk__lt=before_id)
-            query = complete.filter(pk__in=recent.values("pk"), archiveresult__plugin__in=plugins)
-            ids = list(query.order_by("-pk").values_list("pk", flat=True)[: limit + 1])
-        else:
-            # Select a bounded page of actual reporter results before reading
-            # Process rows. Old or incomplete captures can yield an empty page.
-            reports = ArchiveResult.objects.filter(plugin__in=plugins, process_id__isnull=False)
-            if before_id:
-                reports = reports.filter(process_id__lt=before_id)
-            ids = list(reports.order_by("-process_id").values_list("process_id", flat=True)[: limit + 1])
-        rows = list(complete.filter(pk__in=ids[:limit]).order_by("-pk").values(*PROCESS_RECORD_FIELDS))
-        return {
-            "records": rows,
-            "output_dirs": {},
-            "cursor": str(ids[limit - 1]) if len(ids) > limit else None,
-        }
-
-    def download_reporters(self, request, plugins):
-        """Identify plugins that can report completed download measurements."""
-        from archivebox.plugins.discovery import plugin_module
-
-        require_superuser(request)
-        return {
-            name: report
-            for name in dict.fromkeys(plugins)
-            if (report := getattr(plugin_module(name, "downloads"), "completed_downloads", None)) is not None
-        }
-
-    def process_log_tails(self, request, ids):
-        """Read bounded stderr tails for a page of completed processes."""
-        from django.db.models.functions import Right
-
+    def archive_result_sizes(self, request, since, source, plugins=(), file_hosts=None, until=None):
+        """Group before reading labels so a snapshot's URL never repeats for each hook."""
+        from collections import Counter
+        from functools import cache
+        from itertools import batched, pairwise
+        from concurrent.futures import ThreadPoolExecutor
+        from django.utils.timezone import now
+        from django.db import connection
+        from django.db.models.expressions import RawSQL
+        from django.db.models.functions import Cast, Substr
+        from archivebox.core.domain_grouping import domain_label_from_key, group_host
+        from archivebox.core.models import ArchiveResult, Snapshot
         from archivebox.machine.models import Process
 
         require_superuser(request)
-        # Use the primary-key index for the supplied page. Filtering on status
-        # in SQL can make SQLite scan every exited process and load its log.
-        rows = Process.objects.filter(pk__in=ids[:128]).order_by().annotate(tail=Right("stderr", 65536))
-        return {str(pk): tail for pk, status, tail in rows.values_list("pk", "status", "tail") if status == Process.StatusChoices.EXITED}
+        file_hosts = file_hosts or {}
+        results = ArchiveResult.objects.order_by()
+        if since:
+            results = results.filter(start_ts__gt=since)
+        if until:
+            results = results.filter(start_ts__lte=until)
+        aggregates: dict = {}
+        if source == "starts":
+            results = results.filter(process_id__isnull=False, start_ts__isnull=False)
+            aggregates.update(hits=Count("pk"), pid=Min(Cast("process_id", CharField())))
+        else:
+            results = results.filter(Q(output_size__gt=0) | Q(process_id__isnull=False))
+            # Background hooks wait for the page or other hooks. Summing
+            # that wait would count the same capture time many times over.
+            elapsed = Sum(F("end_ts") - F("start_ts"), filter=~Q(hook_name__contains=".bg.") & Q(end_ts__gt=F("start_ts")))
+            aggregates.update(size=Sum("output_size"), hits=Count("process_id", filter=Q(start_ts__isnull=False)), elapsed=elapsed)
+        if source == "links":
+            ids = results.filter(plugin__in=plugins).values("snapshot_id").distinct()[:20]
+            yield from Snapshot.objects.filter(pk__in=ids).order_by().values_list(Cast("pk", CharField()), Substr("url", 1, 256))
+            return
+        if source == "plugins":
+            yield from results.values_list("plugin").annotate(
+                Sum("output_size"), snaps=Count("snapshot_id", distinct=True), elapsed=elapsed
+            )
+            return
+
+        if source == "transfers":
+            aggregates.update({name: Sum("output_size", filter=Q(plugin=name)) for name in plugins})
+            # Each manifest describes the whole output directory. Group it
+            # inside PostgreSQL to keep millions of file records off the wire.
+            domain_for = cache(group_host)
+            for name, (prefix, sep) in file_hosts.items():
+                files = "output_files"
+                if connection.vendor == "postgresql":
+                    sql = """(SELECT json_object_agg(host, bytes) FROM (
+                        SELECT split_part(split_part(key, %s, -1), %s, 1) COLLATE "C" host, sum((value->>'size')::bigint) bytes
+                        FROM jsonb_each(output_files) WHERE strpos(key, %s)>0 GROUP BY 1
+                    ) totals)::text"""
+                    files = RawSQL(sql, (prefix, sep, prefix or sep), output_field=CharField())
+                aggregates[name] = Max(files, filter=Q(plugin=name, output_size__gt=0))
+
+        # Use one row per snapshot so the dashboard can sum each table
+        # without tracking snapshot IDs. The chart uses the first start,
+        # while admission uses actual hook times and IP addresses.
+        groups = results.values_list("snapshot_id").annotate(Min("start_ts"), **aggregates)
+
+        def read(bounds):
+            # Each worker owns its Django connection outside the request lifecycle.
+            low, high = bounds
+            try:
+                batch = groups.filter(snapshot_id__gte=low)
+                return list(batch.filter(snapshot_id__lt=high) if high else batch)
+            finally:
+                connection.close()
+
+        def batches():
+            if connection.vendor != "postgresql":
+                yield from batched(groups.iterator(chunk_size=256), 256)
+            elif source == "transfers" and (not since or (until or now()) - since > timedelta(days=1)):
+                # PostgreSQL runs the correlated JSON aggregate on one core.
+                # Partition at snapshot boundaries so no manifest or snapshot
+                # is split, even if the hooks ran on different days.
+                with connection.cursor() as cursor:
+                    cursor.execute(f"""
+                        SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS n
+                        FROM {Snapshot._meta.db_table}) s WHERE n % 4096 = 0 ORDER BY id
+                    """)
+                    bounds = [UUID(int=0), *(row[0] for row in cursor), None]
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    yield from pool.map(read, pairwise(bounds))
+            else:
+                # Server cursors bias the planner towards slow index scans.
+                yield from batched(groups, 8000)
+
+        for rows in batches():
+            if not rows:
+                continue
+            snapshots = Snapshot.objects.filter(pk__in=[r[0] for r in rows]).order_by()
+            fields = ("pk", "crawl_id", "reversed_domain", Substr("url", 1, 256), "crawl__label")
+            meta = {pk: (str(c), domain_label_from_key(d), url, label) for pk, c, d, url, label in snapshots.values_list(*fields)}
+            # Only the editor needs public IPs. One process per crawl in
+            # this batch avoids fetching a Process for every snapshot.
+            if source == "starts":
+                pids = {meta[pk][0]: UUID(pid) for pk, *_, pid in rows if pk in meta}
+                ips = dict(Process.objects.filter(pk__in=pids.values()).order_by().values_list("pk", "iface__ip_public"))
+            for pk, start, *values in rows:
+                if pk not in meta:
+                    continue
+                if source == "starts":
+                    values[1] = ips.get(pids[meta[pk][0]])
+                elif source == "transfers":
+                    sizes = {k: v for k, v in zip(plugins, values[3:], strict=True) if v}
+                    for name in sizes.keys() & file_hosts:
+                        prefix, sep = file_hosts[name]
+                        files, sizes[name] = sizes[name], Counter()
+                        # SQLite already has the manifest locally. Split
+                        # its paths with the same delimiters as PostgreSQL.
+                        if isinstance(files, str):
+                            files = json.loads(files)
+                        else:
+                            files = {k: v.get("size") for k, v in files.items() if (prefix or sep) in k}
+                        for path, size in files.items():
+                            host = (path.rpartition(prefix)[2] if prefix else path).partition(sep)[0]
+                            if host and size:
+                                sizes[name][domain_for(host)[0]] += size
+                    values[3:] = [sizes]
+                yield str(pk), *meta[pk], start.timestamp() if start else 0, *values
 
     def storage_domain(self, request):
         from archivebox.storage.transfers import storage_domain
 
         require_superuser(request)
         return storage_domain()
-
-    def group_domains(self, request, hosts):
-        """Group a bounded set of hostnames using the collection's offline PSL."""
-        from archivebox.core.domain_grouping import domain_suffixes
-
-        require_superuser(request)
-        return {
-            host: domain_suffixes()(host, include_psl_private_domains=False).top_domain_under_public_suffix or host
-            for host in hosts[:512]
-            if isinstance(host, str) and len(host) <= 253
-        }
 
     def collection_context(self, *, crawl_id=None, limit=20):
         import json

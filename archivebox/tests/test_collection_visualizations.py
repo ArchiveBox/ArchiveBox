@@ -96,6 +96,94 @@ def test_visualizations_are_registered_private_and_self_contained(admin_client):
     assert all(interface["rx"] >= 0 and interface["tx"] >= 0 for interface in telemetry.json()["interfaces"])
 
 
+@pytest.mark.django_db(transaction=True)
+def test_bandwidth_disk_history_without_processes(admin_client, crawl, cached_abxpkg_lib_dir):
+    from datetime import timedelta
+
+    from django.urls import reverse
+    from django.utils import timezone
+    from archivebox.core.models import ArchiveResult
+    from archivebox.machine.models import Process
+    from archivebox.workers.runner import run_crawl
+
+    crawl.urls = "https://archivebox.io/\nhttps://archivebox.io/robots.txt"
+    crawl.config = {"PLUGINS": "wget"}
+    crawl.save()
+    run_crawl(str(crawl.pk), show_progress=False)
+    captures = ArchiveResult.objects.filter(snapshot__crawl=crawl, plugin="wget", status="succeeded")
+    pids = list(captures.values_list("process_id", flat=True))
+    assert len(set(pids)) == 2 and None not in pids
+    # Delete the real hook processes through the admin to exercise SET_NULL
+    # and verify that both the metadata and captured bytes outlive the logs.
+    deleted = admin_client.post(
+        reverse("admin:machine_process_changelist"),
+        {"action": "delete_selected", "_selected_action": [str(pk) for pk in pids], "post": "yes"},
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert deleted.status_code == 302
+    assert not Process.objects.filter(pk__in=pids).exists()
+    assert captures.filter(process__isnull=True).count() == 2
+    # Equal timestamps must add both sizes, including after process cleanup.
+    captures.update(start_ts=timezone.now() - timedelta(hours=2))
+    size = 0
+    for result in captures:
+        assert result.output_size > 0
+        assert any(path.is_file() and path.stat().st_size for path in result.output_dir.rglob("*"))
+        size += result.output_size
+    endpoint = "/admin/bandwidth/data/"
+
+    def history(source, period="24h"):
+        response = admin_client.get(endpoint, {"source": source, "range": period}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200, response.content
+        return response.json()
+
+    data = history("disk")
+    job = data["crawls"][str(crawl.pk)]
+    totals = history("transfers")
+    # The WARC is a second copy of the download. Only the host directories
+    # contribute to transfer, while disk still includes every saved file.
+    transfer = sum(
+        meta["size"] for result in captures for path, meta in result.output_files.items() if "/" in path and not path.startswith("warc/")
+    )
+    assert 0 < transfer <= size
+    assert totals["plugins"]["wget"]["bandwidth"] == totals["crawls"][str(crawl.pk)]["bandwidth"] == transfer
+    assert sum(event["bytes"] for event in totals["events"].values()) == transfer
+    assert sum(row["bandwidth"] for row in totals["sites"].values()) == transfer
+    assert "archivebox.io" in totals["sites"] and "warc" not in totals["sites"]
+    assert job["disk"] == history("plugins")["plugins"]["wget"]["disk"] == size
+    assert job["snapshots"] == 2
+    assert sum(row["disk"] for row in data["events"].values()) == size
+    assert sum(row["snapshots"] for row in data["events"].values()) == 2
+    for kind, key in (("crawls", str(crawl.pk)), ("plugins", "wget")):
+        links = admin_client.get(endpoint, {"source": "links", "kind": kind, "id": key}, HTTP_HOST=ADMIN_TEST_HOST)
+        assert set(links.json().values()) == {"https://archivebox.io/", "https://archivebox.io/robots.txt"}
+    assert not data["sites"] and history("starts") == {}
+    assert history("disk", "1h")["crawls"] == {}
+    assert admin_client.get(endpoint, {"range": "bad"}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 400
+
+
+@pytest.mark.parametrize("offset", ["0", "-480"])
+def test_hook_start_history_bounds_skipped_results(admin_client, crawl, offset):
+    admin_client.cookies["GMT_OFFSET"] = offset
+    from datetime import timedelta
+    from django.utils import timezone
+    from archivebox.core.models import ArchiveResult
+    from archivebox.machine.models import Process
+
+    # Filter decisions never start a process.
+    start = timezone.now() - timedelta(minutes=1)
+    snapshot = Snapshot.objects.create(crawl=crawl, url="https://news.ycombinator.com/")
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="title", process=Process.current(), start_ts=start)
+    ArchiveResult.objects.create(snapshot=snapshot, plugin="wget", status="skipped", start_ts=timezone.now())
+    endpoint = "/admin/bandwidth/data/"
+    data = admin_client.get(endpoint, {"source": "disk", "range": "1h"}, HTTP_HOST=ADMIN_TEST_HOST).json()
+    assert data["sites"]["ycombinator.com"]["hits"] == 1
+    assert data["sites"]["ycombinator.com"]["snapshots"] == 1
+    assert list(data["events"]) == [str(int(start.timestamp() // 60) * 60)]
+    peaks = admin_client.get(endpoint, {"source": "starts", "range": "1h"}, HTTP_HOST=ADMIN_TEST_HOST).json()
+    assert peaks["ycombinator.com"][1::2] == [1, 1]
+
+
 def test_graph_stream_counts_every_capture_once(admin_client, crawl):
     parent = Snapshot.objects.create(crawl=crawl, url="https://news.google.co.uk/stream")
     Snapshot.objects.create(crawl=crawl, url="https://amazon.com/stream", parent_snapshot=parent)
