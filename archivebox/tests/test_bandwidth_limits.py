@@ -81,10 +81,13 @@ def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached
     from archivebox.workers.runner import run_crawl
     from django.utils import timezone
 
+    # Chrome starts the cooldown when the response arrives. Leave room for
+    # browser shutdown before Live Progress hides the expired deadline.
+    retry_after = 10
     httpserver.expect_request("/overloaded").respond_with_data(
         "Back later",
         status=status,
-        headers={"Retry-After": "4"},
+        headers={"Retry-After": str(retry_after)},
         content_type="text/html",
     )
     crawl.urls = httpserver.url_for("/overloaded")
@@ -103,7 +106,7 @@ def test_retry_after_releases_capture_and_retries_once(crawl, httpserver, cached
     card = admin_client.get("/progress.json", query, HTTP_HOST=ADMIN_TEST_HOST).json()["active_crawls"][0]
     assert card["retry_at"] == card["rate_limited_until"] == int(row.retry_at.timestamp() * 1000)
     assert card["active_snapshots"][0]["retry_history"][0]["reason"].startswith(f"HTTP {status} ")
-    assert (row.retry_at - start).total_seconds() >= 6
+    assert (row.retry_at - start).total_seconds() >= retry_after + 2
     assert len([r for r, _ in httpserver.log if r.path == "/overloaded"]) == 1
 
     time.sleep(max(0, (row.retry_at - timezone.now()).total_seconds()))
