@@ -148,7 +148,13 @@ def test_version_verifies_plugin_binary_instead_of_database_record(tmp_path):
     assert "(database)" not in result.stdout
     assert str(binary_path) in result.stdout
 
+    # The unfiltered command can reuse the report, but losing execute
+    # permission must invalidate it even if the directory stays unchanged.
+    full = run_archivebox_cmd(["version"], cwd=data_dir, env=env, check=True)
+    assert str(binary_path) in full.stdout
+    assert run_archivebox_cmd(["version"], cwd=data_dir, env=env, check=True).stdout == full.stdout
     binary_path.chmod(0o644)
+    assert str(binary_path) not in run_archivebox_cmd(["version"], cwd=data_dir, env=env, check=True).stdout
     result = run_archivebox_cmd(["version", "--binaries=git"], cwd=data_dir, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "not installed" in result.stdout
@@ -446,3 +452,32 @@ def test_version_invalid_option_fails(tmp_path):
     result = run_archivebox_cmd(["version", "--invalid-option"])
 
     assert result.returncode != 0
+
+
+def test_version_reuses_unchanged_collection_report(initialized_archive):
+    # Measure work instead of imposing a wall clock deadline on busy CI workers.
+    # The full report must stay identical without loading Django or the plugin CLI.
+    env = cli_env(PYTHONPROFILEIMPORTTIME="1", COLUMNS="500")
+
+    def report(**overrides):
+        result = run_archivebox_cmd(["version"], cwd=initialized_archive, env={**env, **overrides}, check=True)
+        assert "Binary Dependencies" in result.stdout and "Data locations" in result.stdout
+        return result
+
+    first = report()
+    assert "rich_click" in first.stderr
+    warm = report()
+    assert warm.stdout == first.stdout
+    assert "rich_click" not in warm.stderr
+    assert "django.conf" not in warm.stderr
+
+    # An environment change must take effect even when no file changed.
+    debug = report(DEBUG="True")
+    assert "DEBUG=True" in debug.stdout
+    assert "rich_click" in debug.stderr
+
+    run_archivebox_cmd(["config", "--set", "DEBUG=False"], cwd=initialized_archive, check=True)
+    assert "DEBUG=False" in report().stdout
+    assert "rich_click" not in report().stderr
+    (initialized_archive / "ArchiveBox.conf").touch()
+    assert "rich_click" in report().stderr

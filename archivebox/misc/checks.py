@@ -1,8 +1,6 @@
 __package__ = "archivebox.misc"
 
 from typing import Any
-from django_migration_live_progress.history import migration_name
-from django_migration_live_progress.progress import migration_counters
 import os
 import re
 import signal
@@ -122,6 +120,8 @@ def migration_notice(*, read_only=False, admin=False, defer_layout=False):
     from archivebox.config import CONSTANTS
     from archivebox.core.models import Snapshot
     from archivebox.misc.db import migration_in_progress, migration_node, migration_state
+    from django_migration_live_progress.history import migration_name
+    from django_migration_live_progress.progress import migration_counters
 
     node = migration_node()
     server = f"🖥️ {node} · v{CONSTANTS.VERSION}"

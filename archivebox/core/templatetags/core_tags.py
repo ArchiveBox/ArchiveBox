@@ -977,7 +977,7 @@ def system_warnings_banner(context):
     """
     if warning := getattr(context.get("request"), "migration_warning", ""):
         from django.db import DatabaseError
-        from archivebox.misc.checks import migration_counters
+        from django_migration_live_progress.progress import migration_counters
         from archivebox.misc.db import migration_in_progress
 
         # Reuse the admin bar's sample. Public pages only need the ETA,

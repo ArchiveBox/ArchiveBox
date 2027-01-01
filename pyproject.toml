@@ -463,7 +463,7 @@ src = { include = ["archivebox"], exclude = [".venv", "**/*.pyi", "**/__init__.p
 
 
 [project.scripts]
-archivebox = "archivebox.cli:main"
+archivebox = "archivebox.__main__:main"
 
 
 [project.urls]
