@@ -1,4 +1,4 @@
-{% load core_tags %}
+{% load core_tags %}{% if not continued %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -139,7 +139,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% for link in links %}{% snapshot_index_row link %}{% endfor %}
+                    {% endif %}{% for link in links %}{% snapshot_index_row link %}{% endfor %}{% if not remaining %}
                 </tbody>
             </table>
         </div>
@@ -166,4 +166,4 @@
         })()
     </script>
 </body>
-</html>
+</html>{% endif %}

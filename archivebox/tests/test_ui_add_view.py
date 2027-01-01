@@ -1413,10 +1413,12 @@ def test_plugin_grid_includes_settings_for_its_page_and_timestamps_last(admin_cl
         expected -= SYSTEM_PLUGIN_NAMES
         expected.discard("base")
         expected.add("crawl_defaults")
+        # The Persona form folds shared base settings into Crawl Defaults.
+        # Read their scope from the manifest so new shared fields are checked too.
         expected_keys = {
             key
             for key, metadata in config_field_metadata(include_execution=True).items()
-            if metadata["plugin"] == "archivebox"
+            if metadata["plugin"] in {"archivebox", "base"}
             and key != "PLUGINS"
             and key.isupper()
             and key not in CONSTANTS_CONFIG
@@ -1426,7 +1428,8 @@ def test_plugin_grid_includes_settings_for_its_page_and_timestamps_last(admin_cl
         }
         core_cards = [plugin for group in form.plugin_groups for plugin in group["plugins"] if plugin.get("is_core")]
         assert [plugin["name"] for plugin in core_cards] == ["crawl_defaults"]
-        expected_keys |= {"DOMAIN_RATE_LIMITS", "TIMEOUT", "MEMORY_LIMIT", "MEMORY_MIN_FREE", "USER_AGENT"}
+        expected_keys.add("DOMAIN_RATE_LIMITS")
+        assert {"COOKIES_FILE", "TIMEOUT", "MEMORY_LIMIT", "MEMORY_MIN_FREE", "USER_AGENT"} <= expected_keys
         assert {field["key"] for field in core_cards[0]["config_fields"]} == expected_keys
     assert set(names) == expected
     assert len(names) == len(expected)

@@ -80,9 +80,9 @@ from archivebox.core.permissions import (
     can_read_private_snapshot,
     can_add_crawl,
 )
+from archivebox.exports.urls import build_snapshot_export_urls
 from archivebox.core.routes_util import (
     build_admin_url,
-    build_snapshot_export_urls,
     build_original_url,
     build_snapshot_detail_url,
     build_snapshot_files_url,

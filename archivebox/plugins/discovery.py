@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Protocol, TypedDict, cast
 
 from abx_plugins import get_plugins_dir
+from abx_plugins.plugins.base.utils import resolve_config_default
 from abx_dl.catalog import PluginCatalog, PluginConfigResolver
 from django.utils.safestring import mark_safe
 from django_abx_plugins.discovery import Plugins
@@ -890,7 +891,16 @@ def discover_plugin_configs() -> dict[str, dict[str, Any]]:
     schemas are plugin package metadata, not live user config; runtime values
     still come from env/db config at each callsite.
     """
-    return get_plugin_config_resolver().schemas
+    schemas = get_plugin_config_resolver().schemas
+    # Forms, API metadata and the config model need the same default. Copy
+    # conditional properties so the catalog keeps the original declarations.
+    for schema in schemas.values():
+        if properties := schema.get("properties"):
+            schema["properties"] = {
+                key: {**prop, "default": resolve_config_default(prop)} if "x-default-if" in prop else prop
+                for key, prop in properties.items()
+            }
+    return schemas
 
 
 def get_opencode_provider_keys() -> frozenset[str]:

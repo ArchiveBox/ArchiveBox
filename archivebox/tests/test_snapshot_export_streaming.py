@@ -130,7 +130,7 @@ def test_metadata_export_actual_asgi_stream_closes_spool(initialized_archive, la
 @pytest.mark.parametrize("date_source", ["updated", "published", "empty"])
 @pytest.mark.parametrize("security_mode", ["safe-subdomains-fullreplay", "safe-onedomain-nojsreplay"])
 def test_public_rss_spool_matches_django_bytes_and_channel_date(client, crawl, date_source, security_mode):
-    from archivebox.api.v1_core import _snapshots_rss_response
+    from archivebox.exports.rss import _snapshots_rss_response
     from archivebox.core.routes_util import build_snapshot_detail_url, build_web_url
 
     set_machine_config(SERVER_SECURITY_MODE=security_mode)

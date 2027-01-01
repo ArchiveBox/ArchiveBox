@@ -134,6 +134,13 @@ assert process.wait(timeout=30) == 0, process.stderr_file.read_text()
 assert anonymous.get(private['status_url']).status_code == 403
 assert anonymous.get(private['download_url'], HTTP_X_ARCHIVEBOX_API_KEY=other_token.token).status_code == 403
 assert client.get(private['status_url']).status_code == 200
+history = '/admin/core/snapshot/export-jobs/'
+admin_host = 'admin.archivebox.localhost:5797'
+recent = client.get(history, HTTP_HOST=admin_host)
+assert recent.status_code == 200, recent.status_code
+assert private['id'] in {item['id'] for item in recent.json()['jobs']}
+assert anonymous.get(history, HTTP_HOST=admin_host).status_code == 403
+assert anonymous.get(history, HTTP_HOST=admin_host, HTTP_X_ARCHIVEBOX_API_KEY=other_token.token).json()['jobs'] == []
 # The worker runs without a request. Its archive must match the staff preview,
 # and the finished file must stop being downloadable when a grant is revoked.
 reader = get_user_model().objects.create_user(username='export-reader', is_staff=True)
@@ -154,6 +161,8 @@ with zipfile.ZipFile(io.BytesIO(b''.join(response.streaming_content))) as bundle
 response.close()
 saved[1].shared_with.remove(reader)
 assert staff.get(job['download_url']).status_code == 409
+Path(private['result']['destination'], 'site.zip').unlink()
+assert private['id'] not in {item['id'] for item in client.get(history, HTTP_HOST=admin_host).json()['jobs']}
 user.is_active = False
 user.save(update_fields=['is_active'])
 assert anonymous.get(private['download_url'], HTTP_X_ARCHIVEBOX_API_KEY=token.token).status_code == 401

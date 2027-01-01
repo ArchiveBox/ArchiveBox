@@ -5,7 +5,8 @@ import json
 import rich_click as click
 
 from archivebox.cli import cli_action_queryset, cli_action_record, cli_queryset, cli_user_is_restricted, get_cli_user_pk, require_cli_add
-from archivebox.misc.jsonl import write_record, write_record_table
+from archivebox.exports.export_formats import RECORD_FORMATS
+from archivebox.misc.jsonl import write_record
 
 
 @click.group()
@@ -14,12 +15,13 @@ def main():
 
 
 @main.command("list")
-@click.option("--format", type=click.Choice(["jsonl", "json", "csv", "tsv"]), default="jsonl")
+@click.option("--format", type=click.Choice(RECORD_FORMATS), default="jsonl")
 def list_folders(format):
     """List folders with rules, parent IDs and names."""
+    from archivebox.exports.queryset import export_queryset
     from archivebox.core.models import Folder
 
-    write_record_table((folder.to_json() for folder in cli_queryset(Folder).select_related("parent", "created_by")), format=format)
+    export_queryset(cli_queryset(Folder).select_related("parent", "created_by"), format)
 
 
 @main.command("get")

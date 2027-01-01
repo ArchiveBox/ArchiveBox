@@ -1,6 +1,6 @@
 [project]
 name = "archivebox"
-version = "1.0.0rc287"
+version = "1.0.0rc292"
 requires-python = ">=3.13"
 description = "Self-hosted internet archiving solution."
 authors = [{name = "Nick Sweeting", email = "pyproject.toml@archivebox.io"}]
@@ -116,8 +116,8 @@ dependencies = [
     ### Binary/Package Management
     "abxbus==2.5.117",                 # direct imports only; version constrained by abx-dl -> abx-plugins
     "abxpkg==1.13.263",                # direct imports only; version constrained by abx-dl -> abx-plugins
-    "abx-plugins[opencode]==1.14.564", # optional AI runtime clients are owned by the plugin
-    "abx-dl==1.14.231",       # shared abx-dl runtime
+    "abx-plugins[opencode]==1.14.577", # optional AI runtime clients are owned by the plugin
+    "abx-dl==1.14.236",       # shared abx-dl runtime
     ### UUID7 backport for Python <3.14
     "uuid7>=0.1.0; python_version < '3.14'",  # provides the uuid_extensions module on Python 3.13
     "browser-cookie3>=0.20.1",
@@ -480,7 +480,7 @@ Donate = "https://github.com/ArchiveBox/ArchiveBox/wiki/Donations"
 
 
 [tool.bumpver]
-current_version = "v1.0.0rc287"
+current_version = "v1.0.0rc292"
 version_pattern = "vMAJOR.MINOR.PATCH[PYTAGNUM]"
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"

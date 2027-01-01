@@ -9,8 +9,8 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from archivebox.cli.archivebox_snapshot import iter_snapshot_json
-from archivebox.core.exports import EXPORT_FIELDS, write_snapshot_metadata
+from archivebox.exports.queryset import iter_snapshot_json
+from archivebox.exports.queryset import EXPORT_FIELDS, write_snapshot_metadata
 from archivebox.core.models import Folder, Snapshot
 from archivebox.crawls.models import Crawl
 from archivebox.personas.models import Persona

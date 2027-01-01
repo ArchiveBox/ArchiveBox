@@ -7,7 +7,7 @@ import pytest
 from django.urls import reverse
 from django.utils import timezone
 
-from archivebox.core.exports import get_export_queryset
+from archivebox.exports.queryset import get_export_queryset
 from archivebox.core.models import Snapshot
 from archivebox.crawls.models import Crawl
 from archivebox.tests.conftest import ADMIN_TEST_HOST

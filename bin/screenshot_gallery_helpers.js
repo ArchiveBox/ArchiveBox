@@ -1450,8 +1450,8 @@ async function domainExportViews(page, clone, directory, baseUrl) {
   return [
     {name: 'Static snapshot index', url: index, path: new URL(index).pathname, source: 'archivebox/core/querysets.py'},
     {name: 'Static snapshot detail', url: `${detail}#${plugin}`, path: new URL(detail).pathname, source: 'archivebox/templates/core/snapshot.html'},
-    {name: 'Static site export', url: homeUrl, path: new URL(homeUrl).pathname, source: 'archivebox/domains/exports.py'},
-    {name: 'Static export internal navigation', url: nextUrl, path: new URL(nextUrl).pathname, source: 'archivebox/domains/exports.py'},
+    {name: 'Static site export', url: homeUrl, path: new URL(homeUrl).pathname, source: 'archivebox/exports/snapshot_exports.py'},
+    {name: 'Static export internal navigation', url: nextUrl, path: new URL(nextUrl).pathname, source: 'archivebox/exports/snapshot_exports.py'},
   ];
 }
 
@@ -1589,7 +1589,7 @@ async function waczExportViews(page, clone, directory, baseUrl) {
   await assertCapturedPage(await page.waitForFrame(frame => matchesViewerUrl(frame.url(), url, clone.nextUrl)), 'A Walk by the River');
   return [
     {name: 'WACZ site export', url, path: new URL(url).pathname, source: 'archivebox/domains/wacz.py', mode: `wait-preview-url:${clone.homeUrl}`},
-    {name: 'WACZ export internal navigation', url: nextPlayerUrl, path: new URL(url).pathname, source: 'archivebox/domains/exports.py', mode: `wait-preview-url:${clone.nextUrl}`},
+    {name: 'WACZ export internal navigation', url: nextPlayerUrl, path: new URL(url).pathname, source: 'archivebox/exports/snapshot_exports.py', mode: `wait-preview-url:${clone.nextUrl}`},
   ];
 }
 
@@ -1606,7 +1606,7 @@ async function storyView(page, adminBaseUrl, storyUrl, directory, baseUrl, viewe
   });
   if (await frame.evaluate(() => document.body.innerText.includes('Archived Page Not Found'))) throw new Error('The archived story is missing from the WACZ export.');
   await page.waitForFunction(story => new URLSearchParams(location.hash.slice(1)).get('url') === story, {}, viewerUrl);
-  return {name: 'WACZ archived story', url: story, path: new URL(url).pathname, source: 'archivebox/domains/exports.py', mode: `wait-preview-url:${viewerUrl}`};
+  return {name: 'WACZ archived story', url: story, path: new URL(url).pathname, source: 'archivebox/exports/snapshot_exports.py', mode: `wait-preview-url:${viewerUrl}`};
 }
 
 async function folderViews(page, libraryUrl, source, directory, baseUrl) {
@@ -1690,7 +1690,7 @@ async function folderViews(page, libraryUrl, source, directory, baseUrl) {
     from: originHomepage, to: storyUrl, viewerUrl, frame: next.url(),
   }, null, 2) + '\n');
   return [
-    {name: 'Export notification', url: libraryUrl, path: new URL(libraryUrl).pathname, source: 'archivebox/templates/static/exports.js', mode: 'export-notification'},
+    {name: 'Export notification', url: libraryUrl, path: new URL(libraryUrl).pathname, source: 'archivebox/exports/static/exports.js', mode: 'export-notification'},
     {name: 'Folder WACZ homepage', url: homepage, path: new URL(url).pathname, source: 'archivebox/domains/wacz.py', mode: `wait-preview-url:${viewerHomepage}`},
     {name: 'Folder WACZ story navigation', url: page.url(), path: new URL(url).pathname, source: 'archivebox/domains/wacz.py', mode: `wait-preview-url:${viewerUrl}`},
   ];

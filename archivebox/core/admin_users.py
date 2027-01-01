@@ -24,7 +24,7 @@ from django.urls import reverse
 from archivebox.auth.forms import validate_archive_username
 from archivebox.core.models import Snapshot
 from archivebox.core.permissions import can_view_snapshots, is_superuser, scoped_records
-from archivebox.core.routes_util import build_snapshot_export_urls
+from archivebox.exports.urls import build_snapshot_export_urls
 from django_abx_search.pagination.db import preview_query_budget, preview_timed_out
 from archivebox.workers.archive_jobs import enqueue_archive_user_delete
 from django_permission_grid.widgets import PermissionWidget
@@ -197,7 +197,7 @@ class CustomUserAdmin(UserAdmin):
         def snapshot_exports(obj):
             return mark_safe(
                 render_to_string(
-                    "core/snapshot_export_links.html",
+                    "exports/snapshot_export_links.html",
                     {"export_urls": build_snapshot_export_urls({"crawl__created_by__id__exact": obj.pk})},
                     request=request,
                 ),

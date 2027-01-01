@@ -30,7 +30,7 @@ def test_canonical_html_roles_cover_saved_page_and_article_producers():
 
 
 def test_canonical_html_uses_the_declared_file_order(client, saved_site):
-    from archivebox.domains.exports import captured_pages
+    from archivebox.exports.snapshot_exports import captured_pages
     from archivebox.plugins.discovery import get_snapshot_canonical_html
 
     snapshot, output, body = saved_site[0]
@@ -113,7 +113,7 @@ def test_original_domain_and_export_use_declared_saved_outputs(client, saved_sit
     assert response.status_code == 200
     assert b"New Links" in response.content
     destination = tmp_path / "export"
-    call_command("site_export", scope="news.ycombinator.com", format="html", destination=str(destination))
+    call_command("site_export", query="domain=news.ycombinator.com", format="html", destination=str(destination))
     pages = json.loads((destination / "pages.json").read_text())
     assert len(pages) == len(saved_site)
     assert all(f"/{plugin}/content.html" in page["path"] for page in pages)

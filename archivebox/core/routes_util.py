@@ -21,56 +21,6 @@ _URL_PATH_SAFE = "/@-._~!$&'()*+,;="
 _URL_FRAGMENT_SAFE = "/@-._~!$&'()*+,;="
 
 
-def build_snapshot_export_urls(filters, *, api=False, request=None) -> dict[str, str]:
-    """Export the full snapshot selection using stable, credential-free URLs."""
-    from django.apps import apps
-    from django.urls import reverse
-    from archivebox.core.exports import normalize_export_query, snapshot_admin_sort
-    from archivebox.search.config import get_search_mode
-    from archivebox.search.query import SNAPSHOT_PROVENANCE_SCOPES
-
-    query = normalize_export_query(filters)
-    if query.get("q") and request is not None:
-        query["search_mode"] = get_search_mode(query.get("search_mode") or "query", config=get_request_config(request))
-    if request is not None and not api and query.get("o"):
-        ordering = snapshot_admin_sort(query["o"], request=request)
-        query.pop("o")
-        if ordering:
-            query["sort"] = ",".join([*ordering, "-id"])
-    if api:
-        query["public_only"] = "1"
-        if not query.get("sort"):
-            query["sort"] = "-bookmarked_at,-created_at,id"
-    elif not query.get("sort") and not query.get("o") and not query.get("folder"):
-        query["sort"] = "-created_at,-id"
-    route = "api-1:snapshot_export" if api else "admin:core_snapshot_export"
-    formats = ("rss", "csv", "jsonl")
-    if apps.is_installed("archivebox.domains"):
-        formats += ("html_zip", "wacz")
-    suffix = "?" + query.urlencode() if query else ""
-    # A sidebar may build one set of these URLs per row. Within one
-    # request the reversed format paths are fixed; only the suffix varies.
-    cached_paths = request.__dict__.setdefault("_snapshot_export_route_paths", {}) if request is not None else {}
-    paths = cached_paths.get(route)
-    if paths is None:
-        paths = {format: reverse(route, args=[format]) for format in formats}
-        cached_paths[route] = paths
-    urls = {format: paths[format] + suffix for format in formats}
-    if api:
-        urls = {"rss_public": urls.pop("rss"), **urls}
-    # Public feeds reject admin-only provenance filters. Never offer a link
-    # that would have to drop the selected scope to return a usable feed.
-    elif not any(query.get(scope) for scope in SNAPSHOT_PROVENANCE_SCOPES):
-        public_query = query.copy()
-        public_query["public_only"] = "1"
-        urls = {
-            "rss": urls.pop("rss"),
-            "rss_public": paths["rss"] + "?" + public_query.urlencode(),
-            **urls,
-        }
-    return urls
-
-
 def split_host_port(host: str) -> tuple[str, str | None]:
     parsed = urlparse(f"//{host}")
     hostname = (parsed.hostname or host or "").lower()

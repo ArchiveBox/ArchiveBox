@@ -1,19 +1,20 @@
-"""Site export jobs use the existing Process lifecycle and logs."""
+"""Snapshot export jobs use the existing Process lifecycle and logs."""
 
-import json
-import hashlib
-import sys
 import fcntl
+import hashlib
+import json
+import sys
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 
 from archivebox.config import CONSTANTS
 from archivebox.machine.models import Machine, Process
 from archivebox.misc.logging_util import read_process_log_tail
 from django.utils import timezone
-from .scope import crawl_site_scope, site_snapshot_filters
 
-FORMATS = {"html_zip": "Static HTML ZIP", "html": "Static HTML to Disk", "wacz": "WACZ"}
+from .export_formats import ARCHIVE_FILES, ARCHIVE_FORMATS
+from .queryset import normalize_export_query
 
 
 @contextmanager
@@ -48,10 +49,8 @@ def launch_next_export():
             ProcessService.launch(queued)
 
 
-def export_log_prefix(scope=None, *, query=None, user=None, public_only=False):
-    from archivebox.core.exports import normalize_export_query
-
-    query = normalize_export_query(query if query is not None else site_snapshot_filters(scope or ""))
+def export_log_prefix(*, query, user=None, public_only=False):
+    query = normalize_export_query(query)
     principal = str(user.pk) if user is not None and user.is_authenticated else None
     selection = [sorted(query.lists()), principal, bool(public_only)]
     key = hashlib.sha256(json.dumps(selection, separators=(",", ":")).encode()).hexdigest()
@@ -59,10 +58,8 @@ def export_log_prefix(scope=None, *, query=None, user=None, public_only=False):
 
 
 def launch_export(
-    crawl=None,
     *,
-    scope=None,
-    query=None,
+    query,
     user=None,
     public_only=False,
     directory,
@@ -71,23 +68,26 @@ def launch_export(
     previous=None,
     parts=False,
 ):
-    from django.conf import settings
     from archivebox.config.common import normalize_runtime_config
-    from archivebox.core.exports import MAX_ARCHIVE_BYTES, normalize_export_query
     from archivebox.plugins.discovery import get_subprocess_env, plugin_operation
+    from django.conf import settings
+    from django.core.exceptions import SuspiciousFileOperation
+    from django.utils._os import safe_join
 
-    if query is not None and (scope or crawl is not None):
-        raise ValueError("Select a snapshot query or a domain scope, not both.")
-    query = normalize_export_query(query if query is not None else site_snapshot_filters(scope or crawl_site_scope(crawl)))
-    if format not in FORMATS:
+    query = normalize_export_query(query)
+    if format not in ARCHIVE_FORMATS:
         raise ValueError("Select an export format.")
-    format = next(value for value in FORMATS if value == format)
-    if format in {"html_zip", "wacz"}:
-        max_bytes = min(max_bytes, MAX_ARCHIVE_BYTES) if max_bytes and max_bytes > 0 else MAX_ARCHIVE_BYTES
-    parent = Path(directory)
-    if not parent.is_absolute():
+    if not Path(directory).is_absolute():
         raise ValueError("Enter an absolute server directory path.")
-    parent = parent.resolve()
+    # A web request can choose a subdirectory, never a different server path.
+    # Check both the submitted path and the actual target of any symlinks.
+    root = CONSTANTS.DATA_DIR / "exports"
+    try:
+        parent = Path(safe_join(root, directory)).resolve()
+    except SuspiciousFileOperation:
+        raise ValueError("Select a directory inside exports.") from None
+    if not parent.is_relative_to(root.resolve()):
+        raise ValueError("Select a directory inside exports.")
     process = Process(
         machine=Machine.current(),
         parent=previous or Process.current(),
@@ -146,13 +146,60 @@ def launch_export(
         return process
 
 
-def export_jobs(crawl=None, *, scope=None, query=None, user=None, public_only=False, process_id=None):
+def export_jobs(*, query, user=None, public_only=False, process_id=None):
     # Polling also advances the queue after an exporter was killed or crashed.
     launch_next_export()
-    query = query if query is not None else site_snapshot_filters(scope or crawl_site_scope(crawl))
     prefix = export_log_prefix(query=query, user=user, public_only=public_only)
     selected = Process.objects.filter(worker_type="site-export", pwd__startswith=prefix).defer("stdout", "stderr").order_by("-created_at")
     jobs = list(selected.filter(pk=process_id) if process_id is not None else selected[:10])
+    return _read_reports(jobs)
+
+
+def export_file(process) -> Path | None:
+    args = process.cmd
+    filename = ARCHIVE_FILES.get(args[args.index("--format") + 1])
+    if not filename:
+        return None
+    # The worker started with an absolute, resolved parent and a fresh directory.
+    # A link replacing either the directory or its file must never redirect a
+    # previous download to a different job.
+    destination = Path(args[args.index("--destination") + 1])
+    file = destination / filename
+    if destination.name != f"site-{process.pk}" or file.resolve() != file:
+        return None
+    return file if file.is_file() else None
+
+
+def recent_export_jobs(user):
+    from django.db.models import Q
+
+    # History spans filters. Only read logs for this account's downloads,
+    # and keep long-running jobs visible regardless of their start time.
+    now = timezone.now()
+    recent = (
+        Process.objects.filter(process_type=Process.TypeChoices.CLI, worker_type="site-export")
+        .filter(
+            Q(status__in=[Process.StatusChoices.QUEUED, Process.StatusChoices.RUNNING])
+            | Q(ended_at__gte=now - timedelta(hours=6), exit_code=0),
+        )
+        .exclude(delete_at__lte=now)
+        .defer("stdout", "stderr")
+        .order_by("-created_at")
+    )
+    jobs = []
+    for process in recent.iterator():
+        args = process.cmd
+        if "--parts" not in args or "--user" not in args or args[args.index("--user") + 1] != str(user.pk):
+            continue
+        if args[args.index("--format") + 1] not in ARCHIVE_FILES:
+            continue
+        if process.status == Process.StatusChoices.EXITED and export_file(process) is None:
+            continue
+        jobs.append(process)
+    return _read_reports(jobs)
+
+
+def _read_reports(jobs):
     for process in jobs:
         if process.status != Process.StatusChoices.QUEUED:
             process.poll()
@@ -170,6 +217,4 @@ def export_jobs(crawl=None, *, scope=None, query=None, user=None, public_only=Fa
                     break
         if not process.export_report and "--destination" in process.cmd:
             process.export_report = {"destination": process.cmd[process.cmd.index("--destination") + 1]}
-        format = process.cmd[process.cmd.index("--format") + 1]
-        process.export_label = FORMATS.get(format, format)
     return jobs

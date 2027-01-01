@@ -190,7 +190,7 @@ def get_crawl(request: HttpRequest, crawl_id: str, as_rss: bool = False, with_sn
     crawl = get_crawl_by_ref(crawl_id)
 
     if crawl and as_rss:
-        from archivebox.core.exports import normalize_export_query
+        from archivebox.exports.queryset import normalize_export_query
 
         query = normalize_export_query(request.GET)
         for key in ("as_rss", "with_snapshots", "with_archiveresults"):

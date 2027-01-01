@@ -90,7 +90,7 @@ def test_sidebar_names_are_display_only(admin_client, sidebar_data):
 
     from lxml import html
 
-    from archivebox.core.exports import normalize_export_query
+    from archivebox.exports.queryset import normalize_export_query
 
     pages, tag, folder = sidebar_data
     folder.name = "📁 C++ / R&D #1"
