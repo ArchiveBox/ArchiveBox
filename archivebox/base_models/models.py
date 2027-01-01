@@ -158,7 +158,7 @@ class ModelWithDeleteAfter(models.Model):
 
         return get_config(include_machine=False, resolve_plugins=False).DELETE_AFTER
 
-    def set_delete_at_from_config(self, config_value=None) -> bool:
+    def set_delete_at_from_config(self, config_value=None, *, started_at=None) -> bool:
         if self.delete_at is not None:
             return False
 
@@ -176,7 +176,9 @@ class ModelWithDeleteAfter(models.Model):
         if duration is None:
             return False
 
-        self.delete_at = (getattr(self, "created_at", None) or timezone.now()) + duration
+        # Restarting replaces the contents but keeps the original crawl's
+        # creation timestamp and the archive path derived from it.
+        self.delete_at = (started_at or getattr(self, "created_at", None) or timezone.now()) + duration
         return True
 
     @classmethod

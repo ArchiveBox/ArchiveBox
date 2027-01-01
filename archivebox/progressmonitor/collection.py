@@ -259,6 +259,14 @@ def capture_times(crawl_id, snapshot_id, sampled_at):
     }
 
 
+def clear_crawl_summary(crawl_id):
+    # Restart reuses the crawl ID. Drop both the sample and its refresh
+    # throttle so the first poll can measure the replacement snapshots.
+    key = f"progress-crawl:{crawl_id}:all"
+    caches["progress"].delete_many([key, f"{key}:refresh"])
+    caches["thumbnails"].delete(f"live:crawl:{crawl_id}")
+
+
 def crawl_summary(crawl_id, *, snapshot_id=None, completed=None, total=None, active=False):
     """Sample sealed snapshot metadata without adding table scans to polls."""
     # A poll can land on any HTTP worker. Share the aggregate and its

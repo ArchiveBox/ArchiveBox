@@ -416,17 +416,15 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
     def capture_processes(self):
         """Collect this run's executors after writers stop, before losing the result links."""
-        from django.contrib.contenttypes.models import ContentType
-        from archivebox.machine.models import ConfigSet, Process
+        from archivebox.machine.models import Process
 
         # ArchiveResult.process points *to* Process. Many hooks (including
         # CrawlSetup) never have a result, and binary setup has no ConfigSet.
         executions = Process.objects.filter(process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY))
-        configs = ConfigSet.objects.filter(created_from_type=ContentType.objects.get_for_model(self), created_from_id=str(self.pk))
         ids = set(executions.filter(archiveresult__snapshot__crawl=self).values_list("pk", flat=True))
         # Neither pwd nor config_set_id is indexed. Bound both lookups to
         # processes created since submission, even for a newly queued crawl.
-        owned = Q(config_set_id__in=configs)
+        owned = Q(config_set_id__in=self.config_sets())
         for directory in self.output_dir_candidates:
             # Match the UUID component on other collection mounts too.
             owned |= Q(pwd__endswith=f"/{directory.name}") | Q(pwd__contains=f"/{directory.name}/")
@@ -545,7 +543,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
     def missing_delete_at_candidates(cls):
         return cls.objects.filter(delete_at__isnull=True, config__has_key="DELETE_AFTER").only("id", "created_at", "delete_at", "config")
 
-    def save(self, *args, update_existing_snapshots=True, **kwargs):
+    def save(self, *args, update_existing_snapshots=True, config_overrides=None, **kwargs):
         update_fields = kwargs.get("update_fields")
         if self.folder_id and (self._state.adding or update_fields is None or {"folder", "folder_id"}.intersection(update_fields)):
             from archivebox.core.models import Folder
@@ -567,6 +565,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         is_new = self._state.adding or old_crawl is None
         persona = self.persona if self.persona_id else None
         if self._state.adding or old_crawl is None:
+            if config_overrides is None and (config or persona):
+                config_overrides = config
             config = build_crawl_config_snapshot(persona=persona, overrides=config)
         else:
             config = {
@@ -593,17 +593,35 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             if update_fields is not None:
                 kwargs["update_fields"] = tuple(dict.fromkeys([*update_fields, "config"]))
 
-        if (
-            old_crawl
-            and old_crawl.created_by_id != self.created_by_id
-            and (update_fields is None or {"created_by", "created_by_id"}.intersection(update_fields))
-        ):
-            from archivebox.workers.archive_jobs import queue_owner_changes
+        if old_crawl and config_overrides is None and update_fields is None and config != old_crawl.config:
+            from archivebox.machine.models import ConfigSet
 
-            with transaction.atomic(using=kwargs.get("using")):
-                queue_owner_changes(type(self).objects.filter(pk=self.pk), "created_by", self.created_by_id)
-                self.created_by_id = old_crawl.created_by_id
+            # Admin saves a full form. Only edits should survive a restart.
+            # BEFORE_QUEUE writes individual fields for this attempt and
+            # must be re-evaluated against the next persona.
+            config_overrides = {**old_crawl.config_overrides(), **ConfigSet.overrides(config, old_crawl.config or {})}
+
+        change_owner = (
+            old_crawl is not None
+            and old_crawl.created_by_id != self.created_by_id
+            and (update_fields is None or not {"created_by", "created_by_id"}.isdisjoint(update_fields))
+        )
+        if change_owner or config_overrides is not None:
+            from archivebox.misc.db import sqlite_immediate_transaction_mode
+
+            # Publish both rows together. Save signals read before INSERT,
+            # so concurrent shares cannot safely upgrade a deferred SQLite
+            # transaction. Keep config resolution outside the two writes.
+            using = kwargs.get("using") or "default"
+            with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using, savepoint=False):
+                if change_owner and old_crawl is not None:
+                    from archivebox.workers.archive_jobs import queue_owner_changes
+
+                    queue_owner_changes(type(self).objects.filter(pk=self.pk), "created_by", self.created_by_id)
+                    self.created_by_id = old_crawl.created_by_id
                 super().save(*args, **kwargs)
+                if config_overrides is not None:
+                    self.record_config_overrides(config_overrides)
         else:
             super().save(*args, **kwargs)
         if is_new and self.status == self.StatusChoices.QUEUED:
@@ -630,19 +648,51 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         children = Snapshot.objects.filter(crawl_id=self.pk).filter(Q(permissions=old_permissions) | Q(permissions__isnull=True))
         return children.update_snapshot_permissions(normalize_permissions(new_permissions))
 
-    def crawl_taken_over(self):
+    def config_sets(self):
         from django.contrib.contenttypes.models import ContentType
-        from archivebox.machine.models import ConfigSet, Process
+        from archivebox.machine.models import ConfigSet
+
+        return ConfigSet.objects.filter(
+            created_from_type=ContentType.objects.get_for_model(self),
+            created_from_id=str(self.pk),
+        ).order_by("-created_at", "-pk")
+
+    def record_config_overrides(self, overrides):
+        from archivebox.config.common import normalize_runtime_config
+        from archivebox.plugins.discovery import plugins
+        from archivebox.machine.models import ConfigSet
+
+        # The runner's ConfigSet is written too late for an immediate edit
+        # and goes away with the captures. Keep the caller's choices, even
+        # when empty or equal to defaults. Never persist execution secrets.
+        inputs = normalize_runtime_config(overrides)
+        config = self.config or {}
+        choices = {key: inputs[key] for key in inputs.keys() & config.keys()}
+        if "PLUGINS" in config and plugins.explicit_enabled_keys(inputs):
+            choices["PLUGINS"] = config["PLUGINS"]
+        ConfigSet.objects.create(created_from=self, created_from_label="Crawl", config=choices)
+
+    def config_overrides(self) -> dict[str, Any]:
+        """Recover the settings to carry forward when rebuilding this crawl."""
+        from archivebox.config.common import build_crawl_config_snapshot
+        from archivebox.machine.models import ConfigSet
+
+        inputs = self.config_sets().filter(created_from_label="Crawl").first()
+        if inputs:
+            return inputs.config
+
+        # Older crawls only stored the resolved values. Preserve differences
+        # from the old persona rather than discarding custom limits or filters.
+        return ConfigSet.overrides(self.config or {}, build_crawl_config_snapshot(persona=self.persona))
+
+    def crawl_taken_over(self):
+        from archivebox.machine.models import Process
         from archivebox.storage.cleanup import destination
 
         # Each runner records Crawl.config before starting its setup hooks. The
         # live Process claim is gone by upload time, but these rows still identify
         # the attempts that wrote separate crawl logs under the same archive key.
-        attempts = ConfigSet.objects.filter(
-            created_from_type=ContentType.objects.get_for_model(self),
-            created_from_id=str(self.pk),
-            created_from_label="Crawl.config",
-        ).order_by("-created_at", "-pk")
+        attempts = self.config_sets().filter(created_from_label="Crawl.config")
         latest = attempts.values_list("process__machine_id", "process__machine__config___ARCHIVE_STORAGE_WORKER").first()
         machine_id = Process.current().machine_id
         if not latest or latest[0] == machine_id or latest[1] != destination():

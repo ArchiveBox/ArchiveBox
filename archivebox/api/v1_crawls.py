@@ -22,6 +22,7 @@ from archivebox.core.models import Folder, Snapshot, apply_explicit_status
 from archivebox.core.permissions import permits_snapshot_link
 from archivebox.config.common import get_config
 from archivebox.crawls.models import Crawl
+from archivebox.machine.models import ConfigSet
 from archivebox.misc.db import sqlite_immediate_transaction_mode
 from archivebox.misc.serve_static import RangedFileReader, _is_asgi_request, _stream_ranged_file_async
 from archivebox.misc.util import filter_queryset_by_uuid_substring, validate_url
@@ -255,12 +256,18 @@ def crawl_file_nested_2(request: HttpRequest, crawl_id: str, folder: str, subfol
     return crawl_file(request, crawl_id, f"{folder}/{subfolder}/{filename}")
 
 
-def _crawl_updates(data: CrawlUpdateSchema) -> dict:
+def _crawl_updates(crawl: Crawl, data: CrawlUpdateSchema) -> tuple[dict, dict | None, bool, bool]:
     """Validate the complete request before stopping work or removing files."""
+    from archivebox.plugins.discovery import plugins
+    from archivebox.config.common import (
+        ArchiveBoxConfig,
+        SENSITIVE_CONFIG_VALUE_REDACTED,
+        build_crawl_config_snapshot,
+        crawl_config_defaults,
+        normalize_runtime_config,
+    )
     from archivebox.personas.importers import validate_persona_name
     from archivebox.personas.models import Persona
-
-    from archivebox.config.common import SENSITIVE_CONFIG_VALUE_REDACTED, build_crawl_config_snapshot
 
     fields = data.model_fields_set
     if data.action not in (None, "start", "pause", "resume", "unpause", "cancel"):
@@ -288,16 +295,64 @@ def _crawl_updates(data: CrawlUpdateSchema) -> dict:
             updates["persona"] = Persona.get_or_create_named(name)
     except ValidationError as error:
         raise HttpError(400, " ".join(error.messages)) from error
+    persona = updates.get("persona", crawl.persona)
+    persona_changed = persona != crawl.persona
+    depth_changed = updates.get("max_depth", crawl.max_depth) != crawl.max_depth
+    current = crawl.config or {}
+    supplied = {}
     if data.config:
-        # Apply only requested, crawl-scoped values. Never write a redaction
-        # placeholder back over settings echoed by a client.
-        supplied = {key: value for key, value in data.config.items() if value != SENSITIVE_CONFIG_VALUE_REDACTED}
-        try:
-            frozen = build_crawl_config_snapshot(persona=updates.get("persona"), overrides=supplied)
-        except ValueError as error:
-            raise HttpError(400, "Invalid crawl configuration") from error
-        updates["config"] = {key: frozen[key] for key in supplied.keys() & frozen.keys()}
-    return updates
+        # Host settings, execution credentials and unrecognized keys cannot
+        # invalidate a capture, even if inherited defaults have since changed.
+        inputs = normalize_runtime_config({k: v for k, v in data.config.items() if v != SENSITIVE_CONFIG_VALUE_REDACTED})
+        keys = ArchiveBoxConfig._crawl_frozen_keys() | plugins.explicit_enabled_keys(inputs)
+        supplied = {k: v for k, v in inputs.items() if k in keys}
+    # A repeated edit must not restart a crawl because server defaults
+    # changed. On a persona switch an explicit empty list still overrides
+    # the new persona even if the previous list was empty too.
+    if not persona_changed:
+        supplied = ConfigSet.overrides(supplied, current)
+    # Metadata and worker routing don't invalidate captured bytes. In
+    # particular, editing retention must never silently delete snapshots.
+    metadata = {"PERMISSIONS", "DELETE_AFTER", "CRAWL_AFFINITY"}
+    rebuild = (
+        persona_changed
+        or data.delete_existing_snapshots
+        or (depth_changed and data.delete_existing_snapshots is None)
+        or bool(supplied.keys() - metadata)
+    )
+    overrides = None
+    try:
+        if rebuild or supplied:
+            overrides = {**crawl.config_overrides(), **supplied}
+        check_permissions = rebuild or "persona" in updates or "PERMISSIONS" in supplied
+        defaults = crawl_config_defaults(get_config(persona=persona)) if check_permissions else {}
+        if rebuild:
+            # Add resolves plugin selection, fallbacks and which keys must
+            # stay live. Replace the entire frozen mapping so keys absent
+            # under the new persona no longer shadow its runtime settings.
+            config = build_crawl_config_snapshot(
+                persona=persona,
+                overrides={**defaults, **(overrides or {}), "PERMISSIONS": supplied.get("PERMISSIONS", crawl.permissions)},
+            )
+        elif supplied:
+            frozen = build_crawl_config_snapshot(persona=persona, overrides=supplied)
+            config = {**current, **{key: frozen[key] for key in supplied.keys() & frozen.keys()}}
+        else:
+            config = dict(current)
+        if check_permissions:
+            # Changing accounts alone must never publish a private URL.
+            permissions = defaults["PERMISSIONS"]
+            if not permits_snapshot_link(config.get("PERMISSIONS", crawl.permissions), permissions):
+                config["PERMISSIONS"] = permissions
+    except ValueError as error:
+        raise HttpError(400, "Invalid crawl configuration") from error
+
+    changed = {key for key in config.keys() | current.keys() if config.get(key) != current.get(key)}
+    if changed:
+        updates["config"] = config
+    capture_changed = persona_changed or depth_changed or bool(changed - metadata)
+    delete = capture_changed if data.delete_existing_snapshots is None else data.delete_existing_snapshots
+    return updates, overrides if changed else None, delete, delete or capture_changed or "CRAWL_AFFINITY" in changed
 
 
 def _snapshot_edits(crawl, updates, config, user):
@@ -318,7 +373,7 @@ def _snapshot_edits(crawl, updates, config, user):
 
 @router.patch("/crawl/{crawl_id}", response=CrawlPatchResponseSchema, url_name="patch_crawl")
 def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
-    """Apply edits together. By default, only a changed persona or depth replaces snapshots.
+    """Restart when the persona, depth or capture settings change.
 
     delete_existing_snapshots forces or prevents replacement. update_existing_snapshots
     propagates metadata to retained snapshots. Omit status to preserve a pause.
@@ -327,25 +382,23 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
     from archivebox.crawls.locks import crawl_lifecycle_lock
 
     crawl = get_crawl_by_ref(crawl_id)
-    updates = _crawl_updates(data)
-    config = updates.pop("config", {})
-    permissions = get_config(persona=updates["persona"]).PERMISSIONS if "persona" in updates else None
+    updates, overrides, delete, capture_edit = _crawl_updates(crawl, data)
+    config = ConfigSet.overrides(updates["config"], crawl.config or {}) if "config" in updates else {}
     action = data.action or {"paused": "pause", "sealed": "cancel", "started": "resume", "queued": "resume"}.get(data.status or "")
 
-    # Compare against stored values under the same lock as the pause. A form
-    # may echo the depth and persona on every tag edit.
+    # Resolve and validate settings before taking the writer lock or stopping
+    # a capture. Only apply that decision to the inputs we actually checked.
     with sqlite_immediate_transaction_mode("default"), transaction.atomic():
+        original = crawl
         crawl = get_object_or_404(Crawl.objects.select_for_update(), pk=crawl.pk)
+        if (crawl.persona_id, crawl.max_depth, crawl.config) != (original.persona_id, original.max_depth, original.config):
+            raise HttpError(409, "Crawl settings changed during update")
         if action == "start" and crawl.status != Crawl.StatusChoices.QUEUED:
             raise HttpError(409, "Crawl is no longer queued")
-        changed = any(updates[key] != getattr(crawl, key) for key in {"max_depth", "persona"} & updates.keys())
-        delete = changed if data.delete_existing_snapshots is None else data.delete_existing_snapshots
-        hook_changes = any(config[key] != (crawl.config or {}).get(key) for key in config.keys() - {"PERMISSIONS", "DELETE_AFTER"})
-        capture_edit = delete or changed or hook_changes
         if delete:
             crawl.snapshot_set.filter(status=Snapshot.StatusChoices.STARTED).request_delete()
         paused_here = capture_edit and crawl.pause()
-        if "CRAWL_AFFINITY" in config and config["CRAWL_AFFINITY"] != (crawl.config or {}).get("CRAWL_AFFINITY") and crawl.is_paused:
+        if "CRAWL_AFFINITY" in config and crawl.is_paused:
             from archivebox.crawls.locks import _queued_crawls
 
             # Pause normally reserves the next attempt for the old machine,
@@ -361,7 +414,7 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
         expected_status = crawl.status
         processes = None
         if delete:
-            if not Crawl.objects.filter(pk=crawl.pk, status=expected_status).exists():
+            if not Crawl.objects.filter(pk=crawl.pk, status=expected_status, modified_at=crawl.modified_at).exists():
                 raise HttpError(409, "Crawl status changed during update")
             processes = crawl.capture_processes()
             crawl.snapshot_set.all().delete()
@@ -370,28 +423,43 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
             crawl = get_object_or_404(Crawl.objects.select_for_update(no_key=True), pk=crawl.pk)
             if capture_edit and crawl.status != expected_status:
                 raise HttpError(409, "Crawl status changed during update")
+            if "config" in updates and crawl.config != original.config:
+                raise HttpError(409, "Crawl settings changed during update")
             if processes is not None:
+                from archivebox.progressmonitor.collection import clear_crawl_summary
+
                 processes.delete()
-            if permissions and not permits_snapshot_link(config.get("PERMISSIONS", crawl.permissions), permissions):
-                config["PERMISSIONS"] = permissions
-            if config:
-                updates["config"] = {**(crawl.config or {}), **config}
-            if "DELETE_AFTER" in config:
+                updates.update(num_uses_succeeded=0, num_uses_failed=0)
+                transaction.on_commit(lambda: clear_crawl_summary(crawl.pk), robust=True)
+            if delete or "DELETE_AFTER" in config:
                 crawl.delete_at = None
-                crawl.set_delete_at_from_config(config["DELETE_AFTER"])
+                crawl.set_delete_at_from_config(
+                    updates.get("config", crawl.config or {}).get("DELETE_AFTER", "0"),
+                    started_at=timezone.now() if delete else None,
+                )
                 updates["delete_at"] = crawl.delete_at
             if not crawl.is_paused and "retry_at" in data.model_fields_set:
                 updates["retry_at"] = data.retry_at
             for field, value in updates.items():
                 setattr(crawl, field, value)
             if updates:
-                crawl.save(update_fields=[*updates, "modified_at"], update_existing_snapshots=data.update_existing_snapshots)
+                crawl.save(
+                    update_fields=[*updates, "modified_at"],
+                    update_existing_snapshots=data.update_existing_snapshots,
+                    config_overrides=overrides,
+                )
             if data.update_existing_snapshots and not delete:
                 _snapshot_edits(crawl, updates, config, request.user)
 
             # STARTED is a worker lease. Never manufacture one by assigning
             # status directly or disturb an active worker for a metadata edit.
-            if action in ("cancel", "pause"):
+            if action == "pause" and delete and crawl.status == Crawl.StatusChoices.SEALED:
+                # A sealed job cannot pause. Its replacement is a new job
+                # and must have a resumable seed even when started paused.
+                from archivebox.workers.models import RETRY_AT_MAX
+
+                crawl.update_and_requeue(status=Crawl.StatusChoices.PAUSED, retry_at=RETRY_AT_MAX)
+            elif action in ("cancel", "pause"):
                 apply_explicit_status(crawl, Crawl.StatusChoices.SEALED if action == "cancel" else Crawl.StatusChoices.PAUSED)
             elif (crawl.is_paused and (paused_here or action in ("resume", "unpause"))) or (
                 crawl.status == Crawl.StatusChoices.SEALED and (delete or data.status in Crawl.RUNNABLE_STATES)

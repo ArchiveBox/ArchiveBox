@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from uuid import UUID
 
@@ -57,6 +58,12 @@ def test_sealed_crawl_only_restarts_explicitly(submission):
     fresh = crawl.snapshot_set.get()
     assert fresh.pk not in {captured.pk, pending.pk} and fresh.url == URL and fresh.status == "queued"
 
+    crawl.cancel()
+    patch({"status": "paused", "config": {"CRAWL_MAX_URLS": 25}})
+    assert crawl.is_paused and crawl.retry_at == RETRY_AT_MAX
+    seed = crawl.snapshot_set.get()
+    assert seed.pk != fresh.pk and seed.is_paused and seed.url == URL
+
 
 @pytest.mark.parametrize(
     "edit",
@@ -72,6 +79,190 @@ def test_invalid_patch_cannot_delete_snapshots(submission, edit):
     crawl, captured, pending, patch = submission
     patch({"delete_existing_snapshots": True, "persona": "Work", **edit}, status=400)
     assert crawl.status == "queued" and crawl.snapshot_set.count() == 2
+
+
+def test_persona_change_replaces_inherited_url_filters(submission):
+    from archivebox.config.url_presets import url_presets
+    from archivebox.personas.models import Persona
+
+    crawl, _, _, patch = submission
+    exclusions = [f"preset:{key}" for key in url_presets()["defaultExclusions"]]
+    Persona.objects.update_or_create(name="Work", defaults={"config": {"URL_DENYLIST": ""}})
+    patch({"persona": "Work"})
+    assert not crawl.get_url_denylist()
+    patch({"persona": "Anonymous"})
+    assert crawl.get_url_denylist() == exclusions
+    assert crawl.url_passes_filters(URL)
+    assert not crawl.url_passes_filters("https://mail.google.com/mail/u/0/", depth=1)
+    assert not crawl.url_passes_filters("https://github.com/login")
+
+    patch({"persona": "Default"})
+    assert crawl.get_url_denylist() == exclusions
+    patch({"persona": "Work"})
+    assert crawl.url_passes_filters("https://mail.google.com/mail/u/0/", depth=1)
+    patch({"persona": "Anonymous", "config": {"URL_DENYLIST": ""}})
+    assert not crawl.get_url_denylist()
+    patch({"persona": "Anonymous", "config": {"URL_DENYLIST": "preset:banking"}})
+    patch({"persona": "Default"})
+    assert crawl.get_url_denylist() == ["preset:banking"]
+
+
+def test_persona_restart_rebuilds_capture_settings_and_state(submission):
+    from archivebox.config.common import get_config
+    from archivebox.personas.models import Persona
+
+    crawl, captured, pending, patch = submission
+    work = Persona.get_or_create_named("Work")
+    work.config = {
+        "USER_AGENT": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        "CRAWL_MAX_URLS": 42,
+        "CRAWL_MAX_CONCURRENT_SNAPSHOTS": 2,
+        "DELETE_AFTER": "7d",
+        "PLUGINS": "wget",
+        "PERMISSIONS": "private",
+    }
+    work.save()
+    patch({"config": {"TIMEOUT": 45}, "delete_existing_snapshots": False})
+    Crawl.objects.filter(pk=crawl.pk).update(num_uses_succeeded=2, num_uses_failed=1)
+    restarted = timezone.now()
+    result = patch({"persona": work.name, "config": {"SNAPSHOT_MAX_SIZE": 1048576}})
+    assert result["delete_existing_snapshots"]
+    fresh = Crawl.objects.create(
+        urls=URL,
+        created_by=crawl.created_by,
+        persona=work,
+        config={"TIMEOUT": 45, "SNAPSHOT_MAX_SIZE": 1048576},
+    )
+    assert crawl.config == fresh.config
+    assert crawl.num_uses_succeeded == crawl.num_uses_failed == 0
+    assert restarted + timedelta(days=7) <= crawl.delete_at <= timezone.now() + timedelta(days=7)
+    seed = crawl.snapshot_set.get()
+    assert seed.pk not in {captured.pk, pending.pk}
+    assert seed.delete_at == seed.created_at + timedelta(days=7)
+    assert seed.permissions == "private"
+    runtime = get_config(snapshot=seed)
+    assert work.config is not None
+    assert runtime.USER_AGENT == work.config["USER_AGENT"]
+    assert runtime.CRAWL_MAX_URLS == 42 and runtime.TIMEOUT == 45
+
+    # Switching away must also remove inherited keys that have no value
+    # under the next persona. A new profile cannot make this crawl public.
+    patch({"persona": "Default"})
+    assert crawl.permissions == "private"
+    assert crawl.delete_at is None
+    assert crawl.config["TIMEOUT"] == 45 and crawl.config["SNAPSHOT_MAX_SIZE"] == 1048576
+    assert crawl.config["USER_AGENT"] != work.config["USER_AGENT"]
+    assert crawl.config["PLUGINS"] != work.config["PLUGINS"]
+    assert not Snapshot.objects.filter(pk=seed.pk).exists()
+
+
+def test_restart_before_first_capture_uses_current_persona_limits(client, api_admin_user, api_headers):
+    from archivebox.personas.models import Persona
+
+    persona = Persona.get_or_create_named("Work")
+    persona.config = {"CRAWL_MAX_URLS": 25, "CRAWL_TIMEOUT": 3600, "SNAPSHOT_MAX_SIZE": 1048576, "CRAWL_MAX_SIZE": 10485760}
+    persona.save()
+    # Omission inherits the persona. Explicit zero means unlimited, and an
+    # explicit limit can happen to equal the current persona default.
+    payload = {"urls": [URL], "persona": persona.name, "crawl_timeout": 0, "snapshot_max_size": 1048576}
+    response = client.post("/api/v1/cli/add", data=payload, content_type="application/json", **api_headers)
+    assert response.status_code == 200, response.content
+    crawl = Crawl.objects.get(pk=response.json()["result"]["crawl_id"])
+    assert crawl.config["CRAWL_MAX_URLS"] == 25 and crawl.config["CRAWL_MAX_SIZE"] == 10485760
+    assert crawl.config["CRAWL_TIMEOUT"] == 0
+    assert persona.config is not None
+    persona.config.update(CRAWL_MAX_URLS=50, SNAPSHOT_MAX_SIZE=2097152, CRAWL_TIMEOUT=7200)
+    persona.save()
+    response = client.patch(
+        f"/api/v1/crawls/crawl/{crawl.pk}",
+        data={"delete_existing_snapshots": True},
+        content_type="application/json",
+        **api_headers,
+    )
+    assert response.status_code == 200, response.content
+    crawl.refresh_from_db()
+    assert crawl.config["CRAWL_MAX_URLS"] == 50 and crawl.config["CRAWL_MAX_SIZE"] == 10485760
+    assert crawl.config["CRAWL_TIMEOUT"] == 0 and crawl.config["SNAPSHOT_MAX_SIZE"] == 1048576
+    assert crawl.snapshot_set.get().url == URL
+
+
+def test_capture_config_restarts_once_and_replaces_derived_values(submission):
+    crawl, captured, pending, patch = submission
+    edit = {"config": {"TIMEOUT": 75, "CRAWL_MAX_URLS": 8}}
+    assert patch(edit)["delete_existing_snapshots"]
+    first = crawl.snapshot_set.get()
+    assert first.pk not in {captured.pk, pending.pk}
+    assert not patch(edit)["delete_existing_snapshots"]
+    assert crawl.snapshot_set.get().pk == first.pk
+    assert patch({"config": {"TIMEOUT": 90}})["delete_existing_snapshots"]
+    assert crawl.snapshot_set.get().pk != first.pk
+    fresh = Crawl.objects.create(urls=URL, created_by=crawl.created_by, config={"TIMEOUT": 90, "CRAWL_MAX_URLS": 8})
+    assert crawl.config == fresh.config
+
+
+def test_non_capture_settings_cannot_restart_after_persona_defaults_change(submission):
+    crawl, _, _, patch = submission
+    patch({"persona": "Default"})
+    seed = crawl.snapshot_set.get()
+    persona = crawl.persona
+    original = crawl.config["CRAWL_MAX_URLS"]
+    persona.config = {**persona.config, "CRAWL_MAX_URLS": 25}
+    persona.save()
+    result = patch({"config": {"DEBUG": True, "SECRET_KEY": "********", "CRAWL_MAX_URLS": original}})
+    assert not result["delete_existing_snapshots"]
+    assert crawl.snapshot_set.get().pk == seed.pk
+    assert crawl.config["CRAWL_MAX_URLS"] == original
+    patch({"persona": persona.name, "delete_existing_snapshots": True})
+    assert crawl.snapshot_set.get().pk != seed.pk
+    assert crawl.config["CRAWL_MAX_URLS"] == 25
+
+
+def test_restart_keeps_crawl_filters_saved_in_admin(submission, admin_client):
+    crawl, _, _, patch = submission
+    patch({"persona": "Default"})
+    response = admin_client.post(
+        crawl.admin_change_url,
+        {
+            "status": crawl.status,
+            "max_depth": crawl.max_depth,
+            "config": json.dumps(crawl.config),
+            "persona": str(crawl.persona_id),
+            "urls": crawl.urls,
+            "url_filters_denylist": "preset:banking",
+            "url_filters_allowlist": "",
+            "_continue": "Save",
+        },
+        HTTP_HOST="admin.archivebox.localhost:5797",
+    )
+    assert response.status_code == 302
+    crawl.refresh_from_db()
+    assert crawl.get_url_denylist() == ["preset:banking"]
+    patch({"max_depth": 2})
+    assert crawl.get_url_denylist() == ["preset:banking"]
+
+
+def test_restart_discards_cached_crawl_progress(submission):
+    from threading import enumerate as threads
+    from archivebox.progressmonitor.collection import crawl_summary
+
+    crawl, captured, _, patch = submission
+
+    def totals():
+        # Live progress serves the previous sample during a background
+        # refresh. A restarted crawl must never show the deleted run.
+        first = crawl_summary(crawl.pk)
+        for thread in threads():
+            if thread.name == "crawl-summary":
+                thread.join(timeout=10)
+        assert first is None
+        return crawl_summary(crawl.pk)
+
+    old = totals()
+    assert old and old["snapshots"] == 1 and old["first_snapshot_at"] == captured.created_at
+    patch({"status": "paused", "config": {"TIMEOUT": 75}})
+    current = totals()
+    assert current and current["snapshots"] == current["disk_bytes"] == 0
+    assert current["first_snapshot_at"] == crawl.snapshot_set.get().created_at
 
 
 def test_mixed_patch_applies_fields_and_one_requested_transition(submission):

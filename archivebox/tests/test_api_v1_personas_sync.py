@@ -34,9 +34,14 @@ def test_extension_updates_plugin_cookies_on_next_snapshot(client, api_headers, 
     )
     snapshots = [Snapshot.objects.create(crawl=crawl, url=url) for url in urls]
     runner = CrawlRunner(crawl, show_progress=False)
+    assert crawl.config is not None
+    original_timeout = crawl.config["TIMEOUT"]
 
     def check(snapshot, expected):
         payload = async_to_sync(runner.snapshot_service.load_snapshot_payload)(str(snapshot.pk))
+        # Credentials refresh at admission. A persona edit must not change
+        # the timeout frozen for the earlier snapshots in this same crawl.
+        assert payload.base_config.TIMEOUT == original_timeout
         config = RuntimeConfig(user=GlobalConfig(**payload.config), derived=runner.derived_config)
         root = persona.runtime_root_for_snapshot(snapshot) if isolation == "snapshot" else persona.runtime_root_for_crawl(crawl)
         for name in ("wget", "ytdlp", "gallerydl"):
@@ -59,10 +64,13 @@ def test_extension_updates_plugin_cookies_on_next_snapshot(client, api_headers, 
         jar = jar.replace("blue", "green")
         sync(cookies_txt=jar, auth_json={"cookies": [dict(cookie, value="green")], "SOURCE": "archivebox-browser-extension"})
         check(snapshots[2], jar)
-        sync(settings={"language": "fr-FR"})
+        updated = sync(settings={"language": "fr-FR"})
+        updated.config = {**(updated.config or {}), "TIMEOUT": original_timeout + 1}
+        updated.save(update_fields=["config"])
         check(snapshots[3], jar)
         sync(cookies_txt="", auth_json={"cookies": [], "SOURCE": "archivebox-browser-extension"})
         check(snapshots[4], "")
+        assert set(crawl.snapshot_set.values_list("pk", flat=True)) == {snapshot.pk for snapshot in snapshots}
     finally:
         persona.cleanup_runtime_for_crawl(crawl)
     assert not persona.runtime_root_for_crawl(crawl).exists()
@@ -71,6 +79,7 @@ def test_extension_updates_plugin_cookies_on_next_snapshot(client, api_headers, 
 
 def test_sync_persona_settings_reach_runtime_and_explicit_clearing(client, api_headers):
     from archivebox.config.common import get_config
+    from archivebox.config.url_presets import url_presets
     from archivebox.personas.models import Persona
     from archivebox.plugins.discovery import get_plugin_config_resolver
 
@@ -107,6 +116,7 @@ def test_sync_persona_settings_reach_runtime_and_explicit_clearing(client, api_h
         "BROWSER_GEOLOCATION": payload["settings"]["geolocation"],
     }
     config = get_config(persona=persona).model_dump(mode="json")
+    assert config["URL_DENYLIST"].splitlines() == [f"preset:{key}" for key in url_presets()["defaultExclusions"]]
     assert {key: config.get(key) for key in expected} == expected
     payload["settings"] = {}
     response = api_client_request(client, "post", "/api/v1/personas/sync", payload=payload, headers=api_headers)

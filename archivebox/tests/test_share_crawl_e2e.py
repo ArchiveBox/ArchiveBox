@@ -42,6 +42,10 @@ def share_server(cwd):
         PLUGINS="wget,parse_html_urls",
         CRAWL_ALGORITHM="urls-all-at-once",
     )
+    # cli_env pins both timeouts above the persona in the precedence order.
+    # Let the worker resolve the persona and the derived downloader timeout.
+    env.pop("TIMEOUT")
+    env.pop("WGET_TIMEOUT")
 
     def request(method, path, **kwargs):
         response = live_api_request(port, method, path, api_token=token, **kwargs)
@@ -99,6 +103,9 @@ def test_share_crawl_edits_and_removal(initialized_archive, recursive_test_site,
         crawl = completed(crawl_id)
         initial = crawl.snapshot_set.get()
         assert initial.depth == 0 and crawl.persona.name == "Anonymous"
+        # BEFORE_QUEUE rules can extend discovery filters for this attempt.
+        # A later run must evaluate those rules against its own persona.
+        assert not crawl.config_overrides()
         original_capture = check_capture(initial, "Anonymous")
         crawl_dir = crawl.output_dir
         # This collection has exactly one submission. Include every abx-dl
@@ -171,6 +178,26 @@ def test_share_crawl_edits_and_removal(initialized_archive, recursive_test_site,
             assert Process.objects.filter(pk__in=shared).count() == len(shared)
 
         assert_removed()
+        # A cookie refresh can restart the same persona after its settings
+        # changed. Check the new hook process, not just the editable row.
+        retired.update({s.pk: s.output_dir for s in final.values()})
+        results.update(ArchiveResult.objects.filter(snapshot__crawl=crawl).values_list("pk", flat=True))
+        processes.update(executions.values_list("pk", flat=True))
+        persona = crawl.persona
+        persona.config = {**persona.config, "CRAWL_MAX_URLS": 25, "TIMEOUT": 75}
+        persona.save()
+        request("patch", path, json={**EDIT_OPTIONS, "persona": persona.name, "delete_existing_snapshots": True})
+        crawl = completed(crawl_id)
+        assert crawl.config["CRAWL_MAX_URLS"] == 25
+        assert crawl.config["WGET_TIMEOUT"] == 75
+        final = {s.url: s for s in crawl.snapshot_set.all()}
+        assert set(final) == {root, *children}
+        for snapshot in final.values():
+            check_capture(snapshot, "Private")
+            result = snapshot.archiveresult_set.get(plugin="wget", status="succeeded")
+            runtime = result.process.config_set.get_config()
+            assert int(runtime["TIMEOUT"]) == result.process.timeout == 75
+        assert_removed()
         setup = run_crawl_setup_hook(final[root], cached_abxpkg_lib_dir)
         assert executions.filter(pk=setup.pk, archiveresult__isnull=True).exists()
         retired.update({s.pk: s.output_dir for s in final.values()})
@@ -187,13 +214,17 @@ def test_share_crawl_edits_and_removal(initialized_archive, recursive_test_site,
 
 
 def test_share_persona_change_during_download(initialized_archive, blocking_http_server):
-    # Keep the origin blocked. A persona change has to stop the old writer
-    # before returning, even if its ArchiveResult has not been projected yet.
-    with share_server(initialized_archive) as (request, completed):
+    # Prepare both accounts before the worker starts writing leases. SQLite
+    # cannot upgrade update_or_create's read transaction after a worker write.
+    with use_archivebox_db(initialized_archive):
         # Unchecking login is a privacy correction. The old persona may have
         # published this URL, even while the download is still in progress.
         Persona.objects.update_or_create(name="Work", defaults={"config": {"PERMISSIONS": "public"}})
         Persona.objects.update_or_create(name="Anonymous", defaults={"config": {"PERMISSIONS": "private"}})
+
+    # Keep the origin blocked. A persona change has to stop the old writer
+    # before returning, even if its ArchiveResult has not been projected yet.
+    with share_server(initialized_archive) as (request, completed):
         add = request("post", "/api/v1/cli/add", json={"urls": [blocking_http_server.url], "persona": "Work", "depth": 0})
         crawl_id = add["result"]["crawl_id"]
         path = f"/api/v1/crawls/crawl/{crawl_id}"

@@ -319,6 +319,25 @@ def normalize_runtime_config(
     return {key: value for key, value in json.loads(json.dumps(filtered, default=str)).items() if value is not None}
 
 
+def crawl_config_defaults(effective) -> dict[str, Any]:
+    """Freeze the submitting node's URL and visibility rules before dispatch."""
+    from archivebox.core.permissions import normalize_permissions, permits_snapshot_link
+
+    permissions = str(effective.PERMISSIONS)
+    # A persona may predate a stricter deployment default. Both apply on
+    # the submitting node even when the worker runs on a different node.
+    if default := _environment_config().get("PERMISSIONS"):
+        visibility = normalize_permissions(default)
+        if not permits_snapshot_link(permissions, visibility):
+            permissions = visibility
+    return {
+        "PERMISSIONS": permissions,
+        "DELETE_AFTER": effective.DELETE_AFTER,
+        "URL_ALLOWLIST": effective.URL_ALLOWLIST,
+        "URL_DENYLIST": effective.URL_DENYLIST,
+    }
+
+
 def build_crawl_config_snapshot(
     *,
     persona: Any = None,

@@ -65,10 +65,11 @@ class AddCommandSchema(Schema):
     snapshot_ids: list[str] | None = None
     tag: str = ""
     depth: int = 0
-    max_urls: int = 0
-    crawl_max_size: int = 0
-    crawl_timeout: int = 0
-    snapshot_max_size: int = 0
+    # Omitted limits inherit the persona. Zero explicitly disables a limit.
+    max_urls: int | None = None
+    crawl_max_size: int | None = None
+    crawl_timeout: int | None = None
+    snapshot_max_size: int | None = None
     parser: str = "auto"
     plugins: str = ""
     persona: str = "Default"

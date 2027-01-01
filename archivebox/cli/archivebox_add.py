@@ -100,8 +100,8 @@ def add(
     crawl_timeout = int(crawl_timeout or 0)
     snapshot_max_size = parse_filesize_to_bytes(snapshot_max_size)
     from archivebox.config.permissions import USER, HOSTNAME
-    from archivebox.config.common import _environment_config, get_config
-    from archivebox.core.permissions import PERMISSIONS_PRIVATE, normalize_permissions, permits_snapshot_link
+    from archivebox.config.common import crawl_config_defaults, get_config
+    from archivebox.core.permissions import PERMISSIONS_PRIVATE
 
     config_overrides = dict(config or {})
     runtime_config = get_config()
@@ -181,20 +181,9 @@ def add(
     timestamp = timezone.now().strftime("%Y-%m-%d__%H-%M-%S")
 
     plugins = plugins or ""
-    # A saved public persona can predate a stricter Compose default. Freeze
-    # the narrower audience on new adds without exposing a private persona
-    # when the submitting node has a more permissive default.
-    permissions = str(effective_persona_config.PERMISSIONS)
-    if default := _environment_config().get("PERMISSIONS"):
-        visibility = normalize_permissions(default)
-        if not permits_snapshot_link(permissions, visibility):
-            permissions = visibility
-
-    crawl_config = {
-        # Both visibility and expiration are assigned when add creates the
-        # crawl, before a worker (possibly on another machine) can claim it.
-        "PERMISSIONS": permissions,
-        "DELETE_AFTER": effective_persona_config.DELETE_AFTER,
+    # Keep caller input separate from defaults even when they have the
+    # same value. A later restart may use a different persona.
+    config_overrides = {
         **({"INDEX_ONLY": True} if index_only else {}),
         **({"PLUGINS": plugins} if plugins else {}),
         # An explicit value can match this node and differ on the owner.
@@ -204,15 +193,11 @@ def add(
         **({"CRAWL_TIMEOUT": crawl_timeout} if supplied_limits["CRAWL_TIMEOUT"] is not None else {}),
         **({"SNAPSHOT_MAX_SIZE": snapshot_max_size} if supplied_limits["SNAPSHOT_MAX_SIZE"] is not None else {}),
         **({"PARSER": parser} if parser != "auto" else {}),
-        # Discovery can run on a different node. Freeze the submitting
-        # environment's URL boundaries before any links are queued.
-        "URL_ALLOWLIST": url_allowlist or effective_persona_config.URL_ALLOWLIST,
-        "URL_DENYLIST": url_denylist or effective_persona_config.URL_DENYLIST,
+        **({"URL_ALLOWLIST": url_allowlist} if url_allowlist else {}),
+        **({"URL_DENYLIST": url_denylist} if url_denylist else {}),
+        **config_overrides,
     }
-    # Caller-supplied overrides (e.g. {"ONLY_NEW": False}) are the highest
-    # priority for crawl-frozen keys. Runtime-derived execution keys are
-    # stripped by Crawl.save() and rederived when hooks run.
-    crawl_config.update(config_overrides)
+    crawl_config = {**crawl_config_defaults(effective_persona_config), **config_overrides}
 
     # A single URL is also the crawl's public-facing source. Resolve it before
     # taking the queue lock. Mixed imports are classified per Snapshot below.
@@ -248,10 +233,10 @@ def add(
             # The local takeover gate cannot stop a peer picking up a new
             # foreground add while its supervised runner is starting.
             with sqlite_immediate_transaction_mode("default"), transaction.atomic():
-                crawl.save(force_insert=True)
+                crawl.save(force_insert=True, config_overrides=config_overrides)
                 queue_crawl_on_machine(crawl.pk.hex, command.machine_id)
         else:
-            crawl.save(force_insert=True)
+            crawl.save(force_insert=True, config_overrides=config_overrides)
         first_url = crawl.get_urls_list()[0] if crawl.get_urls_list() else ""
     except BaseException:
         if command is not None:
