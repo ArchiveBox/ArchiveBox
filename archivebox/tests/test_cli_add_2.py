@@ -15,11 +15,15 @@ from pathlib import Path
 
 import pytest
 import psutil
+from django.test import Client
+from django.urls import reverse
 
 from archivebox.core.models import ArchiveResult, Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.personas.models import Persona
+from archivebox.tests import user_manager
 from archivebox.tests.conftest import (
+    ADMIN_TEST_HOST,
     cli_env,
     run_archivebox_cmd,
     run_queued_crawls,
@@ -211,7 +215,7 @@ def test_add_bookmarks_import_reuses_tags_in_any_case(initialized_archive, https
         # Parsers disabled by themselves stay off. Only the bookmark parser is left.
         (["--plugins=wget"], NOTE_PARSERS_OFF, {}, {}, ["/bookmark"]),
         ([], {}, {"PLUGINS": "wget", **NOTE_PARSERS_OFF}, {}, ["/bookmark"]),
-        ([], {}, {}, {"PLUGINS": "wget", **NOTE_PARSERS_OFF}, ["/bookmark"]),
+        (["--plugins=wget"], {}, {}, NOTE_PARSERS_OFF, ["/bookmark"]),
         # A parser enabled by itself, or selected, still reads the import alone.
         (["--plugins=wget"], {"PARSE_NETSCAPE_URLS_ENABLED": "True"}, {}, {}, ["/bookmark"]),
         (["--plugins=wget,parse_netscape_urls"], {}, {}, {}, ["/bookmark"]),
@@ -240,7 +244,25 @@ def test_add_reads_import_with_selected_capture_plugins(
         run_archivebox_cmd(["config", "--set", *settings], cwd=initialized_archive, env=cli_env(), check=True)
     if persona_config:
         with use_archivebox_db(initialized_archive):
-            Persona.objects.create(name="Reading", config=persona_config)
+            admin = user_manager().create_superuser(username="reader")
+            client = Client()
+            client.force_login(admin)
+            response = client.post(
+                reverse("admin:personas_persona_add"),
+                {
+                    "name": "Reading",
+                    "created_by": str(admin.pk),
+                    "permissions": "private",
+                    "config": json.dumps(persona_config),
+                    "import_mode": "none",
+                    "_save": "Save",
+                },
+                HTTP_HOST=ADMIN_TEST_HOST,
+            )
+            assert response.status_code == 302, response.context["adminform"].form.errors
+            saved_config = Persona.objects.get(name="Reading").config
+            assert saved_config is not None
+            assert persona_config.items() <= saved_config.items()
         args = [*args, "--persona=Reading"]
 
     result = run_archivebox_cmd(["add", "--depth=0", *args], cwd=initialized_archive, env=cli_env(env), stdin=bookmarks, timeout=150)
@@ -268,15 +290,21 @@ def test_add_reads_import_with_custom_parser_that_has_no_enabled_setting(initial
     manifest = {"name": plugin_dir.name, "title": "Parse Custom URLs", "properties": {}, "x-accepts-internal-input": True}
     (plugin_dir / "config.json").write_text(json.dumps(manifest))
     hook = plugin_dir / "on_Snapshot__75_parse_custom_urls.sh"
-    found = json.dumps({"type": "Snapshot", "url": httpserver.url_for("/custom"), "depth": 1, "plugin": plugin_dir.name})
-    hook.write_text(f"#!/bin/sh\necho '{found}'\n")
+    # It reads addresses without a scheme, which the built-in parsers skip.
+    hook.write_text(r"""#!/bin/sh
+for arg; do
+    case $arg in
+        --url=file://*) sed -n 's|^page: \(.*\)$|{"type": "Snapshot", "url": "http://\1", "depth": 1, "plugin": "parse_custom_urls"}|p' "${arg#--url=file://}" ;;
+    esac
+done
+""")
     hook.chmod(0o755)
 
     result = run_archivebox_cmd(
         ["add", "--depth=0", f"--plugins={plugins}"],
         cwd=initialized_archive,
         env=cli_env(),
-        stdin=f"Reading list\n{httpserver.url_for('/one')}\n",
+        stdin=f"Reading list\npage: {httpserver.url_for('/custom').removeprefix('http://')}\n{httpserver.url_for('/one')}\n",
         timeout=150,
     )
 
