@@ -21,7 +21,7 @@ def test_targeted_snapshot_migration_preserves_parent_crawl_tree(snapshot, fs_ve
     untouched.parent.mkdir(parents=True)
     untouched.write_bytes(b"unrelated historical crawl bytes\x00\xff")
     before = untouched.stat()
-    snapshot_dir = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+    snapshot_dir = snapshot.get_storage_path_for_version()
     (snapshot_dir / "wget").mkdir(parents=True)
     (snapshot_dir / "wget" / "index.html").write_text("<html>selected capture</html>")
 
@@ -38,7 +38,7 @@ def test_targeted_snapshot_migration_preserves_parent_crawl_tree(snapshot, fs_ve
     crawl_link = current_crawl / "snapshots" / Snapshot.extract_domain_from_url(snapshot.url) / str(snapshot.id)
     assert crawl_link.resolve() == snapshot_dir.resolve()
     snapshot.refresh_from_db()
-    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert snapshot.fs_version == snapshot.filesystem.current
     assert snapshot.crawl.migrate_legacy_output_dir() is False
 
 
@@ -61,7 +61,7 @@ def test_filtered_migrate_cli_does_not_relocate_parent_or_select_other_snapshots
         )
         selected_id, other_id = selected.pk, other.pk
         current_crawl, legacy_crawl = crawl.output_dir_candidates
-        selected_dir = selected.get_storage_path_for_version(Snapshot._fs_current_version())
+        selected_dir = selected.get_storage_path_for_version()
     legacy_crawl.mkdir(parents=True)
     historical = legacy_crawl / "historical.bin"
     historical.write_bytes(b"preserved historical bytes")
@@ -81,14 +81,14 @@ def test_filtered_migrate_cli_does_not_relocate_parent_or_select_other_snapshots
     assert current_crawl.is_symlink() and current_crawl.resolve() == legacy_crawl
     assert (selected_dir / "wget" / "index.html").read_text() == "<html>selected bytes</html>"
     with use_archivebox_db(initialized_archive):
-        assert Snapshot.objects.get(pk=selected_id).fs_version == Snapshot._fs_current_version()
+        assert Snapshot.objects.get(pk=selected_id).fs_version == Snapshot.filesystem.current
         untouched = Snapshot.objects.get(pk=other_id)
         assert untouched.fs_version == "0.9.4"
         assert untouched.status == "sealed" and untouched.retry_at is None
 
 
 def test_cancel_partial_snapshot_keeps_parent_crawl_in_place(snapshot):
-    Snapshot.objects.filter(pk=snapshot.pk).update(status="started", fs_version=Snapshot._fs_current_version())
+    Snapshot.objects.filter(pk=snapshot.pk).update(status="started", fs_version=Snapshot.filesystem.current)
     snapshot.refresh_from_db()
     canonical, legacy = snapshot.crawl.output_dir_candidates
     legacy.mkdir(parents=True)
@@ -115,7 +115,7 @@ def test_partial_crawl_move_keeps_both_trees_and_repairs_only_selected_projectio
     legacy.mkdir()
     (canonical / "already-moved.bin").write_bytes(b"current bytes")
     (legacy / "not-moved.bin").write_bytes(b"legacy bytes")
-    snapshot_dir = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+    snapshot_dir = snapshot.get_storage_path_for_version()
     snapshot_dir.mkdir(parents=True)
     (snapshot_dir / "saved.txt").write_text("selected capture")
 

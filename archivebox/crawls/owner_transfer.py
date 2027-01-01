@@ -192,7 +192,7 @@ def prepare_crawl_owner_transfer(
         # work can resume at the new path, but deletion owns its own files.
         if item.status == Snapshot.DELETING_STATE:
             raise ValidationError("Finish deleting snapshots before transferring this crawl.")
-        if item.fs_version != item._fs_current_version():
+        if item.fs_version != item.filesystem.current:
             raise ValidationError("This transfer requires current-layout snapshots.")
         if item.owner_id and item.owner_id != new_owner.pk:
             raise ValidationError("A snapshot belongs to another owner.")
@@ -288,7 +288,8 @@ def transfer_inactive_crawl_owner(
     from archivebox.storage.backends import archive_storage
     from archivebox.storage.connection import delete_if_exists
     from archivebox.storage.move import move_snapshot
-    from archivebox.storage.workers import active_upload, replace_output
+    from archivebox.storage.workers import active_upload
+    from django_filesystem_migrations.uploads import replace_output
     from time import time
     from django_compact_uuid import compact_uuid
 
@@ -335,7 +336,7 @@ def transfer_inactive_crawl_owner(
         # Legacy timestamp directories have no owner component. Reuse the
         # verified layout migration before calculating either owner's paths.
         storage = archive_storage()
-        legacy = crawl.snapshot_set.exclude(fs_version=Snapshot._fs_current_version()).exclude(status=Snapshot.DELETING_STATE)
+        legacy = crawl.snapshot_set.exclude(fs_version=Snapshot.filesystem.current).exclude(status=Snapshot.DELETING_STATE)
         if snapshot:
             legacy = legacy.filter(pk=snapshot.pk)
         for item in legacy:

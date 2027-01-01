@@ -274,7 +274,8 @@ def sync_sources(previous=None):
     from .backends import valid_name
     from .maintenance import remote_files
     from .s3 import ArchiveS3Storage
-    from .workers import _small_s3_uploads, fingerprint
+    from .workers import _small_s3_uploads
+    from django_filesystem_migrations.storage import fingerprint
 
     storage = archive_storage()
     root = CONSTANTS.SOURCES_DIR

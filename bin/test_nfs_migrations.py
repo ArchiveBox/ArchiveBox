@@ -130,7 +130,7 @@ for i in range(24):
     snapshot = Snapshot.objects.create(crawl=crawl, url=f'https://example.com/nfs/{args.seed}/{{i}}', status='sealed', retry_at=None, fs_version='0.8.0')
     Snapshot.objects.filter(pk=snapshot.pk).update(fs_version='0.8.0')
     ArchiveResult.objects.create(snapshot=snapshot, plugin='wget', hook_name='on_Snapshot__wget', status='succeeded', output_str='wget/index.html')
-    rows.append(dict(id=str(snapshot.pk).replace('-', ''), timestamp=snapshot.timestamp, old=str(snapshot.get_storage_path_for_version('0.8.0')), new=str(snapshot.get_storage_path_for_version(snapshot._fs_current_version())), version=snapshot._fs_current_version()))
+    rows.append(dict(id=str(snapshot.pk).replace('-', ''), timestamp=snapshot.timestamp, old=str(snapshot.get_storage_path_for_version('0.8.0')), new=str(snapshot.get_storage_path_for_version()), version=snapshot.filesystem.current))
 Path({str(plan)!r}).write_text(json.dumps(rows))
 """
     command(["manage", "shell", "-c", seed_code])

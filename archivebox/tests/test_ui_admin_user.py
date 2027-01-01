@@ -195,7 +195,7 @@ def test_user_admin_deletes_owned_archive_data(client, admin_user, django_user_m
             assert crawl.output_dir.resolve() == physical_crawl_dir
         else:
             physical_crawl_dir = crawl.output_dir
-        snapshot = Snapshot.objects.create(crawl=crawl, url=url, fs_version=Snapshot._fs_current_version())
+        snapshot = Snapshot.objects.create(crawl=crawl, url=url, fs_version=Snapshot.filesystem.current)
         output = snapshot.output_dir
         assert output.is_relative_to(CONSTANTS.USERS_DIR / owner.username)
         output.mkdir(parents=True)
@@ -370,7 +370,7 @@ def test_worker_can_delete_the_account_that_queued_its_own_deletion(
         from archivebox.crawls.models import Crawl
 
         crawl = Crawl.objects.create(created_by=admin_user, urls=recursive_test_site["root_url"])
-        Snapshot.objects.create(crawl=crawl, url=crawl.urls, fs_version=Snapshot._fs_current_version())
+        Snapshot.objects.create(crawl=crawl, url=crawl.urls, fs_version=Snapshot.filesystem.current)
     url = reverse("admin:auth_user_delete", args=[admin_user.pk])
     confirmation = client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert confirmation.status_code == 200
@@ -445,7 +445,7 @@ def test_delete_user_respects_transfers_and_shared_records(admin_client, admin_u
         folder=folder,
         status="sealed",
         retry_at=None,
-        fs_version=Snapshot._fs_current_version(),
+        fs_version=Snapshot.filesystem.current,
     )
     tag = Tag.objects.create(name="reading", created_by=user)
     unused = Tag.objects.create(name="discard", created_by=user)

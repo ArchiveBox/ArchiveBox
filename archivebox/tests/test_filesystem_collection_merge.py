@@ -124,7 +124,7 @@ def test_update_merges_legacy_payload_into_already_current_snapshot(initialized_
     run_archivebox_cmd(["update", "--rescan", "--migrate-only"], cwd=root, env=env, check=True)
     with use_archivebox_db(root):
         snapshot = Snapshot.objects.get()
-        assert snapshot.fs_version == Snapshot._fs_current_version()
+        assert snapshot.fs_version == Snapshot.filesystem.current
         sid, timestamp = snapshot.pk, snapshot.timestamp
         current = Path(snapshot.output_dir)
         result_ids = set(snapshot.archiveresult_set.values_list("pk", flat=True))
@@ -158,7 +158,7 @@ def test_update_merges_legacy_payload_into_already_current_snapshot(initialized_
         with use_archivebox_db(root):
             assert Snapshot.objects.count() == 1
             snapshot = Snapshot.objects.get(pk=sid)
-            assert snapshot.fs_version == Snapshot._fs_current_version()
+            assert snapshot.fs_version == Snapshot.filesystem.current
             assert set(snapshot.archiveresult_set.values_list("pk", flat=True)) == result_ids
         assert not list((root / "archive/broken").glob("*/quarantine.json"))
         if different_indexes:
@@ -237,7 +237,7 @@ def test_update_imports_copied_current_snapshot_directories(
             assert imported.timestamp == metadata["timestamp"]
             assert imported.tags_str() == "portable"
             assert imported.status == "sealed"
-            assert imported.fs_version == Snapshot._fs_current_version()
+            assert imported.fs_version == Snapshot.filesystem.current
             assert imported.retry_at is None
             assert imported.notes == "portable capture notes"
             # Loopback captures remain private even when the requested scope was unlisted.
@@ -289,7 +289,7 @@ def test_update_restores_copied_parent_links(initialized_archive, tmp_path_facto
         assert record["parent_snapshot_id"] == expected[record["id"]]
 
 
-@pytest.mark.parametrize("version", ["0.9.4", Snapshot._fs_current_version()])
+@pytest.mark.parametrize("version", ["0.9.4", Snapshot.filesystem.current])
 def test_update_repairs_hyphenated_folder_with_large_identifier(initialized_archive, recursive_test_site, version):
     source = initialized_archive
     env = cli_env(disable_extractors=True, wget=True, SEARCH_BACKEND_SONIC_ENABLED="False")
@@ -312,7 +312,7 @@ def test_update_repairs_hyphenated_folder_with_large_identifier(initialized_arch
         original_dir = Path(snapshot.output_dir)
         snapshot_id = snapshot.pk
         bookmarked_at = snapshot.bookmarked_at
-        assert snapshot.fs_version == Snapshot._fs_current_version()
+        assert snapshot.fs_version == Snapshot.filesystem.current
     old_dir = original_dir.with_name(str(uuid.UUID(hex=snapshot_id.hex)))
     original_dir.rename(old_dir)
     with use_archivebox_db(source):
@@ -329,7 +329,7 @@ def test_update_repairs_hyphenated_folder_with_large_identifier(initialized_arch
     with use_archivebox_db(source):
         snapshot = Snapshot.objects.get()
         assert snapshot.pk == snapshot_id
-        assert snapshot.fs_version == Snapshot._fs_current_version()
+        assert snapshot.fs_version == Snapshot.filesystem.current
         assert snapshot.timestamp == identifier
         assert snapshot.bookmarked_at == bookmarked_at
         assert Path(snapshot.output_dir) == original_dir

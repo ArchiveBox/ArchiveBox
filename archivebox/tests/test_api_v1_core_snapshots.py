@@ -488,7 +488,7 @@ def test_snapshot_metadata_requests_do_not_touch_archive_storage(client, api_adm
     assert fetched.json()["title"] == "Updated title"
     # Single deletion publishes a marker on commit so sync clients see the
     # request before cleanup. Only parent creation and one exclusive write belong here.
-    marker = snapshot.get_storage_path_for_version(snapshot._fs_current_version()) / "DELETED_AT.txt"
+    marker = snapshot.get_storage_path_for_version() / "DELETED_AT.txt"
     assert storage_calls[-1] == ("x", marker)
     assert all(operation == "mkdir" and path in marker.parents for operation, path in storage_calls[:-1])
     assert marker.read_text() == snapshot.config["_DELETED_AT"]

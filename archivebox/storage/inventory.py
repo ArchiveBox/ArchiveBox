@@ -381,7 +381,7 @@ def snapshot_roots(snapshot):
     """Only migration needs the historical spellings, even on a cold peer."""
     from uuid import UUID
 
-    root = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+    root = snapshot.get_storage_path_for_version()
     if not valid_name(root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()):
         raise ValueError(f"Invalid snapshot path for {snapshot.pk}")
     paths = (root, root.with_name(str(UUID(str(snapshot.pk)))))
@@ -452,7 +452,7 @@ def snapshot_files(snapshot, results, *, registered=(), missing_indexes=None, ow
     """Only bytes in the current layout establish presence. Hooks supply ownership."""
     from .workers import local_outputs
 
-    root = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+    root = snapshot.get_storage_path_for_version()
     base = CONSTANTS.ARCHIVE_DIR
     prefix = root.relative_to(base).as_posix()
     if not valid_name(prefix) or root.resolve() != base.resolve() / prefix:
@@ -600,7 +600,7 @@ def register_snapshots(
     def missing():
         for snapshot in snapshots:
             paths = existing[snapshot.pk]
-            root = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+            root = snapshot.get_storage_path_for_version()
             prefix = root.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/"
             if paths:
                 if not snapshot.fs_migration_needed and any(not path.startswith(prefix) for path in paths):
@@ -698,7 +698,7 @@ def register_files(batch, file_model, using):
         live = set(
             Snapshot.objects.using(using)
             .select_for_update()
-            .filter(pk__in=ids, fs_version=Snapshot._fs_current_version())
+            .filter(pk__in=ids, fs_version=Snapshot.filesystem.current)
             .order_by("pk")
             .values_list("pk", flat=True),
         )

@@ -209,7 +209,7 @@ def real_collection(admin_user, cached_abxpkg_lib_dir):
         assert snapshot.seal()
         snapshot.refresh_from_db()
         assert snapshot.status == Snapshot.StatusChoices.SEALED
-        assert snapshot.fs_version == Snapshot._fs_current_version()
+        assert snapshot.fs_version == Snapshot.filesystem.current
         assert (Path(snapshot.output_dir) / "hashes" / "hashes.json").is_file()
 
     Crawl.objects.filter(pk=public_crawl.pk).update(status=Crawl.StatusChoices.STARTED)

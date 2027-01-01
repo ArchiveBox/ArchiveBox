@@ -73,7 +73,7 @@ def run_scheduled_maintenance(*, batch_size: int = 500):
     from archivebox.plugins.updates import run_jobs
 
     process_all_db_snapshots(batch_size=batch_size)
-    run_jobs(Snapshot.objects.filter(fs_version=Snapshot._fs_current_version()), batch_size=batch_size)
+    run_jobs(Snapshot.objects.filter(fs_version=Snapshot.filesystem.current), batch_size=batch_size)
 
 
 @enforce_types
@@ -203,7 +203,7 @@ def update(
             # Rescan always needs an offline collection: even current DB rows
             # cannot tell us whether discovery will find legacy directories.
             needs_migration = (
-                rescan or storage == "migrate" or selected_snapshots().exclude(fs_version=Snapshot._fs_current_version()).exists()
+                rescan or storage == "migrate" or selected_snapshots().exclude(fs_version=Snapshot.filesystem.current).exists()
             )
             if needs_migration:
                 raise click.ClickException(
@@ -687,6 +687,7 @@ def process_all_db_snapshots(
     migrate: bool = False,
 ) -> dict[str, int]:
     """Queue only snapshots whose indexed filesystem version is stale."""
+    from archivebox.core.filesystem import TIMESTAMP_VERSION
     from archivebox.core.models import Snapshot
     from django.db.models import Q
     from django.utils import timezone
@@ -695,7 +696,7 @@ def process_all_db_snapshots(
     # Bound the legacy pattern by the version index so patch releases like
     # 0.7.2 are included without testing every current row against a regex.
     queryset = Snapshot.objects.get_queryset().filter(
-        Q(fs_version__in=Snapshot._FS_VERSION_MIGRATION_PATHS) | Q(fs_version__lt="0.8.", fs_version__regex=Snapshot._FS_TIMESTAMP_VERSION),
+        Q(fs_version__in=Snapshot.filesystem.paths) | Q(fs_version__lt="0.8.", fs_version__regex=TIMESTAMP_VERSION),
     )
     if resume:
         queryset = queryset.filter(**{"timestamp__gte" if reverse else "timestamp__lte": resume})

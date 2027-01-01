@@ -11,6 +11,8 @@ from django.conf import settings
 from django.core.exceptions import SuspiciousFileOperation
 from django.core.files.storage import FileSystemStorage, storages
 
+from django_filesystem_migrations.storage import LocalStorage
+
 from archivebox.config.constants import CONSTANTS
 
 
@@ -105,7 +107,7 @@ def close_thread_storage():
             remote._connection.close()
 
 
-class ArchiveStorage(FileSystemStorage):
+class ArchiveStorage(LocalStorage):
     """Write locally. Only missing reads fall through to the same remote key."""
 
     @cached_property
@@ -128,37 +130,10 @@ class ArchiveStorage(FileSystemStorage):
             return _clients.remote
         return storages["archive_remote"]
 
-    def generate_filename(self, filename) -> str:
-        # Django's default strips punctuation and rewrites spaces, which would
-        # silently disconnect saved URLs from the existing objects in B2.
-        filename = str(filename)
-        if not valid_name(filename):
-            raise SuspiciousFileOperation(filename)
-        return filename
+    valid_name = staticmethod(valid_name)
 
-    def get_available_name(self, name, max_length=None) -> str:
-        # Storage.save() also accepts names directly, bypassing FileField.
-        # Reject overlong keys instead of truncating them onto another object.
-        if max_length and len(name) > max_length:
-            raise SuspiciousFileOperation(name)
-        return self.generate_filename(str(name))
-
-    def path(self, name):
-        path = super().path(name)
-        if name and (not valid_name(str(name).rstrip("/")) or not Path(path).resolve().is_relative_to(Path(self.location).resolve())):
-            raise SuspiciousFileOperation(str(name))
-        return path
-
-    def open(self, name, mode="rb"):
-        try:
-            return super().open(name, mode)
-        except FileNotFoundError:
-            if mode not in ("r", "rb", "rt"):
-                raise
-            remote = self.remote
-            if remote is None:
-                raise
-            return read_remote(name, lambda: remote.open(name, mode))
+    def open_remote(self, remote, name, mode):
+        return read_remote(name, lambda: remote.open(name, mode))
 
     def recorded(self, name):
         """Bound every metadata lookup to one snapshot, even on a cold disk."""
@@ -173,33 +148,6 @@ class ArchiveStorage(FileSystemStorage):
         except ValueError:
             return File.objects.none()
         return File.objects.filter(snapshot_id__in=Snapshot.objects.filter(query).values("pk"))
-
-    def exists(self, name):
-        return super().exists(name) or self.recorded(name).filter(path=name).exists()
-
-    def size(self, name):
-        try:
-            return super().size(name)
-        except FileNotFoundError:
-            size = self.recorded(name).filter(path=name).values_list("size", flat=True).first()
-            if size is None:
-                raise
-            return size
-
-    def children(self, name):
-        prefix = str(name).rstrip("/") + "/"
-        # A paused generator must never pin a SQLite read cursor while the
-        # caller fetches remote bytes. Exhaust one keyset page at a time.
-        rows = self.recorded(name).filter(path__startswith=prefix).order_by("pk").values_list("pk", "path", "size")
-        remaining = rows
-        while page := list(remaining[:500]):
-            for _, key, size in page:
-                # SQLite LIKE folds case. Object keys do not.
-                if key.startswith(prefix):
-                    yield key[len(prefix) :], size
-            if len(page) < 500:
-                break
-            remaining = rows.filter(pk__gt=page[-1][0])
 
     def listdir(self, path):
         try:

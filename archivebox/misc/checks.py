@@ -125,7 +125,7 @@ def migration_notice(*, read_only=False, admin=False, defer_layout=False):
 
     node = migration_node()
     server = f"🖥️ {node} · v{CONSTANTS.VERSION}"
-    target = Snapshot._fs_current_version()
+    target = Snapshot.filesystem.current
     remote = "archive_remote" in settings.STORAGES
     sources = {}
     cache = caches["progress"] if admin else None
@@ -202,12 +202,7 @@ def migration_notice(*, read_only=False, admin=False, defer_layout=False):
             cache.set("layout:DB", sources["DB"], timeout=None)
     schema = f"core.{revision}" if admin else f"Database schema is current (core.{revision})"
     for layout in (newest, oldest):
-        if (
-            layout
-            and layout != target
-            and layout not in Snapshot._FS_VERSION_MIGRATION_PATHS
-            and not re.fullmatch(Snapshot._FS_TIMESTAMP_VERSION, layout)
-        ):
+        if layout and not Snapshot.filesystem.supports(layout):
             return notice(schema, "Upgrade this server to support the recorded snapshot layout.")
     # Older layouts normally upgrade lazily. Keep the optional offline bulk
     # command in CLI status. Only actionable problems need an admin prompt.

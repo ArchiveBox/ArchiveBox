@@ -21,7 +21,7 @@ def test_rescan_resumes_known_partial_migration_destination(initialized_archive)
         snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, status="sealed", retry_at=None)
         Snapshot.objects.filter(pk=snapshot.pk).update(fs_version="0.8.0")
         old = snapshot.get_storage_path_for_version("0.8.0")
-        new = snapshot.get_storage_path_for_version(Snapshot._fs_current_version())
+        new = snapshot.get_storage_path_for_version()
         old.mkdir(parents=True)
         new.mkdir(parents=True, exist_ok=True)
         (old / "original.bin").write_bytes(b"original source evidence")
@@ -35,7 +35,7 @@ def test_rescan_resumes_known_partial_migration_destination(initialized_archive)
         assert (new / "original.bin").read_bytes() == b"original source evidence"
         assert (new / "retained.bin").read_bytes() == b"pre-existing destination evidence"
         with use_archivebox_db(initialized_archive):
-            assert Snapshot.objects.get(pk=snapshot_id).fs_version == Snapshot._fs_current_version()
+            assert Snapshot.objects.get(pk=snapshot_id).fs_version == Snapshot.filesystem.current
             assert not ArchiveResult.objects.filter(snapshot_id=snapshot_id).exists()
 
 
@@ -50,7 +50,7 @@ def test_failed_file_copy_never_publishes_partial_output(initialized_archive):
         snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, status="sealed", retry_at=None)
         Snapshot.objects.filter(pk=snapshot.pk).update(fs_version="0.8.0")
         old = snapshot.get_storage_path_for_version("0.8.0")
-        new = snapshot.get_storage_path_for_version(Snapshot._fs_current_version())
+        new = snapshot.get_storage_path_for_version()
         old.mkdir(parents=True)
         new.mkdir(parents=True, exist_ok=True)
         snapshot_id, timestamp = snapshot.pk, snapshot.timestamp
@@ -112,7 +112,7 @@ def test_filesystem_migration_refuses_a_live_server(archivebox_daemon_server):
         stale.refresh_from_db()
         current.refresh_from_db()
         assert stale.fs_version == "0.8.0"
-        assert current.fs_version == Snapshot._fs_current_version()
+        assert current.fs_version == Snapshot.filesystem.current
         assert stale.status == current.status == "sealed"
         assert stale.retry_at is current.retry_at is None
     server.wait_for_workers(("worker_uvicorn", "worker_runner"))
@@ -161,7 +161,7 @@ def test_rescan_skips_known_unfinished_snapshots_without_changing_them(initializ
             crawl=crawl,
             status="queued",
             retry_at=None,
-            fs_version=Snapshot._fs_current_version(),
+            fs_version=Snapshot.filesystem.current,
         )
         snapshot.output_dir.mkdir(parents=True, exist_ok=True)
         snapshot.write_index_jsonl()
@@ -187,7 +187,7 @@ def test_filtered_migration_reports_conflict_and_preserves_both_files(initialize
         crawl = Crawl.objects.create(urls="https://example.com/conflict", status="sealed", retry_at=None)
         snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, status="sealed", retry_at=None, fs_version="0.8.0")
         old_dir = snapshot.get_storage_path_for_version("0.8.0")
-        new_dir = snapshot.get_storage_path_for_version(Snapshot._fs_current_version())
+        new_dir = snapshot.get_storage_path_for_version()
         for directory, content in ((old_dir, b"original evidence"), (new_dir, b"different evidence")):
             directory.mkdir(parents=True, exist_ok=True)
             (directory / "payload.bin").write_bytes(content)
@@ -223,14 +223,14 @@ def test_rescan_counts_resultless_payload_without_recapture(initialized_archive,
             crawl=crawl,
             status="sealed",
             retry_at=None,
-            fs_version=Snapshot._fs_current_version(),
+            fs_version=Snapshot.filesystem.current,
         )
         other = Snapshot.objects.create(
             url="https://archivebox.io/tests/unselected-payload",
             crawl=crawl,
             status="sealed",
             retry_at=None,
-            fs_version=Snapshot._fs_current_version(),
+            fs_version=Snapshot.filesystem.current,
         )
         for snapshot in (selected, other):
             snapshot.output_dir.mkdir(parents=True, exist_ok=True)

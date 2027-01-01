@@ -25,7 +25,8 @@ def bucket(settings, tmp_path):
 
 @pytest.mark.django_db(transaction=True)
 def test_upload_rechecks_same_size_edit_with_restored_mtime(snapshot, bucket):
-    from archivebox.storage.workers import fingerprint, upload_file
+    from django_filesystem_migrations.storage import fingerprint
+    from django_filesystem_migrations.uploads import upload_file
 
     path = snapshot.output_dir / "title/title.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -42,7 +43,8 @@ def test_upload_rechecks_same_size_edit_with_restored_mtime(snapshot, bucket):
 
 @pytest.mark.django_db(transaction=True)
 def test_upload_resumes_completed_replacement_without_rewriting(snapshot, bucket):
-    from archivebox.storage.workers import fingerprint, upload_file
+    from django_filesystem_migrations.storage import fingerprint
+    from django_filesystem_migrations.uploads import upload_file
 
     path = snapshot.output_dir / "title/title.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1495,7 +1497,7 @@ def test_reconcile_missing_snapshot_index(snapshot, bucket, tmp_path, version, l
     reconcile_catalog(storage)
     assert rows.count() == 3
     after = type(snapshot).objects.values().get(pk=snapshot.pk)
-    assert before | {"fs_version": snapshot._fs_current_version(), "modified_at": snapshot.modified_at} == after
+    assert before | {"fs_version": snapshot.filesystem.current, "modified_at": snapshot.modified_at} == after
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1583,6 +1585,7 @@ def test_catalog_recovers_legacy_capture_without_download_metadata(snapshot, buc
     import json
 
     from archivebox.storage.inventory import snapshot_roots
+    from archivebox.workers.archive_jobs import job_queue
     from archivebox.storage.maintenance import reconcile_catalog
 
     settings.ARCHIVE_STORAGE_UPLOAD = True
@@ -1593,7 +1596,10 @@ def test_catalog_recovers_legacy_capture_without_download_metadata(snapshot, buc
     current, dashed, _ = (path.relative_to(CONSTANTS.ARCHIVE_DIR) for path in snapshot_roots(snapshot))
     rows = File.objects.filter(snapshot=snapshot)
     storage = archive_storage()
-    reconcile_catalog(storage)
+    counts = {"done": 0, "total": 0}
+    reconcile_catalog(storage, progress=counts)
+    assert counts == {"done": 0, "total": 0}
+    assert not job_queue.rows()
     snapshot.refresh_from_db()
     assert snapshot.fs_version == "0.9.0" and not rows.exists()
 
@@ -1601,9 +1607,11 @@ def test_catalog_recovers_legacy_capture_without_download_metadata(snapshot, buc
     content = (json.dumps(snapshot.to_json()) + "\n").encode()
     (bucket / dashed).mkdir(parents=True)
     (bucket / dashed / "index.jsonl").write_bytes(content)
-    reconcile_catalog(storage)
+    reconcile_catalog(storage, progress=counts)
+    assert counts["done"] == counts["total"] == 1 and counts["indeterminate"]
+    assert not job_queue.rows()
     snapshot.refresh_from_db()
-    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert snapshot.fs_version == snapshot.filesystem.current
     assert (bucket / current / "index.jsonl").read_bytes() == content
     assert not (bucket / dashed / "index.jsonl").exists()
     entry = rows.get()
@@ -1684,7 +1692,7 @@ def test_upload_migrates_before_registering(snapshot, bucket, version):
     snapshot.downloaded_at = timezone.now()
     snapshot.save(update_fields=["fs_version", "downloaded_at"])
     assert snapshot.seal()
-    current = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+    current = snapshot.get_storage_path_for_version()
     legacy = snapshot.output_dir if version.startswith("0.7.") else current.with_name(str(UUID(str(snapshot.pk))))
     (legacy / "title").mkdir(parents=True)
     (legacy / "title/title.txt").write_text(snapshot.url)
@@ -1711,7 +1719,7 @@ def test_remote_migration_conflict_and_resume(snapshot, bucket, settings):
     snapshot.save(update_fields=["fs_version"])
     assert snapshot.seal()
     old = bucket / snapshot.timestamp
-    current = bucket / snapshot.get_storage_path_for_version(snapshot._fs_current_version()).relative_to(CONSTANTS.ARCHIVE_DIR)
+    current = bucket / snapshot.get_storage_path_for_version().relative_to(CONSTANTS.ARCHIVE_DIR)
     old.mkdir(parents=True)
     current.mkdir(parents=True)
     (old / "index.json").write_text("{}")
@@ -1764,7 +1772,7 @@ def test_layout_migration_preserves_published_manifest(snapshot, bucket, setting
 
     assert run_snapshot_maintenance(str(snapshot.pk))
     snapshot.refresh_from_db()
-    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert snapshot.fs_version == snapshot.filesystem.current
     assert (root / "index.jsonl").read_bytes() == original
     assert upload_capture(snapshot, archive_storage())
     assert (bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR) / "index.jsonl").read_bytes() == original
@@ -1923,7 +1931,7 @@ def test_account_deletion_waits_for_storage(snapshot, bucket, admin_client, admi
     persona.ensure_dirs()
     profile = persona.path
     crawl = Crawl.objects.create(created_by=user, urls=snapshot.url, persona=persona)
-    target = Snapshot.objects.create(crawl=crawl, url=snapshot.url, fs_version=Snapshot._fs_current_version())
+    target = Snapshot.objects.create(crawl=crawl, url=snapshot.url, fs_version=Snapshot.filesystem.current)
     remote = bucket / target.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
     crawl_root = bucket / crawl.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
     crawl_root.mkdir(parents=True)
@@ -1975,7 +1983,7 @@ def test_rescan_queues_user_deletion(request, remote, admin_user, django_user_mo
     root = request.getfixturevalue("bucket") if remote else CONSTANTS.ARCHIVE_DIR
     user = django_user_model.objects.create_user(username="archive-delete-target", is_active=False)
     crawl = Crawl.objects.create(created_by=user, urls=recursive_test_site["root_url"])
-    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, fs_version=Snapshot._fs_current_version())
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, fs_version=Snapshot.filesystem.current)
     directory = CONSTANTS.USERS_DIR / user.username
     marker = root / directory.relative_to(CONSTANTS.ARCHIVE_DIR) / "DELETED_AT.txt"
     output = root / snapshot.output_dir.relative_to(CONSTANTS.ARCHIVE_DIR)
@@ -2511,7 +2519,7 @@ def test_owner_changes_move_saved_files_after_commit(snapshot, bucket, django_us
     snapshot.crawl.save(update_fields=["status", "retry_at"])
     snapshot.status = "sealed"
     snapshot.retry_at = None
-    snapshot.fs_version = Snapshot._fs_current_version()
+    snapshot.fs_version = Snapshot.filesystem.current
     snapshot.save(update_fields=["status", "retry_at", "fs_version"])
     original = snapshot.output_dir
     before = bucket / original.relative_to(CONSTANTS.ARCHIVE_DIR)

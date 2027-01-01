@@ -50,7 +50,7 @@ def test_admin_queues_transfer_for_daemon(tmp_path, client, django_user_model, r
             url=url,
             status=Snapshot.StatusChoices.SEALED,
             retry_at=None,
-            fs_version=Snapshot._fs_current_version(),
+            fs_version=Snapshot.filesystem.current,
         )
         original = snapshot.output_dir
         original.mkdir(parents=True)

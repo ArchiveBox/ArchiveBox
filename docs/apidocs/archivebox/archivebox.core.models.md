@@ -1579,39 +1579,11 @@ Bases: {py:obj}`archivebox.base_models.models.ModelWithDeleteAfter.Meta`, {py:ob
 
 ````
 
-````{py:method} _fs_current_version() -> str
-:canonical: archivebox.core.models.Snapshot._fs_current_version
-:staticmethod:
-
-```{autodoc2-docstring} archivebox.core.models.Snapshot._fs_current_version
-```
-
-````
-
-````{py:attribute} _FS_VERSION_MIGRATION_PATHS
-:canonical: archivebox.core.models.Snapshot._FS_VERSION_MIGRATION_PATHS
-:type: typing.ClassVar[dict[str, str]]
-:value: >
-   None
-
-```{autodoc2-docstring} archivebox.core.models.Snapshot._FS_VERSION_MIGRATION_PATHS
-```
-
-````
-
 ````{py:property} fs_migration_needed
 :canonical: archivebox.core.models.Snapshot.fs_migration_needed
 :type: bool
 
 ```{autodoc2-docstring} archivebox.core.models.Snapshot.fs_migration_needed
-```
-
-````
-
-````{py:method} _fs_next_version(version: str) -> str
-:canonical: archivebox.core.models.Snapshot._fs_next_version
-
-```{autodoc2-docstring} archivebox.core.models.Snapshot._fs_next_version
 ```
 
 ````
@@ -1625,42 +1597,10 @@ Bases: {py:obj}`archivebox.base_models.models.ModelWithDeleteAfter.Meta`, {py:ob
 
 ````
 
-````{py:method} migrate_filesystem_to_current_version(source_dir: pathlib.Path | None = None, config: ArchiveBoxBaseConfig | None = None) -> None
+````{py:method} migrate_filesystem_to_current_version(source_dir: pathlib.Path | None = None) -> None
 :canonical: archivebox.core.models.Snapshot.migrate_filesystem_to_current_version
 
 ```{autodoc2-docstring} archivebox.core.models.Snapshot.migrate_filesystem_to_current_version
-```
-
-````
-
-````{py:method} _fs_migrate_from_0_7_0_to_0_9_0(source_dir: pathlib.Path | None = None, config: ArchiveBoxBaseConfig | None = None)
-:canonical: archivebox.core.models.Snapshot._fs_migrate_from_0_7_0_to_0_9_0
-
-```{autodoc2-docstring} archivebox.core.models.Snapshot._fs_migrate_from_0_7_0_to_0_9_0
-```
-
-````
-
-````{py:method} _fs_migrate_from_0_8_0_to_0_9_0(source_dir: pathlib.Path | None = None, config: ArchiveBoxBaseConfig | None = None)
-:canonical: archivebox.core.models.Snapshot._fs_migrate_from_0_8_0_to_0_9_0
-
-```{autodoc2-docstring} archivebox.core.models.Snapshot._fs_migrate_from_0_8_0_to_0_9_0
-```
-
-````
-
-````{py:method} _fs_migrate_from_0_9_0_to_0_9_4(source_dir: pathlib.Path | None = None, config: ArchiveBoxBaseConfig | None = None)
-:canonical: archivebox.core.models.Snapshot._fs_migrate_from_0_9_0_to_0_9_4
-
-```{autodoc2-docstring} archivebox.core.models.Snapshot._fs_migrate_from_0_9_0_to_0_9_4
-```
-
-````
-
-````{py:method} _fs_migrate_from_0_9_4_to_0_9_5(source_dir: pathlib.Path | None = None, config: ArchiveBoxBaseConfig | None = None)
-:canonical: archivebox.core.models.Snapshot._fs_migrate_from_0_9_4_to_0_9_5
-
-```{autodoc2-docstring} archivebox.core.models.Snapshot._fs_migrate_from_0_9_4_to_0_9_5
 ```
 
 ````
@@ -1669,23 +1609,6 @@ Bases: {py:obj}`archivebox.base_models.models.ModelWithDeleteAfter.Meta`, {py:ob
 :canonical: archivebox.core.models.Snapshot.hydrate_archiveresult_output_metadata
 
 ```{autodoc2-docstring} archivebox.core.models.Snapshot.hydrate_archiveresult_output_metadata
-```
-
-````
-
-````{py:method} _fs_migrate_legacy_to_0_9_0(source_dir: pathlib.Path | None = None, target_dir: pathlib.Path | None = None, config: ArchiveBoxBaseConfig | None = None)
-:canonical: archivebox.core.models.Snapshot._fs_migrate_legacy_to_0_9_0
-
-```{autodoc2-docstring} archivebox.core.models.Snapshot._fs_migrate_legacy_to_0_9_0
-```
-
-````
-
-````{py:method} _migration_trees_match(old_dir: pathlib.Path, new_dir: pathlib.Path) -> bool
-:canonical: archivebox.core.models.Snapshot._migration_trees_match
-:staticmethod:
-
-```{autodoc2-docstring} archivebox.core.models.Snapshot._migration_trees_match
 ```
 
 ````
@@ -1707,7 +1630,7 @@ Bases: {py:obj}`archivebox.base_models.models.ModelWithDeleteAfter.Meta`, {py:ob
 
 ````
 
-````{py:method} get_storage_path_for_version(version: str) -> pathlib.Path
+````{py:method} get_storage_path_for_version(version: str | None = None) -> pathlib.Path
 :canonical: archivebox.core.models.Snapshot.get_storage_path_for_version
 
 ```{autodoc2-docstring} archivebox.core.models.Snapshot.get_storage_path_for_version
