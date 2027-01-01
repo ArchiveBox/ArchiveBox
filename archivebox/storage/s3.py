@@ -280,6 +280,24 @@ class ArchiveS3Storage(S3Storage):
                 objects.setdefault(name.removesuffix(self.link_suffix), None)
         return objects
 
+    def listed_size(self, name, listed):
+        # Alias keys and compressed representations have different byte sizes.
+        if listed and not self.gzip and listed["Key"] == self._normalize_name(name):
+            return listed.get("Size")
+        return None
+
+    def replace_existing(self, name, content, obj, started, digest):
+        from django_filesystem_migrations.storage import compare_remote
+
+        # A delayed transfer of an earlier capture can have a newer LastModified
+        # than the current capture. For verified capture outputs the hook decides
+        # which bytes to publish. Still require the listed ETag so a concurrent
+        # change after LIST fails instead of replacing a different object.
+        if not obj or not obj.get("ETag") or (started is not None and obj["LastModified"].timestamp() > started):
+            return compare_remote(self, name, digest)
+        if self.replace(name, content, obj["ETag"]) != name:
+            raise OSError(f"Storage changed the archive key: {name}")
+
     def replace(self, name, content, etag):
         # boto3 runs multipart completion on another thread. Bind the ETag
         # to this transfer's thread-local client and exact key, never to

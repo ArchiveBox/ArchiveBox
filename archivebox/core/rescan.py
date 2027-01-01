@@ -183,7 +183,7 @@ def _marked_deleted(directory, snapshot, remote=None, *, collect=False, leftover
         queue_marked_deletion(directory, text.split("\n", 1)[0], remote, expired=not leftovers)
         if not leftovers and state is not None:
             state.get("expired", {}).pop(directory.name, None)
-    elif snapshot and directory == snapshot.get_storage_path_for_version(Snapshot._fs_current_version()):
+    elif snapshot and directory == snapshot.get_storage_path_for_version():
         Snapshot.settled().filter(
             pk=snapshot.pk,
             crawl_id=snapshot.crawl_id,
@@ -202,11 +202,7 @@ def _reconcile_directory(directory: Path, parents=None, *, automatic=False, mani
     # Filesystem migrations belong to the explicit offline rescan.
     if automatic and snapshot is not None and snapshot.fs_migration_needed:
         return "Skipped"
-    if (
-        snapshot is not None
-        and snapshot.fs_migration_needed
-        and directory == snapshot.get_storage_path_for_version(snapshot._fs_current_version())
-    ):
+    if snapshot is not None and snapshot.fs_migration_needed and directory == snapshot.get_storage_path_for_version():
         # A failed/interrupted merge can leave this destination alongside the
         # legacy source. Finish the verified migration before requiring its
         # new index or comparing it with the still-legacy DB storage path.
@@ -243,15 +239,12 @@ def _reconcile_directory(directory: Path, parents=None, *, automatic=False, mani
     record = snapshots[0]
     if uuid.UUID(record["id"]) != snapshot_id:
         raise ValueError("snapshot ID conflicts with directory name")
-    if automatic and (record.get("status") != "sealed" or record.get("fs_version") != Snapshot._fs_current_version()):
+    if automatic and (record.get("status") != "sealed" or record.get("fs_version") != Snapshot.filesystem.current):
         return "Skipped"
     if record.get("status") != "sealed":
         raise ValueError("snapshot is not sealed; finish the source capture first")
     version = record.get("fs_version")
-    if version not in {Snapshot._fs_current_version(), *Snapshot._FS_VERSION_MIGRATION_PATHS} and not re.fullmatch(
-        Snapshot._FS_TIMESTAMP_VERSION,
-        str(version),
-    ):
+    if not Snapshot.filesystem.supports(str(version)):
         raise ValueError("unsupported filesystem version")
     from archivebox.misc.progress import observe_layout
 
@@ -282,8 +275,8 @@ def _reconcile_directory(directory: Path, parents=None, *, automatic=False, mani
     # In 0.9.4 output_dir can select the existing hyphenated source.
     # Compare with the computed destination so owner/date/domain still have
     # to match even before the physical directory has been renamed.
-    if snapshot and not loose and snapshot.get_storage_path_for_version(Snapshot._fs_current_version()) != canonical:
-        destination = snapshot.get_storage_path_for_version(Snapshot._fs_current_version())
+    if snapshot and not loose and snapshot.get_storage_path_for_version() != canonical:
+        destination = snapshot.get_storage_path_for_version()
         # The same sealed capture can turn up under a second date after
         # a folder merge. Only the date may differ. Use the existing verified
         # migration to fill gaps and retain the source on a byte conflict.
@@ -397,14 +390,14 @@ def _reconcile_directory(directory: Path, parents=None, *, automatic=False, mani
         if snapshot is None:
             raise ValueError("invalid snapshot metadata")
         snapshot.config = _fields(record, "config").get("config", {"PERMISSIONS": "private"})
-        if not loose and Path(snapshot.get_storage_path_for_version(Snapshot._fs_current_version())) != canonical:
+        if not loose and Path(snapshot.get_storage_path_for_version()) != canonical:
             raise ValueError("metadata does not match its owner/date/domain directory")
         snapshot.save(force_insert=True)
         _restore_dates(snapshot, record)
 
     moved = loose or directory != canonical
     if moved:
-        destination = snapshot.get_storage_path_for_version(Snapshot._fs_current_version())
+        destination = snapshot.get_storage_path_for_version()
         if destination.is_symlink() or any(p.is_symlink() for p in destination.parents if p.is_relative_to(CONSTANTS.ARCHIVE_DIR)):
             raise ValueError("snapshot destination traverses a symlink")
         snapshot.migrate_filesystem_to_current_version(source_dir=directory)
@@ -1052,7 +1045,7 @@ def _reconcile_remote_legacy(path, storage):
         snapshot.refresh_from_db()
         # Other devices need a sealed, current-format export with the same
         # IDs and history. Keep the original index.json byte-for-byte.
-        snapshot.write_index_jsonl(output_dir=root, snapshot_record={**snapshot.to_json(), "fs_version": Snapshot._fs_current_version()})
+        snapshot.write_index_jsonl(output_dir=root, snapshot_record={**snapshot.to_json(), "fs_version": Snapshot.filesystem.current})
         rescan_snapshot(snapshot, storage, migrate=True, manifest=root / CONSTANTS.JSONL_INDEX_FILENAME)
 
 
@@ -1138,7 +1131,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
                     report()
                     outcome = _reconcile_directory(path, parents, automatic=True)
                     if outcome != "Skipped":
-                        path = snapshot.get_storage_path_for_version(Snapshot._fs_current_version())
+                        path = snapshot.get_storage_path_for_version()
                         index = path / CONSTANTS.JSONL_INDEX_FILENAME
                         if not File.objects.filter(snapshot_id=pk, path=index.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()).exists():
                             register_local_snapshot(snapshot)

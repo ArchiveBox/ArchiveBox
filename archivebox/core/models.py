@@ -45,6 +45,9 @@ from archivebox.base_models.models import (
 )
 from archivebox.config import CONSTANTS
 from archivebox.config.common import get_config, rprint
+from django_filesystem_migrations.files import MigrationError as SnapshotMigrationError, trees_match
+from django_filesystem_migrations.models import ModelWithFilesystem
+from archivebox.core import filesystem as snapshot_layout
 from archivebox.core.domain_grouping import ReversedDomain, ReversedDomainField, domain_key
 from archivebox.crawls.models import Crawl
 from archivebox.machine.models import Binary
@@ -368,10 +371,6 @@ class Folder(SmartFolderMixin, models.Model):
         return super().delete(*args, **kwargs)
 
 
-class SnapshotMigrationError(RuntimeError):
-    """Raised when a snapshot filesystem migration fails validation."""
-
-
 class UngroupedSubquery(models.Subquery):
     """Scalar subquery that should not be copied into the outer GROUP BY."""
 
@@ -677,7 +676,7 @@ class SnapshotQuerySet(PagedQuerySet):
             # transaction releases its locks otherwise. Cleanup can retry I/O.
             snapshot = single[0]
             transaction.on_commit(
-                lambda: write_deletion_marker(snapshot.get_storage_path_for_version(snapshot._fs_current_version()), text),
+                lambda: write_deletion_marker(snapshot.get_storage_path_for_version(), text),
                 using=self.db,
                 robust=True,
             )
@@ -1352,7 +1351,9 @@ def apply_explicit_status(row: "Crawl | Snapshot", status: str | None, *, when: 
         row.update_and_requeue(status=status, retry_at=when or timezone.now())
 
 
-class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWithNotes, ModelWithHealthStats, ModelWithQueue):
+class Snapshot(
+    ModelWithDeleteAfter, ModelWithOutputDir, ModelWithFilesystem, ModelWithConfig, ModelWithNotes, ModelWithHealthStats, ModelWithQueue
+):
     emoji: str = "📄"
     BROWSER_EXTENSION_UPLOAD_HOOK_NAME = "on_Snapshot__archivebox_browser_extension_upload"
     DELETING_STATE = "deleting"
@@ -1392,15 +1393,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     title = models.CharField(max_length=512, null=True, blank=True, db_index=True)
     downloaded_at = models.DateTimeField(default=None, null=True, editable=False, db_index=True, blank=True)
     depth = models.PositiveSmallIntegerField(default=0, db_index=True)  # 0 for root snapshot, 1+ for discovered URLs
-    fs_version = models.CharField(
-        max_length=10,
-        # New captures write the current layout directly. Legacy imports pass
-        # their saved version explicitly; an old default makes fresh captures
-        # look unmigrated and adds remote filesystem probes to every read.
-        default="0.9.5",
-        db_index=True,
-        help_text='Filesystem version of this snapshot (e.g., "0.7.0", "0.8.0", "0.9.4").',
-    )
+    filesystem = snapshot_layout.filesystem
     retry_at = ModelWithQueue.RetryAtField(default=timezone.now)
     status = ModelWithQueue.StatusField(
         choices=[*ModelWithQueue.StatusChoices.choices, (DELETING_STATE, "Deleting")],
@@ -1498,6 +1491,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     class Meta(
         ModelWithDeleteAfter.Meta,
         ModelWithOutputDir.Meta,
+        ModelWithFilesystem.Meta,
         ModelWithConfig.Meta,
         ModelWithNotes.Meta,
         ModelWithHealthStats.Meta,
@@ -1673,7 +1667,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         # worker must never take a live crawl or start a queued download.
         return (
             cls.objects.filter(retry_at__lte=timezone.now())
-            .filter(Q(status=cls.StatusChoices.SEALED) | ~Q(fs_version=cls._fs_current_version()))
+            .filter(Q(status=cls.StatusChoices.SEALED) | ~Q(fs_version=cls.filesystem.current))
             .exclude(crawl_id__in=owned_crawl_ids())
             .order_by("retry_at", "created_at")
         )
@@ -2315,35 +2309,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     # =========================================================================
 
     @staticmethod
-    def _fs_current_version() -> str:
-        """Get current ArchiveBox filesystem layout version."""
-        return "0.9.5"
-
-    _FS_TIMESTAMP_VERSION = r"^0\.[0-7]\.\d+$"
-    _FS_VERSION_MIGRATION_PATHS: ClassVar[dict[str, str]] = {
-        "0.7.0": "0.9.0",
-        "0.8.0": "0.9.0",
-        "0.8.5": "0.9.0",
-        "0.9.0": "0.9.4",
-        "0.9.1": "0.9.4",
-        "0.9.2": "0.9.4",
-        "0.9.3": "0.9.4",
-        # 0.9.5: 0.9.4-era imports could store a row under its hyphenated id.
-        # Bumping the layout lets lazy maintenance move those folders, so
-        # request handlers can trust the DB path for every 0.9.5 row.
-        "0.9.4": "0.9.5",
-    }
-
-    @property
-    def fs_migration_needed(self) -> bool:
-        """Check if snapshot needs filesystem migration"""
-        return self.fs_version != self._fs_current_version()
-
-    def _fs_next_version(self, version: str) -> str:
-        """Get the next declared version in the filesystem migration chain."""
-        return self._FS_VERSION_MIGRATION_PATHS.get(version, self._fs_current_version())
-
-    @staticmethod
     def is_legacy_archive_dir(path: Path) -> bool:
         """Return True for old-style archive/{timestamp} snapshot directories."""
         if path.name in CONSTANTS.RESERVED_ARCHIVE_DIR_NAMES or path.name.startswith("."):
@@ -2354,32 +2319,20 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             return False
         return 788918400 <= ts_int <= 2082758400
 
-    def migrate_filesystem_to_current_version(self, source_dir: Path | None = None, config: "ArchiveBoxBaseConfig | None" = None) -> None:
-        """
-        Copy legacy snapshot output into the current layout and safely remove the old tree.
+    def migrate_filesystem_to_current_version(self, source_dir: Path | None = None) -> None:
+        """Upgrade a local tree or reconcile a leftover folder on an already-current row."""
+        if not self.fs_migration_needed:
+            directory = self.get_storage_path_for_version(self.fs_version)
+            legacy = source_dir or CONSTANTS.ARCHIVE_DIR / self.timestamp
+            moved = snapshot_layout.migrate_crawl(self, legacy, directory)
+            if directory.exists():
+                self.hydrate_archiveresult_output_metadata(snapshot_dir=directory)
+            if moved:
+                snapshot_layout.cleanup(self, [moved])
+            self.reconcile_filesystem_links()
+            return
 
-        The ordering is intentionally crash-safe:
-        1. Copy from the legacy directory into the new directory idempotently.
-        2. Verify the new directory has every old file.
-        3. Convert metadata in the new directory.
-        4. Remove the verified legacy source.
-        5. Persist fs_version last, so an interruption remains selected by the
-           indexed stale-version query and resumes naturally.
-
-        Re-running this method also reconciles a legacy timestamp directory
-        left behind when a machine stopped after the database commit but before
-        the on-commit cleanup callback ran.
-        """
-        # Patch releases shared the same flat timestamp layout.
-        current = "0.7.0" if re.fullmatch(self._FS_TIMESTAMP_VERSION, self.fs_version) else self.fs_version
-        target = self._fs_current_version()
-        cleanup: tuple[Path, Path] | None = None
-
-        if (
-            current != target
-            and source_dir is None
-            and (self.is_paused or (self.downloaded_at and self.status == self.StatusChoices.SEALED))
-        ):
+        if source_dir is None and (self.is_paused or (self.downloaded_at and self.status == self.StatusChoices.SEALED)):
             from archivebox.storage.inventory import snapshot_roots
 
             # A peer or DB-only restore can see the row before its files. Keep
@@ -2387,103 +2340,10 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
             if not any(path.is_dir() and not path.is_symlink() for path in snapshot_roots(self)):
                 return
 
-        if current == "0.9.4" and target == "0.9.5" and source_dir is None:
-            # WHY: every row created before 0.9.5 takes this step lazily, usually
-            # against remote archive storage. A canonical folder costs one
-            # existence check (plus one for its crawl); only a real hyphenated
-            # folder is renamed, verified, and relinked. No index rescans, and
-            # result files are read only for rows whose DB metadata is missing.
-            cleanup = self._fs_migrate_from_0_9_4_to_0_9_5()
-            if cleanup:
-                old_dir, new_dir = cleanup
-                if not self._cleanup_old_migration_dir(old_dir, new_dir):
-                    raise SnapshotMigrationError(f"Could not clean up verified migration directory: {old_dir}")
-            self.hydrate_archiveresult_output_metadata(snapshot_dir=self.get_storage_path_for_version(target))
-            self.fs_version = target
-            if self.pk:
-                now = timezone.now()
-                type(self).objects.filter(pk=self.pk).update(fs_version=target, modified_at=now)
-                self.modified_at = now
-            if cleanup:
-                self.reconcile_filesystem_links()
-            return
-
-        runtime_config = config or get_config()
-
-        if current == target:
-            current_dir = self.get_storage_path_for_version(target)
-            legacy_dir = Path(source_dir) if source_dir else CONSTANTS.ARCHIVE_DIR / self.timestamp
-            cleanup = self._fs_migrate_legacy_to_0_9_0(source_dir=legacy_dir, target_dir=current_dir)
-            self.crawl.migrate_legacy_output_dir()
-            if current_dir.exists():
-                self.hydrate_archiveresult_output_metadata(snapshot_dir=current_dir)
-            if cleanup:
-                old_dir, new_dir = cleanup
-                if not self._cleanup_old_migration_dir(old_dir, new_dir):
-                    raise SnapshotMigrationError(f"Could not clean up verified migration directory: {old_dir}")
+        compact_only = self.fs_version == "0.9.4" and self.filesystem.current == "0.9.5" and source_dir is None
+        moved = self.filesystem.migrate(self, source_dir=source_dir)
+        if moved or not compact_only:
             self.reconcile_filesystem_links()
-            return
-
-        while current != target:
-            next_ver = self._fs_next_version(current)
-            migrations = {
-                ("0.7.0", "0.9.0"): self._fs_migrate_from_0_7_0_to_0_9_0,
-                ("0.8.0", "0.9.0"): self._fs_migrate_from_0_8_0_to_0_9_0,
-                ("0.8.5", "0.9.0"): self._fs_migrate_from_0_8_0_to_0_9_0,
-                ("0.9.0", "0.9.4"): self._fs_migrate_from_0_9_0_to_0_9_4,
-                ("0.9.1", "0.9.4"): self._fs_migrate_from_0_9_0_to_0_9_4,
-                ("0.9.2", "0.9.4"): self._fs_migrate_from_0_9_0_to_0_9_4,
-                ("0.9.3", "0.9.4"): self._fs_migrate_from_0_9_0_to_0_9_4,
-                ("0.9.4", "0.9.5"): self._fs_migrate_from_0_9_4_to_0_9_5,
-            }
-
-            migration = migrations.get((current, next_ver))
-            if migration is None:
-                raise ValueError(f"No filesystem migration path from {current} to {next_ver}")
-            cleanup = migration(source_dir=source_dir, config=runtime_config) or cleanup
-
-            current = next_ver
-            self.fs_version = current
-            source_dir = None
-
-        target_dir = self.get_storage_path_for_version(target)
-        if target_dir.exists():
-            self.reconcile_with_index(output_dir=target_dir, update_existing_archive_results=False)
-            self.hydrate_archiveresult_output_metadata(snapshot_dir=target_dir)
-        if cleanup:
-            old_dir, new_dir = cleanup
-            if not self._cleanup_old_migration_dir(old_dir, new_dir):
-                raise SnapshotMigrationError(f"Could not clean up verified migration directory: {old_dir}")
-
-        if self.pk:
-            now = timezone.now()
-            type(self).objects.filter(pk=self.pk).update(fs_version=target, modified_at=now)
-            self.modified_at = now
-        self.reconcile_filesystem_links()
-
-    def _fs_migrate_from_0_7_0_to_0_9_0(self, source_dir: Path | None = None, config: "ArchiveBoxBaseConfig | None" = None):
-        return self._fs_migrate_legacy_to_0_9_0(source_dir=source_dir, config=config)
-
-    def _fs_migrate_from_0_8_0_to_0_9_0(self, source_dir: Path | None = None, config: "ArchiveBoxBaseConfig | None" = None):
-        return self._fs_migrate_legacy_to_0_9_0(source_dir=source_dir, config=config)
-
-    def _fs_migrate_from_0_9_0_to_0_9_4(self, source_dir: Path | None = None, config: "ArchiveBoxBaseConfig | None" = None):
-        runtime_config = config or get_config()
-        target_dir = self.get_storage_path_for_version("0.9.4")
-        cleanup = self._fs_migrate_legacy_to_0_9_0(source_dir=source_dir or self.output_dir, target_dir=target_dir, config=runtime_config)
-        self.crawl.migrate_legacy_output_dir()
-        return cleanup
-
-    def _fs_migrate_from_0_9_4_to_0_9_5(self, source_dir: Path | None = None, config: "ArchiveBoxBaseConfig | None" = None):
-        """Move a hyphenated snapshot folder and expose its crawl at the canonical path."""
-        target_dir = self.get_storage_path_for_version("0.9.5")
-        legacy_dir = Path(source_dir) if source_dir else target_dir.with_name(str(uuid.UUID(str(self.id))))
-        cleanup = None
-        # The single per-snapshot existence check; canonical rows stop here.
-        if source_dir is not None or legacy_dir.is_dir():
-            cleanup = self._fs_migrate_legacy_to_0_9_0(source_dir=legacy_dir, target_dir=target_dir, config=config)
-        self.crawl.migrate_legacy_output_dir()
-        return cleanup
 
     def hydrate_archiveresult_output_metadata(self, snapshot_dir: Path | None = None) -> int:
         """Populate missing ArchiveResult file metadata from existing outputs."""
@@ -2493,131 +2353,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         for result in cast(ArchiveResultQuerySet, self.archiveresult_set.filter(output_files={}).order_by("pk")).paged_iterator():
             hydrated += int(result.update_output_metadata_from_filesystem(snapshot_dir=snapshot_dir))
         return hydrated
-
-    def _fs_migrate_legacy_to_0_9_0(
-        self,
-        source_dir: Path | None = None,
-        target_dir: Path | None = None,
-        config: "ArchiveBoxBaseConfig | None" = None,
-    ):
-        """
-        Migrate from flat to nested structure.
-
-        0.8.x: archive/{timestamp}/
-        0.9.x: archive/users/{user}/snapshots/YYYYMMDD/{domain}/{uuid}/
-        """
-        import filecmp
-        import shutil
-        from atomicwrites import atomic_write as atomic_output
-        from hashlib import sha256
-
-        old_dir = Path(source_dir) if source_dir else self.get_storage_path_for_version("0.8.0")
-        new_dir = Path(target_dir) if target_dir else self.get_storage_path_for_version("0.9.0")
-
-        if old_dir == new_dir:
-            self.convert_index_json_to_jsonl(output_dir=new_dir)
-            return None
-
-        if old_dir.is_symlink():
-            try:
-                points_to_target = new_dir.exists() and old_dir.resolve() == new_dir.resolve()
-            except OSError:
-                points_to_target = False
-            if not points_to_target:
-                raise SnapshotMigrationError(f"Legacy output symlink does not point to the expected target: {old_dir}")
-            self.convert_index_json_to_jsonl(output_dir=new_dir)
-            return (old_dir, new_dir)
-
-        if not old_dir.exists():
-            if new_dir.exists():
-                self.convert_index_json_to_jsonl(output_dir=new_dir)
-                return None
-            return None
-
-        if not new_dir.exists():
-            new_dir.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                old_dir.rename(new_dir)
-            except OSError:
-                pass
-            else:
-                self.convert_index_json_to_jsonl(output_dir=new_dir)
-                return (old_dir, new_dir)
-
-        def copy_file_without_overwriting(source: str, destination: str):
-            destination_path = Path(destination)
-            if os.path.lexists(destination_path):
-                if not destination_path.is_symlink() and destination_path.is_file() and filecmp.cmp(source, destination, shallow=False):
-                    return destination
-                source_path = Path(source)
-                if (
-                    source_path.parent == old_dir
-                    and source_path.name in ("index.json", "index.jsonl")
-                    and destination_path.is_file()
-                    and not destination_path.is_symlink()
-                ):
-                    return str(self._preserve_migration_metadata(source_path, destination_path))
-                raise SnapshotMigrationError(f"Migration would overwrite a different output: {destination_path}")
-            # Publishing a partially copied file makes an interrupted migration
-            # indistinguishable from a genuine destination conflict on retry.
-            # Stage outside the snapshot so killed copies cannot become captured
-            # outputs, then fsync and atomically link without overwriting a file
-            # that appeared concurrently. Source cleanup still verifies all bytes.
-            with (
-                open(source, "rb") as source_file,
-                atomic_output(
-                    destination,
-                    mode="wb",
-                    overwrite=False,
-                    dir=new_dir.parent,
-                    prefix=f".{self.pk.hex}.migration-{sha256(os.fsencode(destination)).hexdigest()[:16]}-",
-                ) as staged,
-            ):
-                shutil.copyfileobj(source_file, staged, length=1024 * 1024)
-                staged.flush()
-                shutil.copystat(source, staged.name)
-            return destination
-
-        # copytree preserves unknown directories and symlinks. Remove only
-        # already-copied identical symlinks so interrupted migrations can retry.
-        for source in old_dir.rglob("*"):
-            if not source.is_symlink():
-                continue
-            destination = new_dir / source.relative_to(old_dir)
-            if destination.is_symlink() and destination.readlink() == source.readlink():
-                destination.unlink()
-            elif os.path.lexists(destination):
-                raise SnapshotMigrationError(f"Migration would overwrite a different output: {destination}")
-
-        shutil.copytree(
-            old_dir,
-            new_dir,
-            copy_function=copy_file_without_overwriting,
-            dirs_exist_ok=True,
-            symlinks=True,
-        )
-
-        # Verify every source entry before the old tree is eligible for cleanup.
-        for source in old_dir.rglob("*"):
-            destination = new_dir / source.relative_to(old_dir)
-            if source.is_symlink():
-                copied = destination.is_symlink() and destination.readlink() == source.readlink()
-            elif source.is_dir():
-                copied = destination.is_dir() and not destination.is_symlink()
-            elif source.is_file():
-                copied = destination.is_file() and not destination.is_symlink() and filecmp.cmp(source, destination, shallow=False)
-                if not copied and source.parent == old_dir and source.name in ("index.json", "index.jsonl"):
-                    preserved = self._migration_metadata_path(source, new_dir)
-                    copied = preserved.is_file() and not preserved.is_symlink() and filecmp.cmp(source, preserved, shallow=False)
-            else:
-                raise SnapshotMigrationError(f"Migration cannot safely copy special output: {source}")
-            if not copied:
-                raise SnapshotMigrationError(f"Migration incomplete: {source.relative_to(old_dir)}")
-
-        # Convert index.json to index.jsonl in the new directory.
-        self.convert_index_json_to_jsonl(output_dir=new_dir)
-
-        return (old_dir, new_dir)
 
     @staticmethod
     def _migration_metadata_path(source: Path, new_dir: Path) -> Path:
@@ -2657,6 +2392,8 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
         import shutil
         import tempfile
 
+        if source.name not in ("index.json", "index.jsonl"):
+            raise SnapshotMigrationError(f"Migration would overwrite a different output: {destination}")
         for path in (source, destination):
             self._validate_migration_metadata_identity(path)
 
@@ -2683,38 +2420,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 temporary.unlink(missing_ok=True)
         return source_history
 
-    @staticmethod
-    def _migration_trees_match(old_dir: Path, new_dir: Path) -> bool:
-        """Verify every legacy entry at its destination or exact metadata-history copy."""
-        import filecmp
-
-        if old_dir.is_symlink():
-            try:
-                return new_dir.exists() and old_dir.resolve() == new_dir.resolve()
-            except OSError:
-                return False
-        if not old_dir.exists():
-            return True
-        if not new_dir.is_dir() or new_dir.is_symlink():
-            return False
-
-        for source in old_dir.rglob("*"):
-            destination = new_dir / source.relative_to(old_dir)
-            if source.is_symlink():
-                copied = destination.is_symlink() and destination.readlink() == source.readlink()
-            elif source.is_dir():
-                copied = destination.is_dir() and not destination.is_symlink()
-            elif source.is_file():
-                copied = destination.is_file() and not destination.is_symlink() and filecmp.cmp(source, destination, shallow=False)
-                if not copied and source.parent == old_dir and source.name in ("index.json", "index.jsonl"):
-                    preserved = Snapshot._migration_metadata_path(source, new_dir)
-                    copied = preserved.is_file() and not preserved.is_symlink() and filecmp.cmp(source, preserved, shallow=False)
-            else:
-                copied = False
-            if not copied:
-                return False
-        return True
-
     def _cleanup_old_migration_dir(self, old_dir: Path, new_dir: Path) -> bool:
         """Delete the old directory after its contents are verified at the new path."""
         import logging
@@ -2722,7 +2427,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
 
         from archivebox.config.permissions import SudoPermission
 
-        if not self._migration_trees_match(old_dir, new_dir):
+        if not trees_match(old_dir, new_dir, preserved=snapshot_layout.preserved_index):
             logging.getLogger("archivebox.migration").warning(
                 f"Refusing to remove unverified migration directory {old_dir}",
             )
@@ -2779,32 +2484,6 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
                 return "unknown"
         except (TypeError, ValueError):
             return "unknown"
-
-    def get_storage_path_for_version(self, version: str) -> Path:
-        """
-        Calculate storage path for specific filesystem version.
-        Centralizes path logic so it's reusable.
-
-        0.7.x/0.8.x: archive/{timestamp}
-        0.9.x: archive/users/{username}/snapshots/YYYYMMDD/{domain}/{uuid}/
-        """
-        if re.fullmatch(self._FS_TIMESTAMP_VERSION, version) or version in ("0.8.0", "0.8.5"):
-            return CONSTANTS.ARCHIVE_DIR / self.timestamp
-
-        elif version in ("0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5", "1.0.0"):
-            username = self.created_by.username
-
-            date_base = self.bookmarked_at or self.created_at
-            date_str = date_base.strftime("%Y%m%d") if date_base else "unknown"
-
-            domain = self.extract_domain_from_url(self.url)
-
-            # WHY compact_uuid: rows built from disk imports carry a hyphenated str
-            # or uuid.UUID id until reloaded; the on-disk name must not depend on it.
-            return CONSTANTS.USERS_DIR / username / CONSTANTS.SNAPSHOTS_DIR_NAME / date_str / domain / compact_uuid(self.id).hex
-        else:
-            # Unknown version - use current
-            return self.get_storage_path_for_version(self._fs_current_version())
 
     # =========================================================================
     # Loading and Creation from Filesystem (Used by archivebox update ONLY)
@@ -3992,7 +3671,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     def storage_path_candidates(self) -> tuple[Path, ...]:
         """Return the existing layout choices in precedence order, without touching storage."""
         current = self.get_storage_path_for_version(self.fs_version)
-        if self.fs_version == self._fs_current_version():
+        if self.fs_version == self.filesystem.current:
             return (current,)
         paths = [current]
         if self.fs_version in ("0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5", "1.0.0"):
@@ -4067,7 +3746,7 @@ class Snapshot(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelW
     def remove_legacy_archive_symlink(self) -> None:
         """Remove a stale archive/<timestamp> compatibility projection."""
         legacy_path = CONSTANTS.ARCHIVE_DIR / self.timestamp
-        current_path = self.get_storage_path_for_version(self._fs_current_version())
+        current_path = self.get_storage_path_for_version()
         if not legacy_path.is_symlink() or not current_path.exists():
             return
 

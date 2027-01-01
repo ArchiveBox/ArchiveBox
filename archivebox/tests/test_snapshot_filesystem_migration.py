@@ -11,7 +11,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def _make_legacy_snapshot(snapshot: Snapshot) -> tuple[Path, Path]:
-    current_dir = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+    current_dir = snapshot.get_storage_path_for_version()
     legacy_dir = CONSTANTS.ARCHIVE_DIR / snapshot.timestamp
     Snapshot.objects.filter(pk=snapshot.pk).update(fs_version="0.8.0")
     snapshot.refresh_from_db()
@@ -42,7 +42,7 @@ def test_filesystem_migration_repairs_crawl_link(snapshot):
     snapshot.migrate_filesystem_to_current_version()
     snapshot.refresh_from_db()
 
-    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert snapshot.fs_version == snapshot.filesystem.current
     assert not legacy_dir.exists()
     assert (current_dir / "unknown" / "payload.bin").read_bytes() == b"filesystem migration payload\x00\xff"
     assert crawl_link.is_symlink()
@@ -69,7 +69,7 @@ def test_filesystem_migration_resumes_after_shutdown_before_cleanup(snapshot, mo
     snapshot.migrate_filesystem_to_current_version()
     snapshot.refresh_from_db()
 
-    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert snapshot.fs_version == snapshot.filesystem.current
     assert not legacy_dir.exists()
     assert (current_dir / "unknown" / "payload.bin").read_bytes() == b"filesystem migration payload\x00\xff"
 
@@ -79,7 +79,7 @@ def test_filesystem_migration_cleans_legacy_source_when_version_is_current(snaps
     monkeypatch.setattr(Snapshot, "_cleanup_old_migration_dir", lambda *_args: True)
     snapshot.migrate_filesystem_to_current_version()
     snapshot.refresh_from_db()
-    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert snapshot.fs_version == snapshot.filesystem.current
     assert legacy_dir.exists()
 
     monkeypatch.undo()
@@ -87,6 +87,19 @@ def test_filesystem_migration_cleans_legacy_source_when_version_is_current(snaps
 
     assert not legacy_dir.exists()
     assert (current_dir / "unknown" / "payload.bin").read_bytes() == b"filesystem migration payload\x00\xff"
+
+
+def test_snapshot_uses_declared_filesystem(snapshot: Snapshot):
+    from django.db.models import CharField
+    from django_filesystem_migrations.models import ModelWithFilesystem
+
+    assert isinstance(snapshot, ModelWithFilesystem)
+    assert Snapshot.filesystem.current == snapshot.fs_version == "0.9.5"
+    field = Snapshot._meta.get_field("fs_version")
+    assert isinstance(field, CharField)
+    assert field.get_default() == Snapshot.filesystem.current
+    assert not snapshot.fs_migration_needed
+    assert snapshot.get_storage_path_for_version() == snapshot.output_dir
 
 
 def test_fs_version_has_database_index():
@@ -126,7 +139,7 @@ def test_filesystem_migration_links_hyphenated_crawl_dir(snapshot):
     snapshot.migrate_filesystem_to_current_version()
     snapshot.refresh_from_db()
 
-    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert snapshot.fs_version == snapshot.filesystem.current
     assert legacy_crawl_dir.is_dir() and crawl_dir.is_symlink()
     assert (crawl_dir / "sources.txt").read_text(encoding="utf-8") == "https://example.com\n"
 
@@ -141,7 +154,7 @@ def _store_previous_layout_in_hyphenated_dirs(snapshot) -> tuple[Path, Path, Pat
     )
     snapshot.refresh_from_db()
     assert snapshot.fs_migration_needed
-    current_dir = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+    current_dir = snapshot.get_storage_path_for_version()
     crawl_dir = Path(snapshot.crawl.output_dir)
     legacy_dir, legacy_crawl_dir = _hyphenated(current_dir), _hyphenated(crawl_dir)
     (legacy_dir / "wget").mkdir(parents=True)
@@ -170,7 +183,7 @@ def test_rescan_moves_hyphenated_previous_layout_dirs_into_db_paths(snapshot):
 
     snapshot.refresh_from_db()
     assert stats["Errors"] == 0
-    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert snapshot.fs_version == snapshot.filesystem.current
     assert not legacy_dir.exists()
     assert legacy_crawl_dir.is_dir() and crawl_dir.is_symlink()
     assert (current_dir / "wget" / "index.html").read_text(encoding="utf-8") == "<html>saved hyphenated capture</html>"
@@ -183,6 +196,8 @@ def test_rescan_moves_hyphenated_previous_layout_dirs_into_db_paths(snapshot):
 def test_hyphenated_previous_layout_serves_until_lazy_migration_moves_it(snapshot, client, admin_user):
     """Nobody has to run `update --rescan`: the fallback serves the old folder and
     the existing scheduled maintenance migrates it to the canonical path."""
+    from django.db.migrations.exceptions import IrreversibleError
+
     from archivebox.cli.archivebox_update import run_scheduled_maintenance
     from archivebox.core.routes_util import get_snapshot_host
     from archivebox.workers.runner import run_pending_crawls
@@ -218,7 +233,7 @@ def test_hyphenated_previous_layout_serves_until_lazy_migration_moves_it(snapsho
     run_pending_crawls(maintenance_only=True)
 
     snapshot.refresh_from_db()
-    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert snapshot.fs_version == snapshot.filesystem.current
     assert Path(snapshot.output_dir) == current_dir
     assert not legacy_dir.exists()
     assert legacy_crawl_dir.is_dir() and crawl_dir.is_symlink()
@@ -226,6 +241,18 @@ def test_hyphenated_previous_layout_serves_until_lazy_migration_moves_it(snapsho
     assert (crawl_dir / "sources.txt").read_text(encoding="utf-8") == "https://example.com\n"
     crawl_link = crawl_dir / "snapshots" / Snapshot.extract_domain_from_url(snapshot.url) / str(snapshot.id)
     assert crawl_link.resolve() == current_dir.resolve()
+    assert_served_file()
+
+    # The scheduled conversion can merge directories. Refuse a downgrade
+    # before changing either the manifest or the recorded storage location.
+    manifest = current_dir / CONSTANTS.JSONL_INDEX_FILENAME
+    contents = manifest.read_bytes()
+    with pytest.raises(IrreversibleError):
+        Snapshot.filesystem.migrate(snapshot, target=PREVIOUS_FS_VERSION)
+    snapshot.refresh_from_db()
+    assert snapshot.fs_version == snapshot.filesystem.current
+    assert manifest.read_bytes() == contents
+    assert not legacy_dir.exists()
     assert_served_file()
 
 
@@ -236,7 +263,7 @@ def test_previous_layout_migration_is_one_existence_check_per_snapshot_without_w
 
     Snapshot.objects.filter(pk=snapshot.pk).update(fs_version=PREVIOUS_FS_VERSION)
     snapshot.refresh_from_db()
-    current_dir = snapshot.get_storage_path_for_version(snapshot._fs_current_version())
+    current_dir = snapshot.get_storage_path_for_version()
     (current_dir / "wget").mkdir(parents=True)
     (current_dir / "wget" / "index.html").write_text("<html>canonical</html>", encoding="utf-8")
     snapshot.crawl.output_dir.mkdir(parents=True, exist_ok=True)
@@ -245,6 +272,6 @@ def test_previous_layout_migration_is_one_existence_check_per_snapshot_without_w
         snapshot.migrate_filesystem_to_current_version()
 
     snapshot.refresh_from_db()
-    assert snapshot.fs_version == snapshot._fs_current_version()
+    assert snapshot.fs_version == snapshot.filesystem.current
     assert [touch.split("(", 1)[0] for touch in touches] == ["stat", "stat"], "\n".join(touches)
     assert _hyphenated(current_dir).name in touches[0] and _hyphenated(Path(snapshot.crawl.output_dir)).name in touches[1]

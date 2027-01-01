@@ -65,7 +65,7 @@ def test_rescan_preserves_legacy_snapshot_and_result_identities(initialized_arch
         assert "Storage backfill completed for 1 snapshots" in result.stdout
         with use_archivebox_db(initialized_archive):
             snapshot = Snapshot.objects.get(pk=snapshot_id)
-            assert snapshot.fs_version == Snapshot._fs_current_version()
+            assert snapshot.fs_version == Snapshot.filesystem.current
             prefix = snapshot.output_dir.relative_to(initialized_archive / "archive").as_posix()
             paths = list(File.objects.filter(snapshot=snapshot).values_list("path", flat=True))
             assert paths.count(f"{prefix}/index.jsonl") == paths.count(f"{prefix}/singlefile.html") == 1
@@ -196,14 +196,14 @@ def test_update_imports_orphaned_snapshots(tmp_path, initialized_archive):
         row = (migrated_snapshot.url, migrated_snapshot.fs_version)
         migrated_dir = Path(migrated_snapshot.output_dir)
 
-    assert row == ("https://example.com", Snapshot._fs_current_version())
+    assert row == ("https://example.com", Snapshot.filesystem.current)
     assert not legacy_dir.exists()
     assert migrated_dir.exists()
     assert '{"type":"Process","id":"incomplete"}\n' in (migrated_dir / "index.jsonl").read_text()
     assert (migrated_dir / "singlefile.html").exists()
 
 
-@pytest.mark.parametrize("source_version", ("0.6.2", "0.7.2", *Snapshot._FS_VERSION_MIGRATION_PATHS))
+@pytest.mark.parametrize("source_version", ("0.6.2", "0.7.2", *Snapshot.filesystem.paths))
 def test_update_migrates_every_declared_filesystem_version(tmp_path, initialized_archive, source_version):
     """Every declared hop must complete through the public maintenance command."""
     env = cli_env(disable_extractors=True)
@@ -260,7 +260,7 @@ def test_update_migrates_every_declared_filesystem_version(tmp_path, initialized
 
     with use_archivebox_db(tmp_path):
         snapshot = Snapshot.objects.get(url=url)
-        assert snapshot.fs_version == Snapshot._fs_current_version()
+        assert snapshot.fs_version == Snapshot.filesystem.current
         migrated_dir = snapshot.output_dir.resolve()
         migrated_tree = filesystem_manifest(migrated_dir)
         assert snapshot.status == Snapshot.StatusChoices.QUEUED
@@ -280,7 +280,7 @@ def test_update_migrates_every_declared_filesystem_version(tmp_path, initialized
     assert update_process.returncode == 0, f"Idempotency update failed: {update_process.stderr}"
     with use_archivebox_db(tmp_path):
         snapshot.refresh_from_db()
-        assert snapshot.fs_version == Snapshot._fs_current_version()
+        assert snapshot.fs_version == Snapshot.filesystem.current
         assert snapshot.retry_at is not None
         assert filesystem_manifest(snapshot.output_dir.resolve()) == migrated_tree
 
@@ -362,13 +362,13 @@ def test_update_schedule_backfills_missing_search_index_without_reopening_snapsh
         url="https://example.com/scheduled-search",
         crawl=crawl,
         status=Snapshot.StatusChoices.SEALED,
-        fs_version=Snapshot._fs_current_version(),
+        fs_version=Snapshot.filesystem.current,
     )
     stale_snapshot = Snapshot.objects.create(
         url="https://example.com/stale-scheduled-search",
         crawl=crawl,
         status=Snapshot.StatusChoices.SEALED,
-        fs_version=next(iter(Snapshot._FS_VERSION_MIGRATION_PATHS)),
+        fs_version=next(iter(Snapshot.filesystem.paths)),
         retry_at=None,
     )
     (snapshot.output_dir / "title").mkdir(parents=True, exist_ok=True)

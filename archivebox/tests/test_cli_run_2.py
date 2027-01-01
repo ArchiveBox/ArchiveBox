@@ -891,7 +891,7 @@ class TestRecoverOrchestratorState:
 
         snapshot.refresh_from_db()
         assert snapshot.status == Snapshot.StatusChoices.SEALED
-        assert snapshot.fs_version == Snapshot._fs_current_version()
+        assert snapshot.fs_version == Snapshot.filesystem.current
         assert snapshot.output_dir.joinpath("index.html").read_text(encoding="utf-8") == "legacy archive"
         assert not legacy_dir.exists()
         assert any("<title>Root</title>" in page.read_text() for page in (snapshot.output_dir / "wget").rglob("*.html"))
@@ -936,7 +936,7 @@ class TestRecoverOrchestratorState:
 
         snapshot.refresh_from_db()
         assert snapshot.status == Snapshot.StatusChoices.SEALED
-        assert snapshot.fs_version == Snapshot._fs_current_version()
+        assert snapshot.fs_version == Snapshot.filesystem.current
         assert snapshot.output_dir.joinpath("index.html").read_text(encoding="utf-8") == "legacy archive"
         assert not legacy_dir.exists()
 

@@ -48,6 +48,7 @@ dependencies = [
     "django-abx-search @ https://github.com/ArchiveBox/django-abx-search/archive/57cb90c574fb12d3d4c5e3f9960813e283633c45.tar.gz",
     "django-admin-timing @ https://github.com/ArchiveBox/django-admin-timing/archive/7e83d023e5233a85495525b8143344d57e2e9cbe.tar.gz",
     "django-compact-uuid>=0.1.0",
+    "django-filesystem-migrations @ https://github.com/ArchiveBox/django-filesystem-migrations/archive/07c63b56797a40aa5fc5a521ebbf40218079f235.tar.gz",
     "django-folder-sidebar @ https://github.com/ArchiveBox/django-folder-sidebar/archive/62d9ac6b84638f20b458619058daac92b1e2df8f.tar.gz",
     "django-key-value-editor @ https://github.com/ArchiveBox/django-key-value-editor/archive/cf04dcb8b3aee377f789918a1e0056415329abc1.tar.gz",
     "django-live-progress @ https://github.com/ArchiveBox/django-live-progress/archive/64aaad0f1a7d081d5b8f8fbe2e191bf9c7cef59d.tar.gz",

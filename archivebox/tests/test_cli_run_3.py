@@ -591,7 +591,7 @@ class TestRunDueCrawlState:
             retry_at=now,
         )
         snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, retry_at=now)
-        assert snapshot.fs_version == Snapshot._fs_current_version()
+        assert snapshot.fs_version == Snapshot.filesystem.current
 
         assert run_pending_crawls(daemon=False, maintenance_only=True) == 0
 
@@ -637,7 +637,7 @@ class TestRunDueCrawlState:
         snapshot.refresh_from_db()
         result.refresh_from_db()
         assert snapshot.status == Snapshot.StatusChoices.SEALED
-        assert snapshot.fs_version == Snapshot._fs_current_version()
+        assert snapshot.fs_version == Snapshot.filesystem.current
         assert snapshot.retry_at is None
         assert result.status == ArchiveResult.StatusChoices.QUEUED
 

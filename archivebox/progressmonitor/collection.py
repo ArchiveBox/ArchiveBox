@@ -417,7 +417,7 @@ def collection_summary(user, *, public=False, refresh=True):
                         # Count old layouts directly on the version index. A new
                         # capture between the collection total and a count of current
                         # layouts must not look like an upgrade of an older snapshot.
-                        target = Snapshot._fs_current_version()
+                        target = Snapshot.filesystem.current
                         layouts = snapshots.order_by("fs_version").values_list("fs_version", flat=True)
                         oldest = layouts.first()
                         from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, job_queue

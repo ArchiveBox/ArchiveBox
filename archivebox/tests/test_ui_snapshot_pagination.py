@@ -114,7 +114,7 @@ def test_old_layout_without_upgrade_activity_stays_hidden(admin_client, paginate
         idle_page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST).content
         assert b'id="archivebox-migrations" hidden' in idle_page and b'data-done="122"' in idle_page
         # The live version index wins over a cached, unfinished progress sample.
-        Snapshot.objects.filter(title="Capture 0").update(fs_version=Snapshot._fs_current_version())
+        Snapshot.objects.filter(title="Capture 0").update(fs_version=Snapshot.filesystem.current)
         page = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
         assert page.status_code == 200
         assert b'id="archivebox-migrations"' not in page.content

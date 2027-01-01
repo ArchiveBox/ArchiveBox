@@ -176,6 +176,7 @@ dependencies = [
     { name = "django-admin-timing" },
     { name = "django-compact-uuid" },
     { name = "django-extensions" },
+    { name = "django-filesystem-migrations" },
     { name = "django-folder-sidebar" },
     { name = "django-key-value-editor" },
     { name = "django-live-progress" },
@@ -353,6 +354,7 @@ requires-dist = [
     { name = "django-compact-uuid", specifier = ">=0.1.0" },
     { name = "django-debug-toolbar", marker = "extra == 'debug'", specifier = ">=4.4.6" },
     { name = "django-extensions", specifier = ">=3.2.3" },
+    { name = "django-filesystem-migrations", url = "https://github.com/ArchiveBox/django-filesystem-migrations/archive/07c63b56797a40aa5fc5a521ebbf40218079f235.tar.gz" },
     { name = "django-folder-sidebar", url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/62d9ac6b84638f20b458619058daac92b1e2df8f.tar.gz" },
     { name = "django-key-value-editor", url = "https://github.com/ArchiveBox/django-key-value-editor/archive/cf04dcb8b3aee377f789918a1e0056415329abc1.tar.gz" },
     { name = "django-live-progress", url = "https://github.com/ArchiveBox/django-live-progress/archive/64aaad0f1a7d081d5b8f8fbe2e191bf9c7cef59d.tar.gz" },
@@ -1358,6 +1360,22 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/6d/b3/ed0f54ed706ec0b54fd251cc0364a249c6cd6c6ec97f04dc34be5e929eac/django_extensions-4.1.tar.gz", hash = "sha256:7b70a4d28e9b840f44694e3f7feb54f55d495f8b3fa6c5c0e5e12bcb2aa3cdeb", size = 283078, upload-time = "2025-04-11T01:15:39.617Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/64/96/d967ca440d6a8e3861120f51985d8e5aec79b9a8bdda16041206adfe7adc/django_extensions-4.1-py3-none-any.whl", hash = "sha256:0699a7af28f2523bf8db309a80278519362cd4b6e1fd0a8cd4bf063e1e023336", size = 232980, upload-time = "2025-04-11T01:15:37.701Z" },
+]
+
+[[package]]
+name = "django-filesystem-migrations"
+version = "0.1.0"
+source = { url = "https://github.com/ArchiveBox/django-filesystem-migrations/archive/07c63b56797a40aa5fc5a521ebbf40218079f235.tar.gz" }
+dependencies = [
+    { name = "atomicwrites" },
+    { name = "django" },
+]
+sdist = { hash = "sha256:d58b670312f926b05973fb06ce4ecc80daa96b5d6e57cef15e887fdb09e97649" }
+
+[package.metadata]
+requires-dist = [
+    { name = "atomicwrites", specifier = "==1.4.1" },
+    { name = "django", specifier = ">=5.2" },
 ]
 
 [[package]]

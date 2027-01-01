@@ -3,16 +3,16 @@ from uuid import UUID
 from abx_dl.output_files import guess_mimetype
 from django.db import models
 
+from django_filesystem_migrations.models import File as BaseFile
 from django_compact_uuid import CompactUUIDField, uuid7
 
 from .backends import archive_storage
 
 
-class File(models.Model):
+class File(BaseFile):
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False)
     path = models.FileField(storage=archive_storage, max_length=4096)
-    mimetype = models.TextField(blank=True, default="")
-    size = models.PositiveBigIntegerField(default=0)
+    guess_mimetype = staticmethod(guess_mimetype)
     snapshot = models.ForeignKey("core.Snapshot", on_delete=models.CASCADE, null=True, blank=True)
     archiveresult_id: UUID | None
     archiveresult = models.ForeignKey("core.ArchiveResult", on_delete=models.SET_NULL, null=True, blank=True)
@@ -25,17 +25,4 @@ class File(models.Model):
     def save(self, *args, **kwargs):
         if self._state.adding and self.archiveresult_id and not self.process_id:
             self.process_id = self.archiveresult.process_id
-        # FileField.save() commits the bytes before calling the model's save().
-        # Manifest imports use bulk_create, so they never touch file contents.
-        if self.path and self.path.name and (kwargs.get("update_fields") is None or "path" in kwargs["update_fields"]):
-            # Backfill can register manifest entries before their bytes are
-            # available. An unrelated metadata save must retain that size.
-            try:
-                self.size = self.path.size
-            except FileNotFoundError:
-                if self._state.adding:
-                    raise
-            self.mimetype = self.mimetype or guess_mimetype(self.path.name)
-            if kwargs.get("update_fields") is not None:
-                kwargs["update_fields"] = {*kwargs["update_fields"], "size", "mimetype"}
         super().save(*args, **kwargs)

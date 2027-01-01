@@ -170,7 +170,7 @@ def test_scheduled_deletion_preserves_unsafe_row_and_continues_next_page(admin_u
         url=crawl.urls,
         crawl=crawl,
         status="deleting",
-        fs_version=Snapshot._fs_current_version(),
+        fs_version=Snapshot.filesystem.current,
     )
     outside = tmp_path_factory.mktemp("outside-queued-deletion")
     path = unsafe.output_dir
@@ -183,7 +183,7 @@ def test_scheduled_deletion_preserves_unsafe_row_and_continues_next_page(admin_u
         url="https://docs.archivebox.io/tests/delete",
         crawl=crawl,
         status="deleting",
-        fs_version=Snapshot._fs_current_version(),
+        fs_version=Snapshot.filesystem.current,
     )
     safe_path = safe.output_dir
     safe_path.mkdir(parents=True)
@@ -214,7 +214,7 @@ def test_scheduled_deletion_verifies_root_after_real_rmdir_race(admin_user, recr
     from archivebox.crawls.models import Crawl
 
     crawl = Crawl.objects.create(urls="https://archivebox.io/tests/rmdir-race", created_by=admin_user)
-    snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, status="deleting", fs_version=Snapshot._fs_current_version())
+    snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, status="deleting", fs_version=Snapshot.filesystem.current)
     # The snapshot root retains its marker. Race the actual plugin subtree removal.
     path = snapshot.output_dir / "wget"
     path.mkdir(parents=True)
@@ -259,7 +259,7 @@ def test_scheduled_deletion_retains_row_on_real_permission_error(admin_user):
     from archivebox.crawls.models import Crawl
 
     crawl = Crawl.objects.create(urls="https://archivebox.io/tests/delete-permission", created_by=admin_user)
-    snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, status="deleting", fs_version=Snapshot._fs_current_version())
+    snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, status="deleting", fs_version=Snapshot.filesystem.current)
     path = snapshot.output_dir
     path.mkdir(parents=True)
     saved = path / "saved.txt"

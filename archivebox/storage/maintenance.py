@@ -85,12 +85,12 @@ def remote_files(remote, prefix, *, links=None, listed=None, sizes=True):
                 yield directory + child, remote.size(directory + child) if sizes else None
 
 
-def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False, manifest=None):
+def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False, manifest=None, progress=None):
     """Register one verified listing under the same claim as uploads and moves."""
     from archivebox.misc.progress import observe_layout
     from django.utils import timezone
     from .move import move_snapshot
-    from .workers import upload_claim
+    from .workers import report_storage_work, upload_claim
 
     with upload_claim(snapshot, all_machines=True) as lost:
         prefixes = [path.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix() + "/" for path in snapshot_roots(snapshot)]
@@ -101,6 +101,9 @@ def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False, manifest
         def check():
             if lost.is_set() or not live.exists():
                 raise OSError(f"Snapshot {snapshot.pk} changed during migration")
+            # The mover checks the claim before changing a verified object.
+            # Missing prefixes alone must never produce a progress bar.
+            report_storage_work(snapshot, progress)
 
         listed = None
         if migrate:
@@ -144,7 +147,8 @@ def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False, manifest
             return None
         if not sizes.get(index):
             raise FileNotFoundError(f"Missing index.jsonl for {snapshot.pk}")
-        observe_layout("Storage", snapshot._fs_current_version())
+        report_storage_work(snapshot, progress)
+        observe_layout("Storage", snapshot.filesystem.current)
         recorded_links = register_inventory(snapshot, prefix, sizes, links, lost, live, remote)
         if restore:
             # Catalog rows may outlive temporary files removed before upload.
@@ -158,9 +162,9 @@ def rescan_snapshot(snapshot, storage, *, migrate=False, restore=False, manifest
         # Publish the version last so an interrupted batch stays discoverable.
         if snapshot.fs_migration_needed:
             now = timezone.now()
-            if lost.is_set() or not live.update(fs_version=snapshot._fs_current_version(), modified_at=now):
+            if lost.is_set() or not live.update(fs_version=snapshot.filesystem.current, modified_at=now):
                 raise OSError(f"Snapshot {snapshot.pk} changed during migration")
-            snapshot.fs_version = snapshot._fs_current_version()
+            snapshot.fs_version = snapshot.filesystem.current
             snapshot.modified_at = now
         return prefix.rstrip("/")
 
@@ -348,7 +352,7 @@ def missing_indexes(ids=None):
     # A dense block of old IDs can follow millions of healthy rows. Sampling
     # the whole collection would send nearly every worker to the same block.
     # Wrap once so peer downtime never strands work.
-    legacy = ~Q(fs_version=Snapshot._fs_current_version())
+    legacy = ~Q(fs_version=Snapshot.filesystem.current)
     empty = legacy & Q(output_size=0) & ~Exists(files) & ~Exists(outputs)
 
     def selections():
@@ -393,23 +397,25 @@ def missing_indexes(ids=None):
                 yield from (s for s in candidates.values() if s.pk.hex not in pending)
 
 
-def reconcile_catalog(storage):
+def reconcile_catalog(storage, *, progress=None):
     from django.conf import settings
     from .workers import UploadBusy, queued_captures, scan_captures
     from archivebox.workers.archive_jobs import CATALOG_WORKER_TYPE, archive_jobs
 
     worker = archive_jobs()[CATALOG_WORKER_TYPE]
     candidates = (s for s in worker["scan"]() if settings.ARCHIVE_STORAGE_UPLOAD or not s.fs_migration_needed)
-    repaired = missing = 0
+    if progress is None:
+        progress = {"done": 0, "total": 0}
+    missing = 0
     jobs = scan_captures(candidates, worker_type=CATALOG_WORKER_TYPE)
     for job, snapshot, _ in queued_captures(jobs, worker_type=CATALOG_WORKER_TYPE):
         try:
             if snapshot.fs_migration_needed and not settings.ARCHIVE_STORAGE_UPLOAD:
                 continue
-            if worker["run"](snapshot, storage, migrate=settings.ARCHIVE_STORAGE_UPLOAD):
-                repaired += 1
-                if repaired % 100 == 0:
-                    logger.info("Storage catalog reconciled %d snapshots", repaired)
+            if worker["run"](snapshot, storage, migrate=settings.ARCHIVE_STORAGE_UPLOAD, progress=(job, progress)):
+                progress["done"] += 1
+                if progress["done"] % 100 == 0:
+                    logger.info("Storage catalog reconciled %d snapshots", progress["done"])
             else:
                 missing += 1
         except UploadBusy:
@@ -419,7 +425,7 @@ def reconcile_catalog(storage):
         except Exception:
             job.exit_code = 1
             logger.exception("Unable to reconcile snapshot %s", snapshot.pk)
-    logger.info("Storage catalog reconciled %d snapshots, %d missing index.jsonl", repaired, missing)
+    logger.info("Storage catalog reconciled %d snapshots, %d missing index.jsonl", progress["done"], missing)
 
 
 def update_storage(snapshots, action, *, batch_size):

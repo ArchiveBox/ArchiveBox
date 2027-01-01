@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import heapq
 import json
+from django_filesystem_migrations.storage import fingerprint
+from django_filesystem_migrations.uploads import upload_file, upload_link
 from django_model_workers.scanner import read_checkpoint, save_checkpoint
 import logging
 import os
@@ -44,11 +46,6 @@ def storage_worker(*, catalog=False):
         "stdout_logfile": f"logs/{name}.log",
         "redirect_stderr": "true",
     }
-
-
-def fingerprint(info):
-    # ctime catches same-size edits even when a subprocess restores mtime.
-    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
 def local_outputs(root, base, *, since=0, known=None, directories=None, aliases=None):
@@ -132,16 +129,6 @@ def local_outputs(root, base, *, since=0, known=None, directories=None, aliases=
         pending.extend(reversed(dirs))
 
 
-def compare_remote(remote, name, expected):
-    if hasattr(remote, "sha256"):
-        digest = remote.sha256(name)
-    else:
-        with remote.open(name, "rb") as saved:
-            digest = hashlib.file_digest(saved, "sha256").digest()
-    if digest != bytes.fromhex(expected):
-        raise FileExistsError(name)
-
-
 def prepare_rerun(snapshot, *, overwrite=False):
     from archivebox.storage.backends import archive_storage
 
@@ -177,173 +164,6 @@ def rerun_outputs(snapshot, started, prefix, *, overwrite=False):
     # be any successful plugin outputs left to publish alongside it.
     outputs[prefix + CONSTANTS.JSONL_INDEX_FILENAME] = (None, None, started, time.time())
     return outputs
-
-
-def replace_output(remote, name, source, existing, started, digest):
-    from django.core.files import File
-    from django.core.files.storage import FileSystemStorage
-
-    if isinstance(remote, FileSystemStorage):
-        import shutil
-        from atomicwrites import atomic_write
-
-        path = Path(remote.path(name))
-        if path.is_symlink():
-            raise FileExistsError(name)
-        if started is not None and path.stat().st_mtime > started:
-            # Recover a crash after publication but before the checkpoint.
-            return compare_remote(remote, name, digest)
-        with atomic_write(path, mode="wb", overwrite=True) as target:
-            shutil.copyfileobj(source, target)
-        return
-    if not hasattr(remote, "replace"):
-        from copy import copy
-
-        # Django's save() picks a different filename on collision. A declared
-        # replacement must keep the exact validated archive key. Set overwrite
-        # options on a private copy so unrelated uploads keep their defaults.
-        if hasattr(remote, "overwrite_files"):
-            remote = copy(remote)
-            remote.overwrite_files = True
-        if hasattr(remote, "write_mode"):
-            remote = copy(remote)
-            remote.write_mode = "overwrite"
-        if remote._save(name, File(source, name=name)) != name:
-            raise OSError(f"Storage changed the archive key: {name}")
-        return
-    obj = existing.get(name) if existing else None
-    # A delayed transfer of an earlier capture can have a newer LastModified
-    # than the current capture. For verified capture outputs the hook decides
-    # which bytes to publish. Still require the listed ETag so a concurrent
-    # change after LIST fails instead of replacing a different object.
-    if not obj or not obj.get("ETag") or (started is not None and obj["LastModified"].timestamp() > started):
-        return compare_remote(remote, name, digest)
-    if remote.replace(name, File(source, name=name), obj["ETag"]) != name:
-        raise OSError(f"Storage changed the archive key: {name}")
-
-
-def upload_file(storage, name, expected, existing, replacement=None, source_name=None, saved_hash=None):
-    from django.core.files import File
-    from django.core.files.storage import FileSystemStorage
-    from archivebox.storage.s3 import ArchiveS3Storage
-
-    remote = storage.remote
-    path = Path(storage.path(source_name or name))
-    # A local miss here must never re-upload the remote fallback.
-    with path.open("rb") as source:
-        if fingerprint(os.fstat(source.fileno())) != expected:
-            raise OSError(f"Changed before upload: {name}")
-        # A takeover can leave large, different versions on two nodes.
-        # Reject unequal lengths from the fresh LIST before reading either
-        # file. Equal sizes still require digest verification. Aliases have
-        # no direct listing and explicit reruns can replace a different size.
-        if not replacement and existing and isinstance(remote, ArchiveS3Storage) and not remote.gzip:
-            listed = existing.get(name)
-            if (
-                listed
-                and listed.get("Size") is not None
-                and listed["Size"] != expected[2]
-                and listed["Key"] == remote._normalize_name(name)
-            ):
-                raise FileExistsError(name)
-        exists = name in existing if existing is not None else remote.exists(name)
-        # Both timestamps must predate the hook, including ctime in case a
-        # same-size edit restored mtime. Conflicts always compare actual bytes.
-        if not exists and saved_hash and saved_hash[0] == expected[2] and max(expected[3], expected[4]) < saved_hash[1]:
-            digest = saved_hash[2]
-        else:
-            saved_hash = None
-            digest = hashlib.file_digest(source, "sha256").hexdigest()
-            source.seek(0)
-        if exists and replacement:
-            # A multipart completion can outlive the client. Replacing its
-            # already correct output on every pass repeats the same timeout
-            # forever and keeps index.jsonl unpublished. Compare only direct
-            # files of matching size, never follow a stored symlink to decide
-            # a replacement. Different bytes still require the original ETag.
-            listed = existing.get(name) if existing and isinstance(remote, ArchiveS3Storage) else None
-            if isinstance(remote, FileSystemStorage):
-                info = Path(remote.path(name)).lstat()
-                same_size = stat.S_ISREG(info.st_mode) and info.st_size == expected[2]
-            else:
-                same_size = listed and listed["Key"] == remote._normalize_name(name) and listed.get("Size") == expected[2]
-            if same_size:
-                try:
-                    compare_remote(remote, name, digest)
-                except FileExistsError:
-                    same_size = False
-            if not same_size:
-                replace_output(remote, name, source, existing, None, digest)
-        elif exists and existing is not None and hasattr(remote, "verify_existing"):
-            remote.verify_existing(name, bytes.fromhex(digest), existing.get(name))
-        elif exists:
-            compare_remote(remote, name, digest)
-        else:
-            try:
-                saved = remote.save(name, File(source, name=name))
-            except FileExistsError:
-                # Conditional writes can fail after the SDK consumed the body.
-                if saved_hash:
-                    source.seek(0)
-                    digest = hashlib.file_digest(source, "sha256").hexdigest()
-                compare_remote(remote, name, digest)
-            else:
-                if saved != name:
-                    raise OSError(f"Storage changed the archive key: {name}")
-    if fingerprint(path.lstat()) != expected:
-        raise OSError(f"Changed during upload: {name}")
-    return digest
-
-
-def upload_link(storage, name, target, existing, source_name, replacement):
-    """Preserve symlink text independently of whether the target is cached here."""
-    from django.core.files.base import ContentFile
-    from django.core.files.storage import FileSystemStorage
-    from archivebox.storage.s3 import ArchiveS3Storage
-
-    remote = storage.remote
-    data = os.fsencode(target)
-    digest = hashlib.sha256(data).hexdigest()
-    if isinstance(remote, FileSystemStorage) and source_name:
-        # Only verified in-snapshot relative symlinks can be native on another
-        # filesystem. A copied absolute symlink could read that host's own files.
-        path = Path(remote.path(name))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.parent.resolve() != path.parent:
-            raise ValueError(name)
-        try:
-            path.symlink_to(target)
-        except FileExistsError:
-            if not path.is_symlink():
-                raise
-            if os.readlink(path) != target:
-                if not replacement:
-                    raise
-                from tempfile import TemporaryDirectory
-
-                # Never write through the old symlink, even momentarily. Rename
-                # within the same filesystem so readers see either whole target.
-                with TemporaryDirectory(dir=path.parent) as tmp:
-                    pending = Path(tmp) / "symlink"
-                    pending.symlink_to(target)
-                    pending.replace(path)
-        return digest
-
-    # The existing rclone representation stores a symlink as one small
-    # object. Keep the exact target, even for a chain, directory, cycle or
-    # broken symlink. Only readers resolve it, checking containment at each hop.
-    link = name + ArchiveS3Storage.link_suffix
-    if link in existing if existing is not None else remote.exists(link):
-        if replacement:
-            replace_output(remote, link, ContentFile(data), existing, None, digest)
-        else:
-            compare_remote(remote, link, digest)
-    elif name in existing if existing is not None else remote.exists(name):
-        # A materialized object at this name would mask the symlink forever.
-        raise FileExistsError(name)
-    elif remote.save(link, ContentFile(data)) != link:
-        raise OSError(f"Storage changed the archive key: {link}")
-    return digest
 
 
 def checkpoint_path(storage, capture):
@@ -419,6 +239,25 @@ def upload_claim(capture, *, all_machines=False):
         notify_storage_upload(pk)
 
 
+def report_storage_work(capture, progress):
+    from archivebox.core.models import Snapshot
+
+    # A directory, queued ID or successful checkpoint check proves nothing
+    # about pending work. Only the worker knows that a migration, a transfer
+    # or catalog registration needs I/O. All three can occur in one capture.
+    if progress and isinstance(capture, Snapshot):
+        from archivebox.workers.archive_jobs import job_queue
+
+        job, counts = progress
+        if not job.stdout:
+            # Only completed captures and this one in flight are known.
+            # Do not accumulate failed attempts on retry, or extrapolate
+            # a percent or ETA from the work discovered so far.
+            counts["total"] = counts["done"] + 1
+            counts["indeterminate"] = True
+            job_queue.report(job, counts, detail=Snapshot.extract_domain_from_url(capture.url))
+
+
 def upload_capture(capture, storage, since=0, *, candidates=None, automatic=False, retry_since=None, progress=None) -> bool:
     """Return whether the worker can advance this directory's incremental scan."""
     with ExitStack() as stack:
@@ -436,22 +275,6 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
 
     from archivebox.config.constants import CONSTANTS
 
-    def report_work():
-        # A directory, queued ID or successful checkpoint check proves nothing
-        # about pending work. Only the worker knows that a migration, a batch
-        # of files or a symlink needs I/O. All three can occur in one capture.
-        if progress and isinstance(capture, Snapshot):
-            from archivebox.workers.archive_jobs import job_queue
-
-            job, counts = progress
-            if not job.stdout:
-                # Only completed captures and this one in flight are known.
-                # Do not accumulate failed attempts on retry, or extrapolate
-                # a percent or ETA from the work discovered so far.
-                counts["total"] = counts["done"] + 1
-                counts["indeterminate"] = True
-                job_queue.report(job, counts, detail=Snapshot.extract_domain_from_url(capture.url))
-
     legacy = []
     upgrading = False
     if isinstance(capture, Snapshot):
@@ -464,7 +287,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
         upgrading = capture.fs_migration_needed or any(path.is_dir() and not path.is_symlink() for path in legacy)
         if upgrading or not (root / CONSTANTS.JSONL_INDEX_FILENAME).is_file() and (root / CONSTANTS.JSON_INDEX_FILENAME).is_file():
             with upload_claim(capture, all_machines=True):
-                report_work()
+                report_storage_work(capture, progress)
                 root = migrate_local(capture, automatic=automatic)
                 if root is None:
                     return False
@@ -593,7 +416,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 raise UploadBusy(str(capture.pk))
             name, signature, replacement, source_name = manifest
             try:
-                digest = upload_file(storage, name, signature, existing, replacement, source_name)
+                digest = upload_file(storage, name, signature, existing, bool(replacement), source_name)
                 if known is not None and name in known:
                     catalog.filter(snapshot=capture, path=name).update(size=signature[2])
                     replaced.append(name)
@@ -774,7 +597,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                         and not started
                         and not upgrading
                         and capture.pk not in registered
-                        and capture.fs_version == Snapshot._fs_current_version()
+                        and capture.fs_version == Snapshot.filesystem.current
                         and capture.pk.version == 7
                         and not root.is_symlink()
                     )
@@ -805,7 +628,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 batch = tuple(item for item in batch if written_here(item[2].removeprefix(prefix)))
                 if not batch:
                     continue
-        report_work()
+        report_storage_work(capture, progress)
         # Reuse the prefix inventory across batches, including the empty
         # inventory for a first upload.
         if existing is None and hasattr(storage.remote, "existing_outputs"):
@@ -834,7 +657,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 continue
             pool = _small_s3_uploads if signature[2] <= SMALL_UPLOAD_BYTES and isinstance(storage.remote, ArchiveS3Storage) else _uploads
             relative = source_name.removeprefix(prefix)
-            job = pool.submit(upload_file, storage, name, signature, existing, replacement, source_name, upload_hashes.get(relative))
+            job = pool.submit(upload_file, storage, name, signature, existing, bool(replacement), source_name, upload_hashes.get(relative))
             jobs[job] = (name, signature, replacement, relative)
         # Refill while the last requests are still in flight. Keep a page
         # of work for the small-object pool across database round trips,
@@ -899,7 +722,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 partial_catalog = False
             if not written_here(alias):
                 continue
-            report_work()
+            report_storage_work(capture, progress)
             if existing is None and hasattr(storage.remote, "existing_outputs"):
                 existing = storage.remote.existing_outputs(prefix)
             name = storage_name(prefix + alias)
@@ -927,8 +750,9 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 name,
                 target,
                 existing,
-                source_name if size is not None else None,
-                replacement,
+                native=bool(source_name and size is not None),
+                replacement=bool(replacement),
+                suffix=ArchiveS3Storage.link_suffix,
             )
             jobs[job] = (name, signature, replacement, alias)
             if len(jobs) > batch_size:

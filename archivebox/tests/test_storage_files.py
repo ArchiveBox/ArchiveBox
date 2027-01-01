@@ -2239,7 +2239,8 @@ def test_remote_directory_zip_aborts_response_without_completing_partial_archive
 
 
 def test_local_outputs_keep_nested_names_and_current_metadata(tmp_path):
-    from archivebox.storage.workers import fingerprint, local_outputs
+    from archivebox.storage.workers import local_outputs
+    from django_filesystem_migrations.storage import fingerprint
 
     root = tmp_path / "archive" / "capture"
     nested = root / "responses" / "café"
