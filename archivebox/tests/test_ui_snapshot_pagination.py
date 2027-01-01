@@ -161,13 +161,17 @@ def test_unfiltered_snapshot_list_reuses_collection_total_without_starting_a_sec
     assert count_connections == []
 
 
-def test_unfiltered_snapshot_list_prefers_a_hydrated_list_total_to_planner_statistics(admin_client, crawl, paginated_snapshots):
+def test_unfiltered_snapshot_list_prefers_a_hydrated_list_total_to_planner_statistics(admin_client, admin_user, crawl, paginated_snapshots):
     from archivebox.core.models import Snapshot
     from django_migration_live_progress.progress import approximate_row_counts
-    from archivebox.progressmonitor.collection import snapshot_list_count
+    from archivebox.progressmonitor.collection import collection_summary, snapshot_list_count
 
     url = reverse("admin:core_snapshot_changelist")
-    first = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    # The header's collection refresh can take the only count slot or supply
+    # the same total before the list cache is consulted. Keep it cold here.
+    with transaction.atomic():
+        first = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
+    assert collection_summary(admin_user, refresh=False) is None
     queryset = first.context_data["cl"].queryset
     snapshot_list_count(queryset)
     for thread in threads():
