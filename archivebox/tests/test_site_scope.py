@@ -12,7 +12,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_site_scope_authority_wildcard_and_prefix_boundaries(crawl):
     from archivebox.core.models import Snapshot
     from archivebox.domains.scope import site_snapshots, site_snapshot_filters
-    from archivebox.core.exports import get_export_queryset
+    from archivebox.exports.queryset import get_export_queryset
 
     urls = [
         "https://news.ycombinator.com/",

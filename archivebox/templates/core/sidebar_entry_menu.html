@@ -16,7 +16,7 @@
     </form>
     {% endif %}
     <hr>{% endif %}
-    {% include "core/snapshot_export_links.html" with export_menu=True %}
+    {% include "exports/snapshot_export_links.html" with export_menu=True %}
     {% if not folder_readonly %}{% if perms.core.delete_snapshot or sidebar_mode == 'tags' and perms.core.delete_tag %}
       <hr data-entry-delete-separator hidden>
       {% if sidebar_mode == 'tags' and perms.core.delete_tag %}

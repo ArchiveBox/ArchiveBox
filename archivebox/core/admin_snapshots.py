@@ -50,16 +50,16 @@ from archivebox.search.query import (
     apply_snapshot_filters,
     require_snapshot_provenance_permissions,
 )
+from archivebox.exports.urls import build_snapshot_export_urls
 from archivebox.core.routes_util import (
     build_snapshot_detail_path,
     build_snapshot_detail_url,
-    build_snapshot_export_urls,
     build_snapshot_files_url,
     build_snapshot_role_output_url,
     build_snapshot_zip_url,
     get_snapshot_output_anchor,
 )
-from archivebox.core.exports import SIDEBAR_LABEL_PARAMS
+from archivebox.exports.queryset import SIDEBAR_LABEL_PARAMS
 from django_tag_editor import widgets as tag_widgets
 from archivebox.core.tag_util import get_or_create_tag
 from archivebox.core.templatetags.core_tags import snapshot_thumbnail, snapshot_url_text
@@ -1101,18 +1101,11 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         return build_snapshot_zip_url(str(obj.id), request=request, config=request.archivebox_config)
 
     def get_urls(self):
+        from archivebox.exports.urls import urlpatterns as export_urls
+
         urls = super().get_urls()
         custom_urls = [
-            path("export.<str:format>", self.export_view, name="core_snapshot_export"),
-            path("export-jobs/<str:process_id>/", self.export_job_view, name="core_snapshot_export_job"),
-            path(
-                "export-jobs/<str:process_id>/download/",
-                self.export_job_view,
-                {"action": "download"},
-                name="core_snapshot_export_download",
-            ),
-            path("export-jobs/<str:process_id>/cancel/", self.export_job_view, {"action": "cancel"}, name="core_snapshot_export_cancel"),
-            path("export-jobs/<str:process_id>/next/", self.export_job_view, {"action": "next"}, name="core_snapshot_export_next"),
+            *export_urls,
             path("grid/", self.admin_site.admin_view(self.grid_view), name="grid"),
             path("search-stream/", self.admin_site.admin_view(self.search_stream_view), name="core_snapshot_search_stream"),
             path("<str:object_id>/preview/", self.admin_site.admin_view(self.preview_view), name="core_snapshot_preview"),
@@ -1126,16 +1119,6 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             path("<path:object_id>/redo-failed/", self.admin_site.admin_view(self.redo_failed_view), name="core_snapshot_redo_failed"),
         ]
         return custom_urls + urls
-
-    def export_view(self, request, format="rss"):
-        from archivebox.core.exports import snapshot_export_view
-
-        return snapshot_export_view(request, format=format)
-
-    def export_job_view(self, request, process_id, action="status"):
-        from archivebox.core.exports import snapshot_export_job_view
-
-        return snapshot_export_job_view(request, process_id, action=action)
 
     @admin.action(description="Move to folder", permissions=["change"])
     def move_to_folder(self, request, queryset):

@@ -6,6 +6,7 @@ from dataclasses import asdict
 import rich_click as click
 
 from archivebox.cli import cli_queryset, get_cli_user_pk
+from archivebox.exports.export_formats import RECORD_FORMATS
 from archivebox.misc.jsonl import write_record, write_record_table
 
 
@@ -23,15 +24,13 @@ def catalog():
 
 
 @main.command("list")
-@click.option("--format", type=click.Choice(["jsonl", "json", "csv", "tsv"]), default="jsonl")
+@click.option("--format", type=click.Choice(RECORD_FORMATS), default="jsonl")
 def list_sources(format):
     """List sources with persona IDs, names, settings and schedules."""
+    from archivebox.exports.queryset import export_queryset
     from archivebox.importers.models import ImporterSource
 
-    write_record_table(
-        (source.to_json() for source in cli_queryset(ImporterSource).select_related("created_by", "persona", "folder")),
-        format=format,
-    )
+    export_queryset(cli_queryset(ImporterSource).select_related("created_by", "persona", "folder"), format)
 
 
 @main.command("get")
@@ -154,9 +153,10 @@ def source_action(source_id, operation):
 @click.option("--source-id", type=click.UUID)
 @click.option("--limit", type=click.IntRange(1, 1000), default=100)
 @click.option("--offset", type=click.IntRange(min=0), default=0)
-@click.option("--format", type=click.Choice(["jsonl", "json", "csv", "tsv"]), default="jsonl")
+@click.option("--format", type=click.Choice(RECORD_FORMATS), default="jsonl")
 def list_runs(source_id, limit, offset, format):
     """List run history including source, process and crawl IDs."""
+    from archivebox.exports.queryset import export_queryset
     from archivebox.importers.models import ImporterRun, ImporterSource
 
     runs = cli_queryset(ImporterRun).select_related("source")
@@ -164,7 +164,7 @@ def list_runs(source_id, limit, offset, format):
         if not cli_queryset(ImporterSource).filter(pk=source_id).exists():
             raise click.ClickException(f"Importer source not found: {source_id}")
         runs = runs.filter(source_id=source_id)
-    write_record_table((run.to_json() for run in runs[offset : offset + limit]), format=format)
+    export_queryset(runs[offset : offset + limit], format)
 
 
 @main.command("run")

@@ -1,6 +1,5 @@
 {% extends "admin/change_list.html" %}
 {% block object-tools-items %}
-<li><a href="{% url 'admin:core_folder_export' 'csv' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">CSV</a></li>
-<li><a href="{% url 'admin:core_folder_export' 'jsonl' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">JSONL</a></li>
+{% include "exports/model_export_links.html#folders" %}
 {{ block.super }}
 {% endblock %}

@@ -1,0 +1,47 @@
+#export-notifications {
+  --accent:var(--header-bg,#802e44);
+  --paper:var(--body-bg,#fff);
+  --line:color-mix(in srgb,var(--body-fg,#334155) 15%,var(--paper));
+  position:fixed;right:16px;bottom:max(16px,env(safe-area-inset-bottom));z-index:10000;
+  width:max-content;max-width:calc(100vw - 32px);overflow:hidden;
+  border:1px solid var(--line);border-radius:10px;background:var(--paper);
+  color:var(--body-fg,#334155);box-shadow:0 4px 24px #10182824,0 1px 5px #1018280d;
+  font:13px/1.45 var(--font-family-primary,"Open Sans",Arial,sans-serif);
+}
+#export-notifications[open]{width:390px}
+#export-notifications [hidden]{display:none}
+#export-notifications :focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+#export-notifications summary{cursor:pointer;display:flex;align-items:center;gap:8px;padding:10px 13px;font-size:14px;font-weight:600;list-style:none}
+#export-notifications summary::-webkit-details-marker{display:none}
+#export-notifications summary span{margin-left:auto;color:var(--body-quiet-color,#64748b);font-size:12px;font-weight:400}
+#export-notifications svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#export-notifications[open] summary svg:last-child{transform:rotate(180deg)}
+#export-notifications ul{list-style:none;padding:0;margin:0;max-height:min(50dvh,420px);overflow:auto;overscroll-behavior:contain}
+#export-notifications .snapshot-export-status{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px;padding:11px 14px;margin:0;border-top:1px solid var(--line);font:inherit}
+#export-notifications .info{background:color-mix(in srgb,var(--accent) 5%,var(--paper))}
+#export-notifications strong{font-weight:600;overflow-wrap:anywhere}
+#export-notifications time,#export-notifications p,#export-notifications li div span{color:var(--body-quiet-color,#64748b);font-size:12px;font-variant-numeric:tabular-nums}
+#export-notifications time{margin-left:auto}
+#export-notifications p{margin:0;flex-basis:100%;overflow-wrap:anywhere}
+#export-notifications .success p{order:1;flex-basis:auto}
+#export-notifications .success time{order:2}
+#export-notifications .success :is(a,div){order:3}
+#export-notifications button{font:inherit;cursor:pointer;border-radius:5px;padding:4px 9px;background:var(--paper);border:1px solid var(--line);color:var(--body-fg,#334155)}
+#export-notifications button:hover{border-color:currentColor}
+#export-notifications .dismiss{font-size:20px;padding:0 6px;margin-left:auto;border:none}
+#export-notifications .error{color:var(--error-fg,#b42318)}
+#export-notifications li div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;width:100%;margin-top:3px}
+#export-notifications li div button{color:var(--header-color,#fff);background:var(--accent);border-color:var(--accent);font-weight:600}
+#export-notifications a[data-export-download]{display:flex;box-sizing:border-box;width:100%;align-items:center;gap:9px;min-width:0;padding:7px 10px;background:color-mix(in srgb,#16a34a 8%,var(--paper));border:1px solid color-mix(in srgb,#16a34a 28%,var(--paper));color:color-mix(in srgb,#16a34a 55%,var(--body-fg,#18212e));text-decoration:none;border-radius:6px;font-weight:600}
+#export-notifications a[data-export-download]:hover{border-color:currentColor}
+#export-notifications a span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#export-notifications a b{white-space:nowrap;font-weight:400;margin-left:auto;font-size:12px}
+@media(max-width:420px){#export-notifications summary{gap:5px;font-size:13px}#export-notifications .snapshot-export-status{padding:10px}}
+#export-notifications progress{display:block;flex-basis:100%;width:100%;height:6px;border:0;border-radius:3px;overflow:hidden;appearance:none;background:var(--darkened-bg,#e8e8e8);accent-color:var(--archivebox-accent,var(--header-bg,#862447))}
+#export-notifications progress::-webkit-progress-bar{background:var(--darkened-bg,#e8e8e8);border-radius:3px}
+#export-notifications progress::-webkit-progress-value{background:var(--header-bg,#862447);border-radius:3px;transition:width .3s}
+#export-notifications progress::-moz-progress-bar{background:var(--header-bg,#862447);border-radius:3px}
+#export-notifications progress:indeterminate{background:linear-gradient(90deg,transparent 0 35%,var(--header-bg,#862447) 35% 65%,transparent 65%) 100% 0/200% 100% var(--darkened-bg,#e8e8e8);animation:export-progress 1.5s ease-in-out infinite alternate}
+#export-notifications progress:indeterminate::-webkit-progress-bar{background:transparent}
+@keyframes export-progress{to{background-position:0 0}}
+@media(prefers-reduced-motion:reduce){#export-notifications progress:indeterminate{animation:none}#export-notifications progress::-webkit-progress-value{transition:none}}

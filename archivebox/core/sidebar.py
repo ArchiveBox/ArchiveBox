@@ -17,11 +17,11 @@ from django.views.decorators.cache import never_cache
 
 from archivebox.config.common import get_request_config
 from archivebox.core.domain_grouping import domain_row_data
-from archivebox.core.exports import normalize_export_query
+from archivebox.exports.queryset import normalize_export_query
 from archivebox.core.list_results_util import favicon_results, snapshot_favicon_data
 from archivebox.core.models import Folder, Snapshot, Tag, SnapshotQuerySet
 from archivebox.core.permissions import can_view_snapshots, discoverable_snapshots_queryset, public_snapshots_queryset, scoped_records
-from archivebox.core.routes_util import build_snapshot_export_urls
+from archivebox.exports.urls import build_snapshot_export_urls
 from archivebox.core.sidebar_ranked import ranked_domains_page, ranked_tags_page
 from django_tag_editor.tag_colors import tag_color_style
 from archivebox.core.snapshot_list_cache import read_snapshot_list, save_snapshot_list, snapshot_list_key

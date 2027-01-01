@@ -54,9 +54,9 @@ class FolderSelection(Schema):
 def list_folders(request, format: str | None = None):
     folders = Folder.objects.select_related("parent", "created_by")
     if format:
-        from archivebox.core.exports import model_export_response
+        from archivebox.exports.views import model_export_response
 
-        return model_export_response(request, (folder.to_json() for folder in folders.iterator(chunk_size=32)), format, name="folders")
+        return model_export_response(request, folders, format, name="folders")
     return [folder.to_json() for folder in folders]
 
 
