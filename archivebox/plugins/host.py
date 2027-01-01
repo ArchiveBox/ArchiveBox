@@ -930,7 +930,9 @@ class ArchiveBoxHost:
         """Group before reading labels so a snapshot's URL never repeats for each hook."""
         from collections import Counter
         from functools import cache
-        from itertools import batched
+        from itertools import batched, pairwise
+        from concurrent.futures import ThreadPoolExecutor
+        from django.utils.timezone import now
         from django.db import connection
         from django.db.models.expressions import RawSQL
         from django.db.models.functions import Cast, Substr
@@ -945,30 +947,16 @@ class ArchiveBoxHost:
             results = results.filter(start_ts__gt=since)
         if until:
             results = results.filter(start_ts__lte=until)
-        if source == "transfers":
-            results = results.filter(plugin__in=plugins, output_size__gt=0)
-            aggregates: dict = {name: Sum("output_size", filter=Q(plugin=name)) for name in plugins}
-            # Each manifest describes the whole output directory. Group it
-            # inside PostgreSQL to keep millions of file records off the wire.
-            domain_for = cache(group_host)
-            for name, (prefix, sep) in file_hosts.items():
-                files = "output_files"
-                if connection.vendor == "postgresql":
-                    sql = """(SELECT jsonb_object_agg(host, bytes) FROM (
-                        SELECT split_part(split_part(key, %s, -1), %s, 1) host, sum((value->>'size')::bigint) bytes
-                        FROM jsonb_each(output_files) WHERE strpos(key, %s)>0 GROUP BY 1
-                    ) totals)::text"""
-                    files = RawSQL(sql, (prefix, sep, prefix or sep), output_field=CharField())
-                aggregates[name] = Max(files, filter=Q(plugin=name))
-        elif source == "starts":
+        aggregates: dict = {}
+        if source == "starts":
             results = results.filter(process_id__isnull=False, start_ts__isnull=False)
-            aggregates = dict(hits=Count("pk"), pid=Min(Cast("process_id", CharField())))
+            aggregates.update(hits=Count("pk"), pid=Min(Cast("process_id", CharField())))
         else:
             results = results.filter(Q(output_size__gt=0) | Q(process_id__isnull=False))
             # Background hooks wait for the page or other hooks. Summing
             # that wait would count the same capture time many times over.
             elapsed = Sum(F("end_ts") - F("start_ts"), filter=~Q(hook_name__contains=".bg.") & Q(end_ts__gt=F("start_ts")))
-            aggregates = dict(size=Sum("output_size"), hits=Count("process_id", filter=Q(start_ts__isnull=False)), elapsed=elapsed)
+            aggregates.update(size=Sum("output_size"), hits=Count("process_id", filter=Q(start_ts__isnull=False)), elapsed=elapsed)
         if source == "links":
             ids = results.filter(plugin__in=plugins).values("snapshot_id").distinct()[:20]
             yield from Snapshot.objects.filter(pk__in=ids).order_by().values_list(Cast("pk", CharField()), Substr("url", 1, 256))
@@ -979,15 +967,57 @@ class ArchiveBoxHost:
             )
             return
 
+        if source == "transfers":
+            aggregates.update({name: Sum("output_size", filter=Q(plugin=name)) for name in plugins})
+            # Each manifest describes the whole output directory. Group it
+            # inside PostgreSQL to keep millions of file records off the wire.
+            domain_for = cache(group_host)
+            for name, (prefix, sep) in file_hosts.items():
+                files = "output_files"
+                if connection.vendor == "postgresql":
+                    sql = """(SELECT json_object_agg(host, bytes) FROM (
+                        SELECT split_part(split_part(key, %s, -1), %s, 1) COLLATE "C" host, sum((value->>'size')::bigint) bytes
+                        FROM jsonb_each(output_files) WHERE strpos(key, %s)>0 GROUP BY 1
+                    ) totals)::text"""
+                    files = RawSQL(sql, (prefix, sep, prefix or sep), output_field=CharField())
+                aggregates[name] = Max(files, filter=Q(plugin=name, output_size__gt=0))
+
         # Use one row per snapshot so the dashboard can sum each table
         # without tracking snapshot IDs. The chart uses the first start,
         # while admission uses actual hook times and IP addresses.
         groups = results.values_list("snapshot_id").annotate(Min("start_ts"), **aggregates)
 
-        # Stream local manifests. PostgreSQL already returns small totals,
-        # and server cursors bias its planner towards a slow index scan.
-        batches = batched(groups, 8000) if connection.vendor == "postgresql" else batched(groups.iterator(chunk_size=256), 256)
-        for rows in batches:
+        def read(bounds):
+            # Each worker owns its Django connection outside the request lifecycle.
+            low, high = bounds
+            try:
+                batch = groups.filter(snapshot_id__gte=low)
+                return list(batch.filter(snapshot_id__lt=high) if high else batch)
+            finally:
+                connection.close()
+
+        def batches():
+            if connection.vendor != "postgresql":
+                yield from batched(groups.iterator(chunk_size=256), 256)
+            elif source == "transfers" and (not since or (until or now()) - since > timedelta(days=1)):
+                # PostgreSQL runs the correlated JSON aggregate on one core.
+                # Partition at snapshot boundaries so no manifest or snapshot
+                # is split, even if the hooks ran on different days.
+                with connection.cursor() as cursor:
+                    cursor.execute(f"""
+                        SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS n
+                        FROM {Snapshot._meta.db_table}) s WHERE n % 4096 = 0 ORDER BY id
+                    """)
+                    bounds = [UUID(int=0), *(row[0] for row in cursor), None]
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    yield from pool.map(read, pairwise(bounds))
+            else:
+                # Server cursors bias the planner towards slow index scans.
+                yield from batched(groups, 8000)
+
+        for rows in batches():
+            if not rows:
+                continue
             snapshots = Snapshot.objects.filter(pk__in=[r[0] for r in rows]).order_by()
             fields = ("pk", "crawl_id", "reversed_domain", Substr("url", 1, 256), "crawl__label")
             meta = {pk: (str(c), domain_label_from_key(d), url, label) for pk, c, d, url, label in snapshots.values_list(*fields)}
@@ -1002,7 +1032,7 @@ class ArchiveBoxHost:
                 if source == "starts":
                     values[1] = ips.get(pids[meta[pk][0]])
                 elif source == "transfers":
-                    sizes = {k: v for k, v in zip(plugins, values, strict=True) if v}
+                    sizes = {k: v for k, v in zip(plugins, values[3:], strict=True) if v}
                     for name in sizes.keys() & file_hosts:
                         prefix, sep = file_hosts[name]
                         files, sizes[name] = sizes[name], Counter()
@@ -1016,7 +1046,7 @@ class ArchiveBoxHost:
                             host = (path.rpartition(prefix)[2] if prefix else path).partition(sep)[0]
                             if host and size:
                                 sizes[name][domain_for(host)[0]] += size
-                    values = [sizes]
+                    values[3:] = [sizes]
                 yield str(pk), *meta[pk], start.timestamp() if start else 0, *values
 
     def storage_domain(self, request):
