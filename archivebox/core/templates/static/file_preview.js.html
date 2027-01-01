@@ -96,7 +96,10 @@
         function displayMode(file, mode) {
           const content = byId("content");
           if (file.preview) {
-            const url = new URL(file.preview);
+            // A portable reader already has its input. Use the generated
+            // source viewer for Source and the installed viewer for its modes.
+            const viewer = (mode === "card" || documentPreviewers.includes(mode)) && file.row?.dataset.viewer;
+            const url = new URL(viewer || file.preview, document.baseURI);
             if (url.protocol === "file:") url.hash = "previewer=" + mode;
             else {
               if (mode !== "card") {
@@ -106,18 +109,17 @@
                   if (key.startsWith("previewer_")) url.searchParams.append(key, value);
                 }
               }
-              url.searchParams.set("titlebar", "0");
-              if (mode === "card" || file.previewers.find(item => item.name === mode)?.plugin) {
-                url.searchParams.delete("raw");
-              } else url.searchParams.set("raw", "1");
+              if (!viewer) {
+                url.searchParams.set("titlebar", "0");
+                if (mode === "card" || file.previewers.find(item => item.name === mode)?.plugin) {
+                  url.searchParams.delete("raw");
+                } else url.searchParams.set("raw", "1");
+              }
             }
             // A second iframe navigation would add a separate history entry.
             const frame = content.querySelector("iframe");
             const next = frame.cloneNode(false);
-            // A portable reader already has its input. Keep the generated
-            // source viewer for Source and use the plugin for document modes.
-            const viewer = file.row?.dataset.viewer;
-            next.src = viewer && documentPreviewers.includes(mode) ? viewer : url.href;
+            next.src = url.href;
             frame.replaceWith(next);
           } else if (content.querySelector("pre")) {
             {% if output_path %}

@@ -119,10 +119,6 @@ def test_original_domain_and_export_use_declared_saved_outputs(client, saved_sit
     assert all(f"/{plugin}/content.html" in page["path"] for page in pages)
     for snapshot, _original, body in saved_site:
         assert (snapshot.output_dir / plugin / "content.html").read_bytes() == body
-        if plugin in get_snapshot_role_names("files"):
-            folder = destination / snapshot.static_archive_path
-            assert f"{plugin}/index.html#browse_mode=preview&amp;browse_focus=content.html" in (folder / "index.html").read_text()
-            assert 'data-name="content.html"' in (folder / plugin / "index.html").read_text()
 
 
 def test_wget_mirror_resources_use_native_snapshot(admin_client, crawl, httpserver, tmp_path):

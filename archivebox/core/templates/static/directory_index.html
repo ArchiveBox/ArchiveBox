@@ -730,7 +730,7 @@
 
             {% for entry in entries %}
               {% with f=entry.name %}
-              <tr class="directory-entry{% if entry.is_dir %} folder{% endif %}" data-name="{{ f }}"{% if entry.hash %} data-hash="{{ entry.hash }}"{% endif %} data-size="{{ entry.size_bytes }}" data-type="{{ entry.mimetype }}"{% if entry.inline_preview %} data-preview{% endif %}{% if entry.viewer_url %} data-viewer="{{ entry.viewer_url }}"{% endif %}><td class="name">
+              <tr class="directory-entry{% if entry.is_dir %} folder{% endif %}" data-name="{{ f }}"{% if entry.hash %} data-hash="{{ entry.hash }}"{% endif %} data-size="{{ entry.size_bytes }}" data-type="{{ entry.mimetype }}"{% if entry.inline_preview %} data-preview{% endif %}{% if entry.viewer_url %} data-viewer="{{ entry.viewer_url }}" data-card="{{ entry.card }}"{% endif %}><td class="name">
                 <a class="directory-link entry" href="{% if entry.preview_url %}{{ entry.preview_url }}{% else %}{{ f|urlencode }}{% if f|slice:'-1:' == '/' %}{{ directory_query }}{% endif %}{% endif %}"{% if not static_export %}{% if entry.is_dir or entry.preview %} rel="nofollow"{% endif %}{% endif %}>
                   {% if entry.preview_kind == "image" %}
                     <img class="entry-preview" src="{% if entry.raw_url %}{{ entry.raw_url }}{% else %}{{ f|urlencode }}?raw=1{% endif %}" alt="" loading="lazy" decoding="async">
@@ -1099,7 +1099,6 @@
               const response = await fetch(options, {redirect: "error"});
               if (!response.ok) throw Error(response.status);
               choices = await response.json();
-              if (file.card) choices.unshift({name:"card", label:"Full card"});
             } catch (error) {
               if (selection === current) report(error);
               return;
@@ -1107,7 +1106,9 @@
             if (selection !== current || selected !== file) return;
           } else {
             choices = localPreviewers(file, file.preview && file.type?.startsWith("text/"));
+            file.card = file.row?.dataset.card;
           }
+          if (file.card) choices.unshift({name:"card", label:"Full card"});
           // ZIP text modes are known only after reading the member. An empty
           // first pass must not erase the article view requested on reload.
           const mode = file.preview || choices.length ? setPreviewers(file, choices) : undefined;

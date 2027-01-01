@@ -204,7 +204,7 @@ def write_static_site(destination, snapshots, *, snapshot_order, title, progress
         for base in get_saved_page_roots(root, page_url, check_exists=False):
             if (root / path).is_relative_to(base):
                 relative = (root / path).relative_to(base).as_posix()
-                alias = urlsplit(key)._replace(path="/" + quote(relative, safe="/%")).geturl()
+                alias = urlsplit(key)._replace(path="/" + quote(relative, safe="/%"), query="").geturl()
                 links.setdefault(alias, links[key])
     (destination / "archivebox-links.js").write_text(
         "globalThis.__archiveboxExport={links:"

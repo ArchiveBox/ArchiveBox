@@ -71,6 +71,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
         _render_text_preview_document,
         _resolve_contained_path,
     )
+    from archivebox.plugins.cards import has_file_card
     from archivebox.plugins.discovery import render_plugin_file_preview, render_plugin_full_response
     from django.template.loader import render_to_string
     from django_streaming_zip import iter_visible_files, safe_zip_stem
@@ -122,7 +123,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
         else:
             previews[path] = name
 
-    directory_previews = context["STATIC_DIRECTORY_PREVIEWS"] = {}
+    directory_previews = {}
     directory_viewers = {}
     file_roles = get_snapshot_role_names("files")
     preview_directories = set()
@@ -186,6 +187,15 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
         scripts = {name: filename for name in paths if (filename := package_file(name))}
         loader = render_to_string("static/preview_files.html", {"files": scripts})
         return document.replace("</head>", loader + "</head>", 1)
+
+    # A full card can link to its own folder. Defer the folder until all
+    # cards are saved so it can link back to the generated viewer.
+    def queue_directory(relative):
+        preview_directories.add(directory / relative)
+        return (Path(relative) / "index.html").as_posix()
+
+    if not in_place:
+        context["STATIC_DIRECTORY_INDEX"] = queue_directory
 
     # File players and folder indexes write into the exported copy only.
     for path, source in () if in_place else files.items():
@@ -288,11 +298,12 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
                 path = source.relative_to(directory).as_posix()
                 if path in rendered_files and str(relative) not in file_roles:
                     continue
-                if path in rendered_files:
+                card = path in full_paths and has_file_card(str(relative), source.name)
+                if card or path in rendered_files:
                     # Source and the plugin reader use the same toolbar. Route
                     # the reader to its existing card so it keeps its heading,
                     # typography and discussion without fetching live options.
-                    directory_viewers[path] = previews[path]
+                    directory_viewers[path] = (previews[path], str(relative) if card else "")
                 output_url = "../" + quote(path, safe=_STATIC_URL_SAFE)
                 save(
                     path,
@@ -331,11 +342,6 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
                         continue
                     render_directory(child.relative_to(directory))
         return index.relative_to(directory).as_posix()
-
-    for folder in sorted(preview_directories):
-        render_directory(folder.relative_to(directory))
-    if not in_place:
-        context["STATIC_DIRECTORY_INDEX"] = render_directory
 
     for output in context["archiveresults"]:
         path = str(output.get("path") or "")
@@ -409,6 +415,12 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
             save(path, document, "full")
             full_paths.add(path)
             output["static_full_preview"] = True
+
+    for folder in sorted(preview_directories):
+        render_directory(folder.relative_to(directory))
+    if not in_place:
+        context["STATIC_DIRECTORY_INDEX"] = render_directory
+        context["STATIC_DIRECTORY_PREVIEWS"] = directory_previews
 
     # Like /_card/, use a separate document per result. Relative URLs and
     # location.href then work in card scripts, and large grids stay lazy.
