@@ -22,7 +22,7 @@ from playwright.sync_api import Error as PlaywrightError, expect, sync_playwrigh
 from archivebox.config.common import is_sensitive_config_key
 from archivebox.misc.monkey_patches import SENSITIVE_QUERY_PARAM_RE
 
-from .conftest import cli_env, get_free_port, run_archivebox_cmd, start_archivebox_server, stop_archivebox_process
+from .conftest import cli_env, get_free_port, public_document_denylist, run_archivebox_cmd, start_archivebox_server, stop_archivebox_process
 
 
 DOCUMENT_PROVIDERS = {"microsoft365", "notion", "figma", "tldraw", "excalidraw", "drawio", "miro", "canva", "protondocs", "iwork"}
@@ -89,7 +89,7 @@ def capture_and_preview(plugin, root, browser_runtime, *, headless=True):
         BIND_ADDR=f"127.0.0.1:{port}",
     )
     captured = run_archivebox_cmd(
-        ["add", f"--plugins={plugin},title", recipe["url"]],
+        ["add", f"--plugins={plugin},title", "--url-denylist", public_document_denylist(recipe["url"]), recipe["url"]],
         cwd=root,
         env={**env, "ARCHIVEBOX_PROVIDER_CAPTURE_TRACE": "1"},
         timeout=240,

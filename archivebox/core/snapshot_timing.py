@@ -168,6 +168,11 @@ def snapshot_io_callsite(thread_id):
 
 
 def snapshot_io_sample(thread_id, *, include_parent_groups=False):
+    from archivebox.storage.backends import ArchiveStorage
+
+    # The restore implementation can be inherited. Match the code that runs
+    # instead of assuming the method is defined on the application subclass.
+    restore = ArchiveStorage.restore.__code__
     include_parent_groups = include_parent_groups and settings.SNAPSHOT_PHASE_TIMING
     # Only sample slow calls. Avoid logging every entry in a directory
     # that may contain thousands of outputs.
@@ -192,16 +197,12 @@ def snapshot_io_sample(thread_id, *, include_parent_groups=False):
                 ("django.core.files.base", "File.chunks"),
             }:
                 restore_stage = "remote_body"
-            elif (
-                caller is not None
-                and caller.f_globals.get("__name__") == "archivebox.storage.backends"
-                and caller.f_code.co_qualname == "ArchiveStorage.restore"
-            ):
+            elif caller is not None and caller.f_code is restore:
                 if module == "threading" and function == "Semaphore.acquire":
                     restore_stage = "download_permit"
                 elif module == "tempfile" or (module in {"pathlib", "pathlib._local"} and function == "Path.mkdir"):
                     restore_stage = "local_file"
-        if module == "archivebox.storage.backends" and frame.f_code.co_qualname == "ArchiveStorage.restore":
+        if frame.f_code is restore:
             restore_seen = True
         if module == "archivebox.plugins.discovery" and frame.f_code.co_name == "rewrite_saved_document":
             state = frame.f_locals

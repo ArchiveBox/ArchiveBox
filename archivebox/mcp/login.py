@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 if __package__ or TYPE_CHECKING:
-    from . import remote
+    from archivebox.mcp import remote
 else:
     import remote
 

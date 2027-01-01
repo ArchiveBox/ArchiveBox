@@ -234,15 +234,21 @@ def version(
     available_search_plugins = {plugin.name for plugin in get_available_backends(config).values()}
     runtime_config = normalize_runtime_config(dict(config.items()), json_safe=False)
     derived_config: dict[str, object] = {}
-    # abx-dl always resolves the name from user settings. MachineService
-    # only adds derived binary paths and install state to the remaining
-    # arguments. A declaration using only global settings there has no
-    # reason to initialize Django, register a machine or sync its config.
-    if in_data_dir and any(
-        key not in GlobalConfig.model_fields
-        for plugin in plugins.values()
-        for spec in plugin.config.required_binaries
-        for key in ENV_PLACEHOLDER_RE.findall(spec.model_dump_json(exclude={"name"}))
+    # The collection mirrors saved launchers in ArchiveBox.conf. A missing
+    # path needs Machine.current() to remove the stale entry from both stores.
+    # Keep warm diagnostics independent of Django when the paths are healthy
+    # and no provider needs machine-specific arguments.
+    if in_data_dir and (
+        any(
+            key.endswith("_BINARY") and isinstance(value, str) and "/" in value and not Path(value).expanduser().exists()
+            for key, value in runtime_config.items()
+        )
+        or any(
+            key not in GlobalConfig.model_fields
+            for plugin in plugins.values()
+            for spec in plugin.config.required_binaries
+            for key in ENV_PLACEHOLDER_RE.findall(spec.model_dump_json(exclude={"name"}))
+        )
     ):
         try:
             from archivebox.config.django import setup_django

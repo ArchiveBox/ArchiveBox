@@ -6,6 +6,7 @@ from copy import copy
 
 from django import forms
 from django.conf import settings
+from django.http import QueryDict
 from django.utils.functional import cached_property
 from django.utils.safestring import mark_safe
 
@@ -181,7 +182,8 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         # The shared editor drops values equal to the inherited value. An
         # explicit clear must survive even if the profile is later renamed.
         field = self.config_input_name("archivebox", "URL_DENYLIST")
-        if self.data.get(field) == "" and ("settings_editor" not in self.data or "URL_DENYLIST" in self.data.getlist("settings_changed")):
+        changed = cast(QueryDict, self.data).getlist("settings_changed") if "settings_editor" in self.data else None
+        if self.data.get(field) == "" and (changed is None or "URL_DENYLIST" in changed):
             cleaned_data["config"]["URL_DENYLIST"] = ""
 
         if import_mode == "none":

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from archivebox.core.models import ArchiveResult, Snapshot
-from archivebox.tests.conftest import cli_env, run_archivebox_cmd
+from archivebox.tests.conftest import cli_env, public_document_denylist, run_archivebox_cmd
 from archivebox.tests.test_orm_helpers import use_archivebox_db
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -111,7 +111,7 @@ def test_live_google_sheet_depth_one(initialized_archive, browser_runtime):
     source = "https://docs.google.com/spreadsheets/d/13QQinPFhU9DwujctXS0A7un0up4N5BNyUDZwxK4I6hg/edit"
     target = "https://github.com/kmario23/deep-learning-drizzle"
     result = run_archivebox_cmd(
-        ["add", "--depth=1", "--plugins=googledocs,wget,parse_txt_urls", source],
+        ["add", "--depth=1", "--plugins=googledocs,wget,parse_txt_urls", "--url-denylist", public_document_denylist(source), source],
         cwd=initialized_archive,
         env=cli_env(
             ABXPKG_LIB_DIR=str(browser_runtime["lib_dir"]),
