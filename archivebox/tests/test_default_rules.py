@@ -17,7 +17,7 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
     initial = run("manage", "shell", "-c", check)
     assert all(
         name in initial
-        for name in ("Stalled-snapshot-cleanup", "Auto-retry-failed-snapshots", "Tag-blocked-snapshots", "Set-depth-via-tags")
+        for name in ("Stalled-snapshot-cleanup", "Auto-retry-failed-snapshots", "Set-depth-via-tags")
     )
     tags = run("manage", "shell", "-c", "from archivebox.core.models import Tag; print(list(Tag.objects.values_list('name', flat=True)))")
     assert "['depth=1']" in tags
@@ -27,12 +27,12 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
         "-c",
         "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
         "Rule.objects.filter(name='🛑 Stalled-snapshot-cleanup').delete(); Rule.objects.filter(signal='BEFORE_QUEUE').delete(); "
-        "from importlib import import_module; "
-        "fixture = import_module('abx_plugins.plugins.chrome.app.fixtures'); "
         "from archivebox.plugins.discovery import get_rule_plugins; "
-        "Rule.objects.filter(pk__in=get_rule_plugins()).delete(); "
+        "defaults = Rule.objects.filter(pk__in=get_rule_plugins()); "
+        "name, ref = defaults.values_list('name', 'ref').first(); "
+        "defaults.delete(); "
         "Rule.objects.filter(signal='PERIODIC', name='↻ Auto-retry-failed-snapshots').update(name='Retry articles', enabled=False); "
-        "Rule.objects.create(name=fixture.NAME, enabled=False, signal='UPDATE', ref=fixture.DEFAULTS['ref'], "
+        "Rule.objects.create(name=name, enabled=False, signal='UPDATE', ref=ref, "
         "actions=[dict(type='add_tags', add_tags='custom')]); "
         "Tag.objects.filter(name='depth=1').delete()",
     )
@@ -41,7 +41,7 @@ def test_initial_rules_survive_reinitialization(initialized_archive):
     # Initialization must leave the collection exactly as the operator left it.
     state = (
         "from archivebox.api.models import Rule; from archivebox.core.models import Tag; "
-        "custom = Rule.objects.get(name='🏷️ Tag-blocked-snapshots'); "
+        "custom = Rule.objects.get(signal='UPDATE'); "
         "assert custom.actions == [dict(type='add_tags', add_tags='custom')] and not custom.enabled; "
         "print(list(Rule.objects.exclude(pk=custom.pk).values_list('name', 'enabled')), list(Tag.objects.values_list('name', flat=True)))"
     )
@@ -68,8 +68,9 @@ def test_snapshot_rules(initialized_archive):
     from archivebox.personas.models import Persona
 
     admin_user = get_user_model().objects.create_superuser(username="collector", password="testpassword")
-    from archivebox.plugins.discovery import get_plugin_apps
-    outcomes = {"captcha", "captcha-solved", "captcha-failed"} if "twocaptcha" in get_plugin_apps() else set()
+    from archivebox.plugins.discovery import get_plugin_apps, get_plugin_catalog
+    outcomes = {tag for app in get_plugin_apps().values() for tag in getattr(app, "RETRY_TAGS", ())}
+    plugins = sorted(get_plugin_catalog().keys())
     # Each installed plugin can contribute subscriptions independently.
     # Validate their actual actions as well as the original default events.
     expected = {"PERIODIC", "CAPTURE_COMPLETED", "TAGGED", "BEFORE_QUEUE"}
@@ -110,7 +111,7 @@ def test_snapshot_rules(initialized_archive):
         assert child.snapshot_set.get().url == seed.url
     stalled = saved("https://docs.archivebox.io/", "started")
     active = saved("https://www.freebsd.org/", "started")
-    ArchiveResult.objects.create(snapshot=active, plugin="screenshot", status="succeeded")
+    ArchiveResult.objects.create(snapshot=active, plugin=plugins[0], status="succeeded")
     writing = saved("https://www.python.org/", "started")
     writing.output_dir.mkdir(parents=True, exist_ok=True)
     (writing.output_dir / "index.jsonl").touch()
@@ -120,10 +121,10 @@ def test_snapshot_rules(initialized_archive):
     partial = saved("https://github.com/ArchiveBox/ArchiveBox")
     fresh = saved("https://archivebox.io/")
     for item in (failed, partial, fresh):
-        for plugin in ("screenshot", "pdf", "readability", "wget"):
+        for plugin in plugins[:4]:
             ArchiveResult.objects.create(snapshot=item, plugin=plugin, status="failed")
         ArchiveResult.objects.filter(snapshot=item).update(modified_at=old, start_ts=old, end_ts=old)
-    for plugin in ("title", "singlefile", "dom", "staticfile", "hashes"):
+    for plugin in plugins[4:9]:
         ArchiveResult.objects.create(snapshot=partial, plugin=plugin, status="succeeded", output_size=200)
     ArchiveResult.objects.filter(snapshot=partial).update(modified_at=old, start_ts=old, end_ts=old)
     Snapshot.objects.filter(pk=fresh.pk).update(downloaded_at=old, modified_at=now - timedelta(days=3))
@@ -189,7 +190,7 @@ def test_snapshot_rules(initialized_archive):
     assert actions.get().env["ARCHIVEBOX_EVENT"] == "PERIODIC"
     tick(set())
     assert actions.count() == 1, actions.count()
-    ArchiveResult.objects.create(snapshot=repeated, plugin="singlefile", status="failed")
+    ArchiveResult.objects.create(snapshot=repeated, plugin=plugins[4], status="failed")
     ArchiveResult.objects.filter(snapshot=repeated).update(modified_at=old, start_ts=old, end_ts=old)
     Snapshot.objects.filter(pk=repeated.pk).update(status="sealed", retry_at=None, modified_at=old)
     Snapshot.objects.filter(pk=stalled.pk).update(modified_at=old)
@@ -218,12 +219,12 @@ def test_snapshot_rules(initialized_archive):
             assert "retry_history" not in card
             history = card["active_snapshots"][0]["retry_history"]
             assert [row["id"] for row in history] == [str(previous.pk), str(failed.pk)], history
-            assert "singlefile" in history[0]["reason"] and "wget" in history[1]["reason"], history
+            assert plugins[4] in history[0]["reason"] and plugins[3] in history[1]["reason"], history
             scoped = client.get("/progress.json", {"snapshot_id": str(current.pk)}).json()["active_crawls"][0]
             assert "retry_history" not in scoped and "retry_history" not in scoped["active_snapshots"][0]
         previous = current
         assert attempts.count() == attempt + 1
-        ArchiveResult.objects.create(snapshot=current, plugin="wget", status="failed")
+        ArchiveResult.objects.create(snapshot=current, plugin=plugins[3], status="failed")
         assert current.seal()
         Snapshot.objects.filter(pk=current.pk).update(modified_at=old)
         tick(seen)
@@ -236,7 +237,7 @@ def test_snapshot_rules(initialized_archive):
     assert recovered.tags.filter(name="stalled").exists()
     stalled_card = client.get("/progress.json", {"crawl_id": str(recovered.crawl_id)}).json()["active_crawls"][0]
     assert stalled_card["active_snapshots"][0]["retry_history"] == [{"id": str(stalled.pk), "reason": "Capture stalled"}]
-    ArchiveResult.objects.create(snapshot=recovered, plugin="wget", status="succeeded", output_size=512)
+    ArchiveResult.objects.create(snapshot=recovered, plugin=plugins[3], status="succeeded", output_size=512)
     assert recovered.seal()
     Snapshot.objects.filter(pk=recovered.pk).update(modified_at=now - timedelta(days=365))
     Snapshot.objects.filter(pk=fresh.pk).update(downloaded_at=now, modified_at=old)
@@ -255,7 +256,7 @@ def test_snapshot_rules(initialized_archive):
     # A manual capture starts a new sequence, even for an exhausted URL.
     manual_crawl = Crawl.objects.create(urls=failed.url, persona=persona, created_by=admin_user)
     manual = Snapshot.objects.create(crawl=manual_crawl, url=failed.url)
-    ArchiveResult.objects.create(snapshot=manual, plugin="wget", status="failed")
+    ArchiveResult.objects.create(snapshot=manual, plugin=plugins[3], status="failed")
     assert manual.seal()
     attempts.filter(pk=manual.pk).update(modified_at=old)
     selected = matching_snapshots(retry_rule, attempts).get()
@@ -270,6 +271,13 @@ def test_snapshot_rules(initialized_archive):
     restarted = attempts.get(status="queued")
     assert restarted.tags.get(name__startswith="retries=").name == "retries=1"
     assert restarted.retry_at == restarted.crawl.retry_at == old + timedelta(days=4)
+    # A saved result can request a retry even when most outputs succeeded.
+    # Use the same partial capture and backoff as the ordinary failure cases.
+    assert not Snapshot.objects.filter(url=partial.url, status="queued").exists()
+    partial.archiveresult_set.filter(plugin=plugins[4]).update(output_json={"retry_reason": "Too Many Requests"})
+    Snapshot.objects.filter(pk=partial.pk).update(modified_at=old)
+    tick(set(), active_ids=[partial.pk])
+    assert Snapshot.objects.get(url=partial.url, status="queued").retry_at == old + timedelta(days=4)
     retry_rule.refresh_from_db()
     assert retry_rule.num_uses_failed == 0, retry_rule.last_response
     print("Verified eight retries")
@@ -490,147 +498,3 @@ def test_discovery_rules_filter_children_and_can_be_disabled_individually(initia
         rule.save()
     """)
     run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive, check=True)
-
-
-def test_blocked_snapshots(initialized_archive):
-    from textwrap import dedent
-
-    script = dedent(r"""
-    from archivebox.api.models import Rule
-    from datetime import timedelta
-    from django.utils import timezone
-    from archivebox.api.snapshot_rules import matching_snapshots, tick
-    from archivebox.core.models import ArchiveResult, Snapshot
-    from archivebox.crawls.models import Crawl
-    from archivebox.machine.models import Machine, Process
-
-    rule = Rule.objects.get(name="🏷️ Tag-blocked-snapshots", signal="CAPTURE_COMPLETED", enabled=True)
-    rule.full_clean()
-    search, action = rule.actions
-    assert search["type"] == "search" and "periodic" not in search
-    assert action == {"type": "add_tags", "add_tags": "blocked"}
-    crawl = Crawl.objects.create(urls="https://doi.org/10.1016/S1045-926X(05)80012-6", tags_str="research")
-    old = Snapshot.objects.create(crawl=crawl, url=crawl.urls, title="Just a moment...", status="sealed", retry_at=None)
-    tick(set())
-    assert not old.tags.filter(name="blocked").exists()
-
-    def capture(url, expected, *, title="", output="", final="", plugin="chrome", rendered="", progress="", metadata=None):
-        snapshot = Snapshot.objects.create(crawl=Crawl.objects.create(urls=url, tags_str="research"), url=url, title=title)
-        if rendered:
-            ArchiveResult.objects.create(snapshot=snapshot, plugin="title", status="succeeded", output_str=rendered)
-        if output or final:
-            process = None
-            if final:
-                metadata = {"status": 200, "final_url": final, **(metadata or {})}
-            if progress:
-                process = Process.objects.create(machine=Machine.current(), stderr=progress)
-            status = "succeeded" if final or plugin == "headers" or output == "1 captcha solved" else "failed"
-            ArchiveResult.objects.create(
-                snapshot=snapshot, plugin=plugin, hook_name="on_Snapshot__30_chrome_navigate" if plugin == "chrome" else plugin,
-                process=process, status=status, output_str=output or "page loaded http=200", output_json=metadata,
-            )
-        assert snapshot.seal()
-        tags = set(snapshot.tags.values_list("name", flat=True))
-        from archivebox.plugins.discovery import get_plugin_apps
-        expected_tags = {"blocked", "research"} if expected else {"research"}
-        if "twocaptcha" in get_plugin_apps() and plugin == "twocaptcha" and output == "1 captcha solved":
-            expected_tags.update({"captcha", "captcha-solved"})
-        assert tags == expected_tags, (url, tags)
-        return snapshot
-
-    # A different hook from the same plugin cannot classify the main page.
-    ordinary = Snapshot.objects.create(crawl=crawl, url="https://www.djangoproject.com/", title="Django")
-    ArchiveResult.objects.create(snapshot=ordinary, plugin="chrome", hook_name="on_Snapshot__30_chrome_navigate",
-        status="succeeded", output_str="page loaded http=200")
-    ArchiveResult.objects.create(snapshot=ordinary, plugin="chrome", hook_name="on_Snapshot__01_chrome_tab.daemon.bg",
-        status="failed", output_str="HTTP 403: document request failed", output_json={"status": 403})
-    assert ordinary.seal() and not ordinary.tags.filter(name="blocked").exists()
-    capture(crawl.urls, True, title="Checking your browser before accessing | OpenReview")
-    doi = capture(crawl.urls, True, title="Just a moment...", output="HTTP 403: document request failed")
-    # The editable Auto-retry action drops only the previous attempt’s label.
-    Snapshot.objects.filter(pk=doi.pk).update(modified_at=timezone.now() - timedelta(days=5))
-    tick(set())
-    recovered = Snapshot.objects.get(url=crawl.urls, status="queued")
-    assert set(recovered.tags.values_list("name", flat=True)) == {"research", "retry", "retries=1"}
-    # A failed attempt may be replaced before this snapshot is sealed.
-    navigation = ArchiveResult.objects.create(snapshot=recovered, plugin="chrome", hook_name="on_Snapshot__30_chrome_navigate",
-        status="failed", output_str="HTTP 403: document request failed")
-    headers = ArchiveResult.objects.create(snapshot=recovered, plugin="headers", status="succeeded",
-        output_str="headers/headers.json", output_json={"status": 429})
-    headers.output_json = {"status": 200}
-    headers.save()
-    navigation.status, navigation.output_str = "succeeded", "page loaded http=200"
-    navigation.save()
-    ArchiveResult.objects.create(snapshot=recovered, plugin="title", status="succeeded", output_str="ScienceDirect")
-    assert recovered.seal()
-    assert set(recovered.tags.values_list("name", flat=True)) == {"research", "retry", "retries=1"}
-    assert doi.tags.filter(name="blocked").exists()
-    for code in (200, 429, 503):
-        capture(f"https://httpbingo.org/status/{code}", code in (429, 503), plugin="headers", output="headers/headers.json", metadata={"status": code})
-    # Saving a title and screenshot of a throttle page is common. A plain
-    # 503 should still use the ordinary plugin-count thresholds.
-    for code, hint in ((429, True), (503, True), (429, False), (503, False)):
-        url = f"https://httpbingo.org/status/{code}?hint={int(hint)}"
-        past = timezone.now() - timedelta(days=5)
-        metadata = {"status": code, "retry_at": past.isoformat()} if hint else None
-        limited = capture(url, True, output="Server cooldown" if hint else f"HTTP {code}: document request failed",
-                          rendered="Try again later", metadata=metadata)
-        ArchiveResult.objects.create(snapshot=limited, plugin="screenshot", status="succeeded", output_size=42000)
-        tick(set(), active_ids=[limited.pk])
-        assert not Snapshot.objects.filter(url=url, status="queued").exists()
-        Snapshot.objects.filter(pk=limited.pk).update(modified_at=past, downloaded_at=past)
-        tick(set(), active_ids=[limited.pk])
-        if code == 503 and not hint:
-            assert not Snapshot.objects.filter(url=url, status="queued").exists()
-            continue
-        retry = Snapshot.objects.get(url=url, status="queued")
-        assert set(retry.tags.values_list("name", flat=True)) == {"research", "retry", "retries=1"}
-        assert retry.retry_at == past + timedelta(days=4)
-    for code in (400, 403, 429, 451, 499, 500, 503, 599):
-        capture(f"https://httpbin.org/status/{code}", True, output=f"HTTP {code}: document request failed")
-    for title in ("Just a moment...", "Error: DOI Not Found", "HTTP 403 Forbidden", "Security Verification", "DataDome CAPTCHA",
-                  "Attention Required! | Cloudflare", "Error 404 (Not Found)!!1", "Verifying your browser | OpenReview",
-                  "Checking your browser - reCAPTCHA", "Bloomberg - Are you a robot?", "Login • Instagram",
-                  "Log in or sign up to view", "Sign in to CERN", "Page not found – Home | CERN"):
-        capture(crawl.urls, True, title=title)
-    for path in ("login", "log-in", "sign-in", "signin", "signing", "auth/realms/cern/login-actions/authenticate"):
-        capture("https://home.cern/news", True, final=f"https://auth.cern.ch/{path}?next=/news")
-    for path in ("author", "articles/login-security", "search?q=/auth", "docs#examples/login"):
-        capture("https://archivebox.io/", False, final=f"https://docs.archivebox.io/{path}")
-    capture("https://github.com/login", False, final="https://github.com/login")
-    capture("https://news.ycombinator.com/", False, title="Cloudflare is free of CAPTCHAs; Turnstile is free for everyone",
-            plugin="archivedotorg", output="Archive.org returned HTTP 520")
-    capture("https://www.youtube.com/", False, title="YouTube", plugin="ytdlp", output="HTTP 403: document request failed")
-    capture("https://news.sky.com/", True, rendered="Access Denied", final="https://news.sky.com/")
-    capture("https://www.reuters.com/", True, title="reuters.com", output="HTTP 401: document request failed")
-    capture("https://observablehq.com/", True, title="Vercel Security Checkpoint")
-    capture("https://httpbin.org/status/503", True, output="Service unavailable", metadata={"status": 503})
-    capture("https://httpbin.org/status/403", True, output="Error: net::ERR_HTTP_RESPONSE_CODE_FAILURE")
-    capture(crawl.urls, True, output="Error: Current document did not settle during challenge")
-    capture(crawl.urls, True, final=crawl.urls, output="page loaded http=200 (Cloudflare challenge unsolved)")
-    # CAPTCHA and navigation retries can succeed after an earlier failure.
-    # A solver success can also leave a verification page on screen.
-    capture(crawl.urls, False, title="Just a moment...", rendered="ScienceDirect", final=crawl.urls,
-            progress="HTTP 429: waiting 1000ms before one retry\nCloudflare challenge cleared after 1500ms\n")
-    capture(crawl.urls, False, title="Just a moment...", rendered="ScienceDirect", final=crawl.urls,
-            output="page loaded http=200 (Cloudflare challenge unsolved)")
-    capture("https://openreview.net/", True, plugin="twocaptcha", output="1 captcha solved", rendered="Verifying your browser | OpenReview")
-    capture("https://openreview.net/", False, plugin="twocaptcha", output="0 captchas solved", rendered="OpenReview")
-    rule.refresh_from_db()
-    # Only matches should incur the cost of a native tag action. Nonmatches
-    # and retries must not launch an interpreter for classification.
-    assert rule.num_uses_succeeded == 44 and rule.num_uses_failed == 0, (rule.num_uses_succeeded, rule.last_response)
-    actions = Process.objects.filter(worker_type="rule", env__ARCHIVEBOX_RULE_ID=str(rule.pk))
-    assert actions.count() == 44 and not actions.exclude(cmd__3="add_tags").exists()
-    assert matching_snapshots(rule, Snapshot.objects.filter(pk=old.pk)).exists()
-    rule.actions[0]["query"] = rule.query.replace("human verification", "custom verification")
-    rule.full_clean()
-    rule.save()
-    capture("https://openreview.net/", False, title="Human Verification")
-    capture("https://openreview.net/", True, title="Custom Verification")
-    rule.enabled = False
-    rule.save()
-    capture("https://openreview.net/", False, title="Custom Verification")
-    """)
-    result = run_archivebox_cmd(["manage", "shell", "-c", script], cwd=initialized_archive)
-    assert result.returncode == 0, f"{result.stdout}{result.stderr}"

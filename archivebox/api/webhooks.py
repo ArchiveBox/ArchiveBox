@@ -137,21 +137,19 @@ def deliver_webhooks(instance, data, method, *, metadata=None, subscriptions=Non
             from archivebox.core.smart_folders import RuleQuery
             from archivebox.api.snapshot_rules import matching_snapshots, rule_search
 
-            compiler = RuleQuery() if instance._meta.label_lower == "core.snapshot" else None
+            compiler = RuleQuery()
             scope = type(instance).objects.filter(pk=instance.pk)
             selected = []
             for hook in hooks:
                 if not hook.query:
                     selected.append(hook)
                     continue
+                # Never run an edited rule unconditionally if its old search
+                # is no longer supported for the event.
+                if instance._meta.label != "core.Snapshot":
+                    continue
                 with rule_search(hook):
-                    if hook.ref == "archivebox.core.models.ArchiveResult":
-                        from archivebox.search.advanced import result_query
-
-                        matched = scope.filter(result_query(hook.query))
-                    else:
-                        matched = matching_snapshots(hook, scope, compiler)
-                    if matched.exists():
+                    if matching_snapshots(hook, scope, compiler).exists():
                         selected.append(hook)
             hooks = selected
     else:

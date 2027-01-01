@@ -8,7 +8,7 @@ from django.db import transaction
 from django.urls import reverse
 
 from archivebox.api.models import Rule
-from archivebox.core.models import ArchiveResult, Folder, Snapshot, Tag
+from archivebox.core.models import Folder, Snapshot, Tag
 from archivebox.crawls.models import Crawl
 from archivebox.tests.conftest import ADMIN_TEST_HOST, api_client_request, set_machine_config
 from archivebox.tests.test_webhook_views import post, webhook_input
@@ -299,7 +299,6 @@ def test_editor_persists_and_validates_tag_scope(admin_client, signal):
 
 
 def test_membership_rule_pickers_in_browser(live_server, browser_runtime, admin_user):
-    from importlib import import_module
     from urllib.parse import urlsplit
 
     from playwright.sync_api import expect, sync_playwright
@@ -310,17 +309,13 @@ def test_membership_rule_pickers_in_browser(live_server, browser_runtime, admin_
     url = "https://github.com/ArchiveBox/ArchiveBox/wiki/ArchiveBox-Architecture-Diagrams"
     paper = Snapshot.objects.create(crawl=Crawl.objects.create(urls=url), url=url, title="Reading ArchiveBox Architecture")
     paper.tags.add(tag)
-    fixture = import_module("abx_plugins.plugins.chrome.app.fixtures")
-    Rule.objects.get_or_create(pk=fixture.PK, defaults={"name": fixture.NAME, **fixture.DEFAULTS})
-    limited = Snapshot.objects.create(crawl=paper.crawl, url="https://httpbin.org/status/429", title="", status="sealed", retry_at=None)
-    ArchiveResult.objects.create(
-        snapshot=limited,
-        plugin="headers",
-        status="succeeded",
-        output_str="headers/headers.json",
-        output_json={"status": 429},
+    rule = Rule.objects.create(
+        name="Tag HTTP errors",
+        ref="archivebox.core.models.Snapshot",
+        signal="CAPTURE_COMPLETED",
+        actions=[{"type": "search", "query": "url__iendswith:/status/429"}, {"type": "add_tags", "add_tags": "review"}],
     )
-    ArchiveResult.objects.create(snapshot=paper, plugin="chrome", status="succeeded", output_str="page loaded http=200")
+    limited = Snapshot.objects.create(crawl=paper.crawl, url="https://httpbin.org/status/429", title="", status="sealed", retry_at=None)
     parent = Folder.objects.create(name="Library")
     folder = Folder.objects.create(name="Reading smart", parent=parent, rules={"query": "title:Reading"})
     destination = Folder.objects.create(name="Reading shelf", parent=parent)
@@ -335,10 +330,10 @@ def test_membership_rule_pickers_in_browser(live_server, browser_runtime, admin_
         page.locator('input[type="submit"]').click()
         page.goto(f"{admin_url}/admin/rules/")
         # The center of the row can land on the link to the plugin documentation.
-        page.get_by_role("button", name=f"Edit {fixture.NAME}", exact=True).click()
+        page.get_by_role("button", name=f"Edit {rule.name}", exact=True).click()
         expect(page.get_by_role("radio", name="Capture completed", exact=True)).to_be_checked()
         expect(page.locator("#match-count")).to_have_text("1 match")
-        expect(page.locator("#preview")).to_contain_text("Add tags: blocked")
+        expect(page.locator("#preview")).to_contain_text("Add tags: review")
         periodic = page.get_by_role("radio", name="Periodic", exact=True)
         periodic.check()
         expect(page.locator("#match-fields")).to_be_visible()
@@ -410,7 +405,7 @@ def test_membership_rule_pickers_in_browser(live_server, browser_runtime, admin_
             page.get_by_role("button", name="New rule", exact=True).click()
         browser.close()
 
-    assert Rule.objects.get(pk=fixture.PK).actions == fixture.DEFAULTS["actions"]
+    assert Rule.objects.get(pk=rule.pk).actions == rule.actions
     assert not limited.tags.exists()
     tagged = Rule.objects.get(name="Tagged rule")
     assert tagged.signal == "TAGGED"

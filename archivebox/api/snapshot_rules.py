@@ -13,7 +13,7 @@ from signal_webhooks.settings import webhook_settings
 
 from archivebox.api.models import Rule
 from archivebox.api.webhooks import deliver_webhooks
-from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.core.models import Snapshot
 from archivebox.core.smart_folders import RuleQuery
 from archivebox.crawls.models import Crawl
 from archivebox.misc.util import equivalent_urls
@@ -47,26 +47,23 @@ def matching_snapshots(rule, candidates, compiler=None):
     if rule.signal == "CAPTURE_COMPLETED" and rule.ref == "archivebox.core.models.Snapshot":
         candidates = candidates.filter(status=Snapshot.StatusChoices.SEALED, retry_at=None)
     if rule.query:
+        predicate = (compiler or RuleQuery()).compile({"query": rule.query})
         if rule.signal == "BEFORE_CAPTURE":
-            from archivebox.search.advanced import result_query
-
-            # Start at the URL index. A join can make SQLite scan every
-            # successful result for each queued snapshot. The inner EXISTS
-            # keeps all comparisons on one result of one previous snapshot.
-            results = ArchiveResult.objects.filter(result_query(rule.query), snapshot_id=OuterRef("pk"))
-            # Different logins can see different content at the same URL.
-            # SQL NULL = NULL is unknown, so match two unset personas explicitly.
+            # The incoming Snapshot has no results yet. Search earlier captures
+            # of the same URL under the same login and visibility.
             persona = OuterRef("crawl__persona_id")
             previous = Snapshot.objects.filter(
+                predicate,
                 Q(crawl__persona_id=persona) | Q(IsNull(persona, True), crawl__persona_id=None),
                 url=OuterRef("url"),
                 crawl__created_by_id=OuterRef("crawl__created_by_id"),
                 permissions=OuterRef("permissions"),
             ).exclude(pk=OuterRef("pk"))
-            return candidates.filter(Exists(previous.filter(Exists(results))))
+            setattr(previous.query, "_candidate_row", True)
+            return candidates.filter(Exists(previous))
         if rule.signal == "PERIODIC":
             candidates = candidates.exclude(crawl__status="paused").exclude(status=Snapshot.DELETING_STATE)
-        candidates = candidates.filter((compiler or RuleQuery()).compile({"query": rule.query}))
+        candidates = candidates.filter(predicate)
         # Look up a candidate's own tags instead of rebuilding a growing list
         # of every tagged snapshot for each batch.
         candidates.query._candidate_row = True

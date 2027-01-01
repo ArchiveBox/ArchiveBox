@@ -23,7 +23,7 @@ from archivebox.api.webhook_actions import bulk_tag_action, apply_tags
 from archivebox.api.webhook_events import can_run, event_payload, executing_webhook, relationship_fields
 from archivebox.api.webhooks import deliver_webhooks
 from archivebox.config import CONSTANTS
-from archivebox.core.models import ArchiveResult, Snapshot
+from archivebox.core.models import Snapshot
 from archivebox.machine.models import Process
 from archivebox.search.interpreter import MAX_SECONDS
 from archivebox.misc.db import sqlite_immediate_transaction_mode
@@ -60,20 +60,16 @@ def matching_objects(rule, candidates, compiler, *, chunk_size=BATCH_SIZE):
                 for pk in links.values_list("pk", flat=True).iterator(chunk_size=chunk_size):
                     yield pk, {"relationship": field.name}
         return
-    elif event in {"BEFORE_QUEUE", "BEFORE_CAPTURE"}:
+    elif event == "BEFORE_CAPTURE" and model is Snapshot:
+        candidates = candidates.filter(status="queued", archiveresult__isnull=True)
+    elif event == "BEFORE_QUEUE" and model is not Snapshot:
         candidates = candidates.filter(status="queued")
-        if model is Snapshot:
-            candidates = candidates.filter(archiveresult__isnull=True)
     elif event not in {"UPDATE", "CREATE"} and not (model is Snapshot and event in {"CAPTURE_COMPLETED", "PERIODIC"}):
         # Plugins own their event-only metadata. Give them the bounded queryset
         # so they can select records and supply the same kwargs as webhook_event.
         if callable(select := getattr(model, "webhook_matches", None)):
             yield from cast(Iterable[tuple[object, dict]], select(event, candidates))
         return
-    if model is ArchiveResult and rule.query:
-        from archivebox.search.advanced import result_query
-
-        candidates = candidates.filter(result_query(rule.query))
     if model is Snapshot:
         # Like snapshot_page, walk the ordered ID range and probe each ID.
         # Otherwise SQLite can scan the entire status index on every page.
@@ -93,8 +89,7 @@ def preview_objects(rule):
         if action["type"] == "http_request":
             return rendered_request(action, payload)
         if action["type"] == "new_crawl":
-            snapshot = obj.snapshot if isinstance(obj, ArchiveResult) else obj
-            return {**action, "url": rendered_crawl_url(action, payload, snapshot)}
+            return {**action, "url": rendered_crawl_url(action, payload, obj)}
         return {"type": action["type"]}
 
     model = cast(type[Model], model_from_reference(rule.ref))

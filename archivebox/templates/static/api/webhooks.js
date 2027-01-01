@@ -150,6 +150,14 @@
     window.toastTimer = setTimeout(() => ($("toast").hidden = true), 2400);
   }
   const pluginLabel = (hook) => hook.plugin || (hook.is_default ? "Defaults" : "");
+  function ruleName(hook) {
+    // Some rule names include their own symbol. Keep it separate from the
+    // text so the gap is the same as for icons supplied by plugins.
+    const prefix = hook.name.match(/^(\p{Symbol}\uFE0F?)\s+/u);
+    const plugin = hook.plugin && $("rule-plugin-" + hook.plugin).content.querySelector(".abx-plugin-icon");
+    const icon = prefix ? esc(prefix[1]) : plugin?.outerHTML || icons("bolt");
+    return `<span class="rule-name"><span aria-hidden="true">${icon}</span><span>${esc(hook.name.slice(prefix?.[0].length || 0))}</span></span>`;
+  }
   function renderList() {
     const term = $("search").value.toLowerCase();
     const visible = hooks.filter(
@@ -180,9 +188,7 @@
           h.name,
         )}" aria-checked="${esc(h.enabled)}" data-id="${esc(
           h.id,
-        )}"></button></td><td><button class="webhook-name" style="border:0;background:none;padding:0;text-align:left;font:inherit;font-weight:550">${esc(
-          h.name,
-        )}</button><span class="scope-label">${esc(modelIcon(h.ref))} ${esc(modelName(h.ref))}${
+        )}"></button></td><td><button class="webhook-name" style="border:0;background:none;padding:0;text-align:left;font:inherit;font-weight:550">${ruleName(h)}</button><span class="scope-label"><span aria-hidden="true">${esc(modelIcon(h.ref))}</span>${esc(modelName(h.ref))}${
           f
             ? icons("folder") + esc(f.name)
             : tag || relationship
@@ -233,20 +239,16 @@
       .join("");
   }
   function canSearch(hook) {
-    if (modelName(hook.ref) === "ArchiveResult") return ["CREATE", "UPDATE", "CAPTURE_COMPLETED"].includes(hook.signal);
     return modelName(hook.ref) === "Snapshot" && ["BEFORE_CAPTURE", "UPDATE", "CAPTURE_COMPLETED", "PERIODIC"].includes(hook.signal);
   }
   function fillScope() {
     const e = eventOf(current);
     $("match-fields").hidden = !canSearch(current);
     const beforeCapture = current.signal === "BEFORE_CAPTURE" && modelName(current.ref) === "Snapshot";
-    const result = modelName(current.ref) === "ArchiveResult" || beforeCapture;
-    $("result-search").querySelector("label").textContent = beforeCapture
-      ? "Previous ArchiveResult for this URL"
-      : "ArchiveResult search";
-    $("snapshot-search").hidden = result;
-    $("result-search").hidden = !result;
-    const input = $(result ? "result-query" : "match-query");
+    $("match-fields").querySelector("label").textContent = beforeCapture
+      ? "Previous snapshots of this URL"
+      : "Snapshot search";
+    const input = $("match-query");
     input.value = current.query || "";
     input.dispatchEvent(new Event("search:load"));
     const previous = window.jQuery($("scope"));
@@ -395,7 +397,6 @@
         ["http_request", "python", "shell"].includes(key) ||
         (current.signal !== "DELETE" &&
           ((modelName(current.ref) === "Snapshot" && key !== "set_depth") ||
-            (modelName(current.ref) === "ArchiveResult" && key === "new_crawl") ||
             (modelName(current.ref) === "Crawl" &&
               [
                 "set_config",
@@ -605,7 +606,7 @@
     $("enabled").setAttribute("aria-checked", current.enabled);
     setDirty();
   };
-  $("match-query").oninput = $("result-query").oninput = (e) => {
+  $("match-query").oninput = (e) => {
     current.query = e.target.value;
     setDirty();
   };
@@ -624,7 +625,6 @@
     setDirty();
   };
   $("event-timeline").onchange = (e) => {
-    if (current.signal === "BEFORE_CAPTURE" || e.target.value === "BEFORE_CAPTURE") current.query = "";
     current.signal = e.target.value;
     keepAvailableActions();
     renderTimeline();
@@ -964,7 +964,7 @@
     $("activity-rows").innerHTML = activity
       .map(
         ({ hook, time, success }) =>
-          `<tr><td class="small muted nowrap">${esc(new Date(time).toLocaleString())}</td><td>${esc(hook.name)}<div class="small muted">${esc(hook.num_uses_succeeded)} succeeded · ${esc(hook.num_uses_failed)} failed</div></td><td class="small">${esc(eventOf(hook).label)}</td><td><span class="badge">${success ? "Succeeded" : "Failed"}</span> <a class="icon-btn" href="${processLogsURL(hook.id)}" aria-label="Process logs for ${esc(hook.name)}" title="Process logs">${icons("external")}</a>${hook.last_response ? `<details><summary>Response</summary><pre>${esc(hook.last_response)}</pre></details>` : ""}</td></tr>`,
+          `<tr><td class="small muted nowrap">${esc(new Date(time).toLocaleString())}</td><td>${ruleName(hook)}<div class="small muted">${esc(hook.num_uses_succeeded)} succeeded · ${esc(hook.num_uses_failed)} failed</div></td><td class="small">${esc(eventOf(hook).label)}</td><td><span class="badge">${success ? "Succeeded" : "Failed"}</span> <a class="icon-btn" href="${processLogsURL(hook.id)}" aria-label="Process logs for ${esc(hook.name)}" title="Process logs">${icons("external")}</a>${hook.last_response ? `<details><summary>Response</summary><pre>${esc(hook.last_response)}</pre></details>` : ""}</td></tr>`,
       )
       .join("");
   }

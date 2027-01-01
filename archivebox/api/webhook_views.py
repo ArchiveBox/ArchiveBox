@@ -95,13 +95,6 @@ def editor_data():
 @require_GET
 @ensure_csrf_cookie
 def index(request):
-    from archivebox.search.advanced import result_fields
-
-    operators = []
-    lookups = []
-    for name, spec in result_fields().specs.items():
-        operators.append({"key": name, "description": spec["label"], "icon": "file", "choices": [k for k, _ in spec["choices"]]})
-        lookups.append(([name], {op: op for op in spec["operators"]}))
     return render(
         request,
         "api/webhooks.html",
@@ -109,8 +102,6 @@ def index(request):
             **archivebox_admin.each_context(request),
             "title": "Rules",
             "webhook_editor": editor_data(),
-            "result_operators": json.dumps(operators),
-            "result_lookups": json.dumps({"fields": lookups}),
             "rule_plugins": {name: get_plugin_documentation(name)["docs_url"] for name in set(get_rule_plugins().values())},
         },
     )

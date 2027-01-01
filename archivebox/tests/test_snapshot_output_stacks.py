@@ -1287,6 +1287,9 @@ def test_stack_cover_and_expanded_card_load_same_document(snapshot, live_server,
         assert cover_viewer.content_frame.locator("body > header").is_hidden()
         assert expanded_viewer.content_frame.locator("body > header").is_hidden()
         assert require(cover.bounding_box())["height"] > 0
+        frame = require(cover.bounding_box())
+        pile = require(page.locator(".output-stack-article_text .stack-pile").bounding_box())
+        assert frame["y"] + frame["height"] <= pile["y"] + pile["height"] + 1
         page.screenshot(path="/tmp/stack-cover-mobile.png")
         browser.close()
 

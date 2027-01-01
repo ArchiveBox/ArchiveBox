@@ -79,20 +79,15 @@ def wait_for_run(client, pk, expected="completed", timeout=45):
 
 
 def test_plugin_rule_ownership(editor):
-    from archivebox.plugins.discovery import get_plugin_apps
+    from archivebox.plugins.discovery import get_rule_plugins
 
-    apps = get_plugin_apps()
-    rule = Rule.objects.get(name="🚫 Exclude-GitHub-comparisons")
+    plugins = get_rule_plugins()
+    rule = Rule.objects.filter(pk__in=plugins).earliest("pk")
     name = rule.name
-    rule.name = "Omit comparisons"
+    rule.name = "Renamed default"
     rule.enabled = False
     rule.save()
     custom = Rule.objects.create(name=name, ref=rule.ref, signal=rule.signal, actions=rule.actions)
-    # Chrome now supplies the blocked-page rule. Rename both it and a
-    # built-in rule to check that the editor still identifies each by ID.
-    blocked = Rule.objects.get(name="🏷️ Tag-blocked-snapshots")
-    blocked.name = "Review blocked pages"
-    blocked.save()
     default = Rule.objects.get(name="↻ Auto-retry-failed-snapshots")
     default.name = "Retry failed captures"
     default.save()
@@ -103,9 +98,8 @@ def test_plugin_rule_ownership(editor):
     assert default.is_default and str(default.pk) in defaults
     assert not custom.is_default and str(custom.pk) not in defaults
     assert len(defaults) == 3
-    assert blocked.is_default and blocked.plugin == owners[str(blocked.pk)] == "chrome"
     assert custom.plugin is None and owners[str(custom.pk)] is None
-    assert rule.plugin == owners[str(rule.pk)] == ("github" if "github" in apps else None)
+    assert rule.is_default and rule.plugin == owners[str(rule.pk)] == plugins[rule.pk]
     page = editor.get(BASE, HTTP_HOST=HOST).content.decode()
     assert 'id="sort-plugin"' in page
     for plugin in set(owners.values()) - {None}:
@@ -116,7 +110,7 @@ def test_plugin_rule_ownership(editor):
     installed = {pk.hex for pk in Rule.objects.values_list("pk", flat=True)}
     assert set(owners) == installed
     assert {pk: owner for pk, owner in owners.items() if owner} == {
-        pk.hex: name for name, app in apps.items() for pk in getattr(app, "RULE_IDS", ()) if pk.hex in installed
+        pk.hex: name for pk, name in plugins.items() if pk.hex in installed
     }
 
 
@@ -166,8 +160,17 @@ def test_capture_outcomes_and_manual_retry(editor):
 
 
 def test_preview_backfill_and_future_captures(editor, captures):
-    hooks = editor.get(BASE + "data/", HTTP_HOST=HOST).json()["hooks"]
-    hook = next(h for h in hooks if "Tag-blocked-snapshots" in h["name"])
+    from archivebox.plugins.discovery import get_plugin_catalog
+
+    hook = save_rule(
+        editor,
+        signal="CAPTURE_COMPLETED",
+        enabled=True,
+        actions=[
+            {"type": "search", "query": 'title__iregex:"^(Page not found|Just a moment|Attention Required)"'},
+            {"type": "add_tags", "add_tags": "flagged"},
+        ],
+    )
     expected = {s.url for s in captures if "github.com" not in s.url}
     before = SnapshotTag.objects.count()
     preview = post(editor, "preview/", {"id": hook["id"]})
@@ -178,42 +181,42 @@ def test_preview_backfill_and_future_captures(editor, captures):
     assert SnapshotTag.objects.count() == before
     done = wait_for_run(editor, start_run(editor, hook))
     assert done["matched"] == done["succeeded"] == 4 and done["failed"] == 0
-    assert set(Snapshot.objects.filter(tags__name="blocked").values_list("url", flat=True)) == expected
+    assert set(Snapshot.objects.filter(tags__name="flagged").values_list("url", flat=True)) == expected
     assert not records(Rule.objects.get(pk=hook["id"])).exists()
     # A plugin can capture a complete HTTP exchange even when the page
     # returns an error. Other plugins' status fields belong to their own result.
+    first, other = sorted(name for name in get_plugin_catalog().keys() if name.isalpha())[:2]
     for snapshot, code in zip(captures[1:4], (429, 200, 200)):
         ArchiveResult.objects.create(
             snapshot=snapshot,
-            plugin="headers",
+            plugin=first,
             status="succeeded",
-            output_str="headers/headers.json",
             output_json={"status": code},
         )
-    ArchiveResult.objects.create(snapshot=captures[3], plugin="wget", status="failed", output_json={"status": 429})
+    ArchiveResult.objects.create(snapshot=captures[3], plugin=other, status="failed", output_json={"status": 429})
     for query, expected_id in [
-        ("headers__status:429", captures[1].pk),
-        ('headers__status__regex:"^[45][0-9]{2}$"', captures[1].pk),
-        ("wget__status:429", captures[3].pk),
+        (f"{first}__status:429", captures[1].pk),
+        (f'{first}__status__regex:"^[45][0-9]{{2}}$"', captures[1].pk),
+        (f"{other}__status:429", captures[3].pk),
     ]:
         response = post(
             editor,
             "preview/",
             webhook_input(
                 signal="CAPTURE_COMPLETED",
-                actions=[{"type": "search", "query": query}, {"type": "add_tags", "add_tags": "blocked"}],
+                actions=[{"type": "search", "query": query}, {"type": "add_tags", "add_tags": "flagged"}],
             ),
         )
         assert response.status_code == 200, response.content
         assert [item["id"] for item in response.json()["objects"]] == [str(expected_id)]
     fresh = Snapshot.objects.create(crawl=Crawl.objects.create(urls=captures[1].url), url=captures[1].url, title=captures[1].title)
-    assert fresh.seal() and fresh.tags.get().name == "blocked"
+    assert fresh.seal() and fresh.tags.get().name == "flagged"
     # A second search can exclude previously processed records, including the new one.
     empty = save_rule(
         editor,
         signal="CAPTURE_COMPLETED",
         actions=[
-            {"type": "search", "query": 'title__iregex:"^Just a moment" ~tags__name__exact:blocked'},
+            {"type": "search", "query": 'title__iregex:"^Just a moment" ~tags__name__exact:flagged'},
             {"type": "add_tags", "add_tags": "review"},
         ],
     )
@@ -591,34 +594,38 @@ def test_million_matches_pause_resume_and_cancel(editor, captures):
     assert wait_for_run(editor, second, "cancelled")["succeeded"] == 0
 
 
-def test_result_search_and_new_crawl(editor, captures):
+def test_snapshot_search_and_new_crawl(editor, captures):
     url = "https://github.com/colombo-77/trapman"
     source = captures[0]
     result = source.archiveresult_set.get(status="failed")
     count = Snapshot.objects.count()
     hook = save_rule(
         editor,
-        ref="archivebox.core.models.ArchiveResult",
         signal="CAPTURE_COMPLETED",
         enabled=True,
         actions=[
-            {"type": "search", "query": f"plugin:{result.plugin} status:succeeded output_json__has_key:final_url"},
-            {"type": "new_crawl", "url": "{{output_json.final_url}}", "max_depth": 0, "only_new": True},
+            {"type": "search", "query": f"archiveresult__{result.plugin}__noresults__output_json__has_key:final_url"},
+            {"type": "new_crawl", "url": "{{output_json." + result.plugin + ".final_url}}", "max_depth": 0, "only_new": True},
         ],
     )
-    # A different successful hook and a result without the field must not fire.
-    source.archiveresult_set.filter(status="noresults").update(status="succeeded", output_json={"final_url": url})
-    source.archiveresult_set.filter(pk=result.pk).update(status="succeeded")
+    # Only the completed Snapshot can start a crawl, even if another
+    # plugin has already reported a different URL under the same key.
+    source.archiveresult_set.filter(status="succeeded").update(output_json={"final_url": source.url})
+    source.archiveresult_set.filter(pk=result.pk).update(status="noresults", output_json={"final_url": url})
     assert not Snapshot.objects.filter(url=url).exists()
-    source.archiveresult_set.filter(pk=result.pk).update(status="started")
-    source.archiveresult_set.filter(pk=result.pk).update(status="succeeded", output_json={"status": 200, "final_url": url})
+    preview = post(editor, "preview/", {"id": hook["id"]}).json()["objects"]
+    assert [row["id"] for row in preview] == [str(source.pk)]
+    assert preview[0]["actions"][0]["url"] == url
+    source.status = "started"
+    source.save(update_fields=["status"])
+    assert source.seal()
     seed = Snapshot.objects.get(url=url)
     assert seed.crawl.max_depth == 0 and seed.crawl.config["ONLY_NEW"] is True
     assert seed.crawl.persona_id == source.crawl.persona_id
     assert seed.crawl.created_by_id == source.crawl.created_by_id
-    preview = post(editor, "preview/", {"id": hook["id"]}).json()["objects"]
-    assert [row["id"] for row in preview] == [str(result.pk)]
-    assert preview[0]["actions"][0]["url"] == url
+    # ONLY_NEW checks URL existence even after a failed capture.
+    ArchiveResult.objects.create(snapshot=seed, plugin=result.plugin, hook_name=result.hook_name, status="failed")
+    assert seed.seal()
     assert wait_for_run(editor, start_run(editor, hook))["matched"] == 1
     assert Snapshot.objects.count() == count + 1 and Crawl.objects.count() == 2
 
@@ -647,7 +654,7 @@ def test_before_capture_result_search(editor, captures):
         signal="BEFORE_CAPTURE",
         enabled=True,
         actions=[
-            {"type": "search", "query": f"plugin:{result.plugin} status:succeeded end_ts__past_days:90"},
+            {"type": "search", "query": f"status:sealed archiveresult__{result.plugin}__succeeded__end_ts__past_days:90"},
             {"type": "disable_plugins", "disable_plugins": [result.plugin]},
         ],
     )

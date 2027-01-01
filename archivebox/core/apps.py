@@ -34,7 +34,6 @@ class CoreConfig(AppConfig):
             events={
                 key: EVENTS[key]
                 for key in (
-                    "BEFORE_QUEUE",
                     "BEFORE_CAPTURE",
                     "CAPTURE_COMPLETED",
                     "TAGGED",

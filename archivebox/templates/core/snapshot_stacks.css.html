@@ -289,6 +289,12 @@ html.archivebox-windows-app .stack-browser [data-plugin-name="readability"] .thu
     min-height: 130px;
     max-height: 130px!important;
 }
+/* On small screens the closed stack is shorter than an expanded card.
+   Let the preview shrink below the header so its contents stay in view. */
+.stack-browser .stack-cover .thumb-card .thumbnail-wrapper {
+    min-height: 0;
+    flex: 1 1 0;
+}
 .stack-browser .thumb-card .thumbnail-wrapper.other-files-preview > .loose-items {
     /* Cards are previews; the folder action opens the complete file listing. */
     flex: 1 1 0;
