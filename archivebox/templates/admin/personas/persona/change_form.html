@@ -23,6 +23,31 @@
         }
     }
 
+    .admin-toolbar-title .persona-fire {
+        anchor-name: --persona-fire; flex: none; cursor: pointer; padding: 3px; font-size: 17px;
+        background: transparent; border: 0; border-radius: 6px;
+    }
+    .persona-fire:is(:hover,:focus-visible) { background: light-dark(#fff1e5, #48282e); }
+    #persona-burned {
+        position: fixed; margin: 0; inset: auto;
+        position-anchor: --persona-fire; top: calc(anchor(bottom) + 6px); left: clamp(12px, anchor(left) - 12px, 100vw - 356px);
+        box-sizing: border-box; width: min(344px, 100vw - 24px); padding: 14px 16px;
+        border: 1px solid light-dark(#f6c3a7, #764337); border-radius: 10px;
+        background: light-dark(#fffbf7, #372723); color: light-dark(#5b3329, #ffdfcd);
+        box-shadow: 0 6px 24px #20293720; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
+    }
+    /* Browsers without interestfor still need hover and keyboard access.
+       The native popover button handles taps and dismissal. */
+    @supports not selector(:interest-source) {
+        .persona-fire:is(:hover, :focus-visible) + #persona-burned { display: block; }
+    }
+    @supports not (anchor-name: --persona-fire) {
+        #persona-burned { top: 64px; left: 12px; }
+    }
+    #persona-burned strong { display: block; margin-bottom: 5px; color: light-dark(#a3310b, #ffab85); }
+    #persona-burned span { display: block; margin-top: 8px; }
+    #persona-burned time { white-space: nowrap; }
+
     .abx-persona-path-list,
     .abx-persona-artifacts {
         display: grid;
@@ -98,6 +123,20 @@
     }
 
 </style>
+{% endblock %}
+
+{% block toolbar_heading %}
+    {{ block.super }}
+    {% if original.burned_at and has_change_permission %}
+        <button type="button" class="persona-fire" aria-label="Persona burned" aria-describedby="persona-burned"
+                interestfor="persona-burned" popovertarget="persona-burned">🔥</button>
+        <div id="persona-burned" role="tooltip" popover="auto">
+            <strong>Persona marked as burned</strong>
+            Logged-in captures became accessible to non-staff users on <time datetime="{{ original.burned_at|date:'c' }}">{{ original.burned_at|date:'Y-m-d H:i:s' }}</time>.
+            <span>Change the passwords for accounts used by “{{ original.name }}”{% if burned_domains %} on {{ burned_domains|join:", " }}{% if burned_remaining %} and {{ burned_remaining }} other{{ burned_remaining|pluralize }}{% endif %}{% endif %}.</span>
+            <span>Use “Log out from all devices” or “Invalidate all other sessions” where available.</span>
+        </div>
+    {% endif %}
 {% endblock %}
 
 {% block form_top %}

@@ -247,7 +247,8 @@ def test_defaults_upgrade_populated_collection(initialized_archive):
         apps = executor.loader.project_state(targets).apps
         OldFolder = apps.get_model("core", "Folder")
         OldFolder.objects.all().delete()
-        Persona.objects.filter(name="Anonymous").delete()
+        # Deletion reads the entire Persona, including fields that did not exist at 0004.
+        apps.get_model("personas", "Persona").objects.filter(name="Anonymous").delete()
         assert not Rule.objects.exists()
         saved = OldFolder.objects.create(name="Sizes", position=8)
         crawl = apps.get_model("crawls", "Crawl").objects.create(urls="https://news.ycombinator.com/")
@@ -264,7 +265,9 @@ def test_defaults_upgrade_populated_collection(initialized_archive):
         assert require(Folder.objects.get(name="⭐️ Favorites").rules)["value"] == "⭐"
         assert set(Rule.objects.values_list("name", "enabled")) == expected_rules
         assert Tag.objects.get(name="depth=1")
-        assert require(Persona.objects.get(name="Anonymous").config)["URL_DENYLIST"].startswith("preset:login\n")
+        anonymous = Persona.objects.get(name="Anonymous")
+        assert anonymous.burned_at is None
+        assert require(anonymous.config)["URL_DENYLIST"].startswith("preset:login\n")
 
 
 @pytest.mark.django_db(transaction=True)

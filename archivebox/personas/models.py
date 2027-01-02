@@ -87,6 +87,7 @@ class Persona(ModelWithConfig):
     id = CompactUUIDField(primary_key=True, default=uuid7, editable=False, unique=True)
     name = models.CharField(max_length=64, unique=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    burned_at = models.DateTimeField(null=True, editable=False)
     created_by_id: int
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, default=get_or_create_system_user_pk)
     permissions = models.GeneratedField(
@@ -137,6 +138,10 @@ class Persona(ModelWithConfig):
         return {**config, "URL_DENYLIST": default_url_exclusions()}
 
     def save(self, *args, **kwargs):
+        # Only the first non-staff grant writes this timestamp. Defer it on
+        # edits so a stale form cannot overwrite a concurrent share with NULL.
+        if not self._state.adding:
+            vars(self).pop("burned_at", None)
         # Adopt the spelling on disk, never rename a Chrome profile just to fix case.
         vars(self).pop("_persona_path", None)
         canonical_name = self.validate_name(self.name)

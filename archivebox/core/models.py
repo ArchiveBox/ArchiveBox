@@ -280,10 +280,15 @@ class Folder(SmartFolderMixin, models.Model):
     def move_snapshots(cls, queryset, destination_id, *, notify=True):
         from archivebox.core.signals import snapshot_folders_changed
         from archivebox.core.smart_folders import RuleQuery
+        from archivebox.personas.sharing import mark_shared_personas, shared_folder
 
         if source := getattr(queryset.query, "_folder_selection", None):
             queryset = queryset.filter(RuleQuery(freeze_limits=True).folder(source))
+
         destination_id = cls.destination(destination_id)
+        # Internal moves into Items intentionally suppress webhooks, but can
+        # still expose captures. Check inherited grants once for the move.
+        shared = destination_id and shared_folder(cls.objects.get(pk=destination_id))
         # Correlate membership so the outer keyset walk uses the existing PK
         # index, rather than sorting the entire source folder again per page.
         membership = queryset.exclude(folder_id=destination_id).filter(pk=models.OuterRef("pk"))
@@ -295,7 +300,10 @@ class Folder(SmartFolderMixin, models.Model):
             if not rows:
                 break
             last = rows[-1][0]
-            count += Snapshot.objects.filter(pk__in=[pk for pk, _ in rows]).update(folder_id=destination_id, modified_at=timezone.now())
+            batch = Snapshot.objects.filter(pk__in=[pk for pk, _ in rows])
+            count += batch.update(folder_id=destination_id, modified_at=timezone.now())
+            if shared:
+                mark_shared_personas(batch)
             if notify:
                 snapshot_folders_changed.send(
                     sender=Snapshot,
@@ -649,7 +657,16 @@ class SnapshotQuerySet(PagedQuerySet):
                     if obj.ensure_permissions_config() and "config" not in fields:
                         fields = [*fields, "config"]
         with track_membership(lambda: [obj.pk for obj in objs]):
-            return super().bulk_update(objs, fields, *args, **kwargs)
+            updated = super().bulk_update(objs, fields, *args, **kwargs)
+        # Use the final visibility after LAN safeguards. A crawl or bulk
+        # share bypasses both the share sheet's single-row write and save().
+        if "config" in fields and updated:
+            from archivebox.personas.sharing import mark_shared_personas
+
+            published = [obj.pk for obj in objs if obj.config.get("PERMISSIONS") in {"public", "unlisted"}]
+            if published:
+                mark_shared_personas(Snapshot.objects.filter(pk__in=published, permissions__in=["public", "unlisted"]))
+        return updated
 
     def request_delete(self, *, bulk=False, marker_text=None) -> int:
         from archivebox.storage.cleanup import deletion_marker, write_deletion_marker
