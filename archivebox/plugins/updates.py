@@ -213,6 +213,12 @@ def run_jobs(snapshots, flags=None, *, batch_size=500, command=None, wait_for_tu
             if plugin not in enabled:
                 continue
             if (flags is None and job.get("scheduled")) or (flags and flag in flags):
-                run(flag, plugin, job)
+                try:
+                    run(flag, plugin, job)
+                except (ConnectionError, TimeoutError) as error:
+                    # Membership checks contact the backend before processing
+                    # a snapshot. Report that failure and let other jobs run.
+                    failed += 1
+                    logging.error("%s failed for %s: %s", flag, plugin, error)
     print(f"Completed update jobs: {completed}\nFailed update jobs: {failed}")
     return failed

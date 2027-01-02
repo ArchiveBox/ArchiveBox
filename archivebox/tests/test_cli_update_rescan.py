@@ -182,7 +182,7 @@ def test_update_imports_orphaned_snapshots(tmp_path, initialized_archive):
         ),
     )
 
-    # Filesystem-only discovery is explicit; default update stays lazy.
+    # Import directories that have no database row.
     update_process = run_archivebox_cmd(
         ["update", "--rescan", "--migrate-only"],
         env=env,
@@ -264,7 +264,9 @@ def test_update_migrates_every_declared_filesystem_version(tmp_path, initialized
         migrated_dir = snapshot.output_dir.resolve()
         migrated_tree = filesystem_manifest(migrated_dir)
         assert snapshot.status == Snapshot.StatusChoices.QUEUED
-        assert snapshot.retry_at is not None
+        # Layout-only migration must preserve the original null deadline.
+        # Making this queued row due would launch a capture on a live server.
+        assert snapshot.retry_at is None
         result.refresh_from_db()
         # Migration projects filesystem facts without changing result lifecycle.
         assert "singlefile.html" in result.output_files
@@ -281,7 +283,7 @@ def test_update_migrates_every_declared_filesystem_version(tmp_path, initialized
     with use_archivebox_db(tmp_path):
         snapshot.refresh_from_db()
         assert snapshot.fs_version == Snapshot.filesystem.current
-        assert snapshot.retry_at is not None
+        assert snapshot.retry_at is None
         assert filesystem_manifest(snapshot.output_dir.resolve()) == migrated_tree
 
 
@@ -386,7 +388,8 @@ def test_update_schedule_backfills_missing_search_index_without_reopening_snapsh
     with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
         assert db.execute("SELECT snapshot_id FROM search_index WHERE search_index MATCH 'scheduled'").fetchall() == [(snapshot.pk.hex,)]
     assert not snapshot.archiveresult_set.exists()
-    assert stale_snapshot.retry_at is not None
+    assert stale_snapshot.retry_at is None
+    assert stale_snapshot.fs_version == Snapshot.filesystem.current
     assert not ArchiveResult.objects.filter(snapshot=stale_snapshot, plugin="search_backend_sqlite").exists()
     assert schedule.modified_at >= first_modified_at
 

@@ -1001,10 +1001,10 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
     @staticmethod
     def iter_url_lines(urls: str) -> Iterator[tuple[str, str]]:
-        # Lazy: callers such as output_dir only need the first URL, and
-        # parsing every JSONL line of a multi-thousand-URL crawl dominated
-        # each screencast frame request.
-        for raw_line in (urls or "").splitlines():
+        # Keep splitlines() boundaries without allocating every line. Each
+        # snapshot migration needs just the first URL for its crawl path.
+        for match in re.finditer(r"[^\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+", urls or ""):
+            raw_line = match.group()
             stripped = raw_line.strip()
             if not stripped:
                 continue

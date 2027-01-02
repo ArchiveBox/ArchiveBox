@@ -204,13 +204,12 @@ def migration_notice(*, read_only=False, admin=False, defer_layout=False):
     for layout in (newest, oldest):
         if layout and not Snapshot.filesystem.supports(layout):
             return notice(schema, "Upgrade this server to support the recorded snapshot layout.")
-    # Older layouts normally upgrade lazily. Keep the optional offline bulk
-    # command in CLI status. Only actionable problems need an admin prompt.
-    command = "archivebox update --migrate-only --rescan --storage " + ("migrate" if remote else "backfill")
+    # The DB version only identifies known snapshots. Discovery and
+    # remote moves require separate explicit requests from the operator.
     return notice(
         schema,
-        "" if admin else "Stop servers and runners, run this, then restart.",
-        "" if admin else command,
+        "" if admin else "Upgrade stored snapshots with",
+        "" if admin else "archivebox update",
         pending=any(v and v != target for v in (oldest, newest)),
         schema=revision,
     )

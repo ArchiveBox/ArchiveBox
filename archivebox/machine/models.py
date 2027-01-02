@@ -761,7 +761,8 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
         elif "archivebox server" in argv_str:
             return cls.TypeChoices.SERVER
         elif "archivebox update" in argv_str:
-            return cls.TypeChoices.UPDATE
+            # Never publish a foreground claim, even briefly, for an online migration.
+            return cls.TypeChoices.CLI
         elif "archivebox add" in argv_str:
             if "--bg" in sys.argv:
                 return cls.TypeChoices.CLI

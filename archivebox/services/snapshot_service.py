@@ -222,6 +222,7 @@ def _crawl_limit_stop_reason(crawl) -> str:
 
 
 def run_snapshot_maintenance(snapshot_id: str, *, output_dir: Path | None = None) -> bool:
+    from archivebox.core.filesystem import migrate_snapshot
     from archivebox.core.models import Snapshot
     from archivebox.config.constants import CONSTANTS
 
@@ -229,18 +230,13 @@ def run_snapshot_maintenance(snapshot_id: str, *, output_dir: Path | None = None
     if snapshot is None:
         return False
 
-    # A legacy bookmark can have a sealed parent without a capture. Keep
-    # metadata migration independent of whether it is eligible for download.
-    if snapshot.fs_migration_needed and snapshot.crawl.status == snapshot.crawl.StatusChoices.SEALED:
-        snapshot.pause_if_unattempted()
+    migrating = snapshot.fs_migration_needed
+    if migrating and not migrate_snapshot(snapshot):
+        return False
     current_retry_at = snapshot.retry_at
     sealed = snapshot.status == Snapshot.StatusChoices.SEALED
     if sealed:
-        snapshot.finalize_completed_upload_results()
-    migrating = snapshot.fs_migration_needed
-    if migrating:
-        snapshot.migrate_filesystem_to_current_version()
-    if sealed:
+        snapshot.archiveresult_set.finalize_completed_upload_results()
         # Both the foreground runner and worker_maintenance can settle a
         # sealed snapshot. Recheck the claim after filesystem work so an
         # intervening pause or new request wins. Older releases left explicit
@@ -258,22 +254,19 @@ def run_snapshot_maintenance(snapshot_id: str, *, output_dir: Path | None = None
         next_retry_at = timezone.now()
     else:
         next_retry_at = None
+    # Clearing retry_at makes a sealed row eligible for upload. Finish the
+    # index first so a writer failure leaves the lease available for retry.
+    # Release remote-only rows for a peer with files, without creating a
+    # placeholder index that makes this machine look like it has a copy.
+    if not migrating or (
+        not snapshot.fs_migration_needed and not ((output_dir or snapshot.output_dir) / CONSTANTS.JSONL_INDEX_FILENAME).is_file()
+    ):
+        snapshot.write_index_jsonl(output_dir=output_dir)
     updated = snapshot.safe_update(
         {"retry_at": next_retry_at},
-        extra_filter={
-            "status": snapshot.status,
-            "retry_at": current_retry_at,
-        },
+        extra_filter={"status": snapshot.status, "retry_at": current_retry_at},
     )
-    # Release the maintenance claim even when the files are remote. Writing a new index
-    # there would make an absent capture look like a complete local archive.
-    if not updated or snapshot.fs_migration_needed:
-        return False
-    # The migration already carried the original manifest forward. Only
-    # ordinary maintenance or an unindexed tree needs a new projection.
-    if not migrating or not ((output_dir or snapshot.output_dir) / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
-        snapshot.write_index_jsonl(output_dir=output_dir)
-    return True
+    return updated and not snapshot.fs_migration_needed
 
 
 @dataclass(kw_only=True)

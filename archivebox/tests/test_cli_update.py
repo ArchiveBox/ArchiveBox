@@ -48,7 +48,7 @@ def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive,
         run_archivebox_cmd(["folder", "move-snapshots", str(selected_id), "--destination-id", folder_id], env=env, check=True)
     args = ["update", "--folder-id", folder_id]
     migrated = run_archivebox_cmd([*args, "--migrate-only"], env=env, check=True)
-    assert "Found 1 matching snapshots" in migrated.stdout
+    assert "Checked 1 snapshot." in migrated.stdout
     search_env = {**env, "PLUGINS": "search_backend_sqlite", "SEARCH_BACKEND_ENGINE": "sqlite"}
     index_args = [*args, "--index-only"] if command == "update" else [command, "--reindex", "--folder-id", folder_id]
     result = run_archivebox_cmd(index_args, env=search_env, check=True)
@@ -58,8 +58,8 @@ def test_update_folder_filter_scopes_maintenance_and_search(initialized_archive,
             (str(selected_id),),
         ]
     run_archivebox_cmd([*args, "--rescan"], env=env, check=True)
-    restarted = run_archivebox_cmd(args, env=env, check=True)
-    assert "Found 1 matching snapshots" in restarted.stdout
+    updated = run_archivebox_cmd(args, env=env, check=True)
+    assert "Checked 1 snapshot." in updated.stdout
     with use_archivebox_db(initialized_archive):
         assert Snapshot.objects.get(pk=selected_id).status == "sealed"
         assert Snapshot.objects.get(pk=excluded_id).modified_at == excluded_modified_at
@@ -389,9 +389,8 @@ def test_update_runs_successfully_on_empty_archive(initialized_archive):
     output = result.stdout + result.stderr
 
     assert result.returncode == 0, output
-    assert "Filesystem migrations remain lazy" in output
-    assert "Phase 1" not in output
-    assert "Phase 2" not in output
+    assert "Checked 0 snapshots." in output
+    assert "Migrated" in output and "process environments" in output
 
     with use_archivebox_db(initialized_archive):
         assert Snapshot.objects.count() == 0
@@ -408,7 +407,6 @@ def test_update_reconciles_existing_snapshots(initialized_archive):
     )
     run_queued_crawls(initialized_archive, env)
 
-    # Run update - should reconcile and queue
     result = run_archivebox_cmd(
         ["update"],
         env=env,
@@ -417,45 +415,28 @@ def test_update_reconciles_existing_snapshots(initialized_archive):
 
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
-    assert "Filesystem migrations remain lazy" in output
+    assert "Checked 0 snapshots." in output
     assert "Updated DB rows:" not in output
 
     with use_archivebox_db(initialized_archive):
         assert Snapshot.objects.filter(url="https://example.com", status="sealed").count() == 1
 
 
-def test_update_specific_snapshot_by_filter(initialized_archive):
-    """Test updating specific snapshot using filter."""
+def test_filtered_update_preserves_capture_state(initialized_archive):
+    urls = ["https://archivebox.io/", "https://github.com/ArchiveBox/ArchiveBox"]
     env = cli_env(disable_extractors=True)
-
-    # Add multiple snapshots
-    run_archivebox_cmd(
-        ["add", "--index-only", "--depth=0", "https://example.com"],
-        env=env,
-        timeout=90,
-    )
-    run_archivebox_cmd(
-        ["add", "--index-only", "--depth=0", "https://example.org"],
-        env=env,
-        timeout=90,
-    )
+    run_archivebox_cmd(["add", "--index-only", *urls], cwd=initialized_archive, env=env, check=True)
     run_queued_crawls(initialized_archive, env)
 
-    # Update with filter pattern (uses filter_patterns argument)
-    result = run_archivebox_cmd(
-        ["update", "--filter-type=substring", "example.com"],
-        env=env,
-        timeout=120,
-    )
+    def captures():
+        with use_archivebox_db(initialized_archive):
+            return list(Snapshot.objects.order_by("url").values_list("url", "status", "retry_at", "modified_at", "downloaded_at"))
 
-    output = result.stdout + result.stderr
-    assert result.returncode == 0, output
-    assert "Processing filtered snapshots from database" in output
-    assert "Found 1 matching snapshots" in output
-
-    with use_archivebox_db(initialized_archive):
-        assert Snapshot.objects.filter(url="https://example.com", status="sealed").count() == 1
-        assert Snapshot.objects.filter(url="https://example.org", status="sealed").count() == 1
+    before = captures()
+    assert [(url, status) for url, status, *_ in before] == [(url, "sealed") for url in urls]
+    result = run_archivebox_cmd(["update", "--filter-type=exact", urls[0]], cwd=initialized_archive, env=env, check=True)
+    assert "Checked 1 snapshot." in result.stdout
+    assert captures() == before
 
 
 def test_update_preserves_snapshot_count(initialized_archive):
@@ -476,7 +457,6 @@ def test_update_preserves_snapshot_count(initialized_archive):
 
     assert count_before == 1
 
-    # Run update (should reconcile + queue, not create new snapshots)
     run_archivebox_cmd(
         ["update"],
         env=env,

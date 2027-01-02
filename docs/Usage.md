@@ -89,7 +89,7 @@ If you're using Docker, also make sure to read the Configuration section on the 
 > You can run ArchiveBox commands from anywhere (without having to `cd` into a data directory first):  
 > `/usr/bin/env --chdir=/path/to/archivebox/data archivebox update`
 
-After [upgrading](https://github.com/ArchiveBox/ArchiveBox/wiki/Upgrading), stop the server and runners before running `archivebox update --migrate-only` to migrate snapshot files. Use `--limit` to process a smaller selection.
+After [upgrading](https://github.com/ArchiveBox/ArchiveBox/wiki/Upgrading), run `archivebox update` while the server is running. It upgrades saved snapshots and defers busy crawls and uploads. Use a query or `--limit` to narrow the selection. To capture a URL again, run `archivebox add --overwrite URL`.
 
 ![Migrating a selection of 500 snapshots with archivebox update --migrate-only](screenshots/upgrading/update-migrate-only.gif)
 
