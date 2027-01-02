@@ -208,18 +208,6 @@ while IFS= read -r enabled_config; do
     [[ -z "$enabled_config" ]] || PLUGIN_ENABLED_CONFIG+=("$enabled_config")
 done <<<"$enabled_config_lines"
 
-# Only the disposable CI collection should inherit the plugin test settings.
-# Keep per-job environment restrictions (especially paid services) authoritative.
-if [[ "${CI:-}" == true && "$SCOPED_GALLERY_OPT_INS" == 1 ]]; then
-    capture_env="$(uv run --no-sync --project "$REPO_DIR" python -c 'from abx_plugins import get_plugins_dir; print(get_plugins_dir().parent / "ci.env")')"
-    if [[ -f "$capture_env" ]]; then
-        while IFS= read -r setting; do
-            key="${setting%%=*}"
-            if [[ -z "${!key+x}" ]]; then PLUGIN_ENABLED_CONFIG+=("$setting"); fi
-        done < "$capture_env"
-    fi
-fi
-
 echo "[*] Initializing the ArchiveBox collection at $DATA_DIR"
 (
     cd "$DATA_DIR"
