@@ -100,7 +100,10 @@ def test_version_terminal_keeps_plugin_paths_visible_without_probe_errors(tmp_pa
         assert "ABXPKG_LIB_DIR" in text or "not installed" in text
         assert "required: input_path" not in text
         assert "WARNING" not in text
-        assert all(" " * 40 not in line.rstrip() for line in text.splitlines())
+        # A color reset after the last column hides its trailing padding from rstrip.
+        # Check the same visible gaps in plain and color terminals.
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", text)
+        assert all(" " * 40 not in line.rstrip() for line in plain.splitlines())
         if width == 80:
             assert "· opendataloader" in text
             assert "· singlefile" in text
