@@ -1463,7 +1463,9 @@ def serve_static_with_byterange_support(
                     # before waiting for a download permit.
                     _release_snapshot_connection()
                     storage.restore(
-                        fullpath.relative_to(storage.location).as_posix(), recorded=False, authorize=_authorize_shared_file(request)
+                        fullpath.relative_to(storage.location).as_posix(),
+                        recorded=False,
+                        authorize=_authorize_shared_file(request),
                     )
                     # Pin the actual materialized inode under the same containment
                     # checks as a local request, including aliases and symlinks.
