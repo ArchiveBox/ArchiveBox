@@ -257,6 +257,8 @@ document.addEventListener('click', event => {
 
 window.archiveboxRefreshExportLinks = (doc, searchParams, updateSearch) => {
   document.querySelectorAll('a[data-export-format]').forEach(link => {
+    // A Share dialog keeps its own record even as search streams new rows.
+    if (link.closest('.share-link')) return;
     const menu = link.closest('.folder-menu');
     const format = 'a[data-export-format="' + link.dataset.exportFormat + '"]';
     const nextLink = menu

@@ -336,6 +336,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
 
     def sharing_controls(self, request, record, **result):
         from archivebox.core.templatetags.core_tags import folder_display_name
+        from archivebox.exports.templatetags.export_tags import snapshot_export_menu
 
         context = self.sharing_context(request, record)
         folder = record if isinstance(record, Folder) else None
@@ -349,6 +350,9 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         icon, label, _, _ = PERMISSIONS_META[result["permissions"]]
         result.update(icon=icon, label=label)
         result["url"] = self.share_url(request, record, record.permissions)
+        if result["url"]:
+            key = "folder" if folder else "crawl_id" if context.get("crawl") else "id__exact"
+            result["exports"] = snapshot_export_menu(request, {key: record.pk})
         if folder:
             result["folder"] = {
                 "name": folder_display_name(folder.name)[1] or folder.name,
