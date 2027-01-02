@@ -152,7 +152,7 @@ def active_upload(key, *, all_machines=False):
 
 
 @contextmanager
-def upload_claim(capture, *, all_machines=False):
+def upload_claim(capture, *, all_machines=False, migrating=False):
     from archivebox.misc.db import notify_storage_upload, sqlite_immediate_transaction_mode
     from django.db import transaction
     from django.db.models.functions import Now
@@ -173,7 +173,14 @@ def upload_claim(capture, *, all_machines=False):
     # Only the local uploader owns these checkpoints. Explicit moves and
     # removal of shared files must instead exclude writers on every peer.
     owners = Process.objects.uploads(key, all_machines=all_machines)
-    eligible = capture.settled_capture()
+    # Layout moves also cover paused and queued rows under a crawl claim.
+    # Check the selected revision under the same short lock as uploaders.
+    if migrating:
+        eligible = type(capture).objects.filter(
+            pk=pk, crawl_id=capture.crawl_id, fs_version=capture.fs_version, status=capture.status, retry_at=capture.retry_at
+        )
+    else:
+        eligible = capture.settled_capture()
     with sqlite_immediate_transaction_mode("default"), transaction.atomic():
         if not eligible.select_for_update(no_key=True).exists():
             raise UploadBusy(key)
@@ -190,7 +197,12 @@ def upload_claim(capture, *, all_machines=False):
             if lost.is_set():
                 raise RuntimeError(f"Lost upload claim for {key}")
     finally:
-        owner.update(env=previous, retry_at=retry_at)
+        # A long move can outlive the original crawl deadline. Preserve
+        # the heartbeat's renewal until the enclosing crawl claim exits.
+        if "CRAWL_ID" in previous:
+            owner.update(env=previous)
+        else:
+            owner.update(env=previous, retry_at=retry_at)
         notify_storage_upload(pk)
 
 
