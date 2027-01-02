@@ -3537,7 +3537,7 @@ class Snapshot(
                     front_index = 0
                     pile_column = len(output)
                     top_html = format_html(
-                        '<a href="{}" class="exists-{} files-icon-pile-top files-icon-pile-cover files-icon-plugin--{}" aria-label="{}" data-tooltip="{}" style="--files-icon-front-index:{}">{}</a>',
+                        '<a href="{}" class="exists-{} files-icon-pile-top files-icon-pile-cover files-icon-plugin--{}" aria-expanded="false" aria-label="{}" data-tooltip="{}" style="--files-icon-front-index:{}">{}</a>',
                         top["href"],
                         str(top["existing"]),
                         top["plugin"],

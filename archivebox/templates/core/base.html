@@ -4,7 +4,7 @@
 <html {% ui_theme %} lang="en">
     <head>
         {% block search_stream_head %}{% endblock %}
-        <title>Archived Sites</title>
+        <title>{% block title %}Archived Sites{% endblock %}</title>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <link rel="icon" href="{% static 'favicon.ico' %}">

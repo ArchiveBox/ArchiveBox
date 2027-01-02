@@ -23,11 +23,16 @@ function initializeOutputStacks() {
             .reduce((total, link) => total + (Number.parseInt(link.dataset.outputSize, 10) || 0), 0);
         return sum + cardSize + looseSize;
     }, 0);
-    const updateGroupSize = group => {
-        const size = buttons.get(group.id)?.querySelector('.stack-size');
-        if (!size) return;
+    // Discovery changes both the size and count. Keep the spoken label in the same order as the heading.
+    const updateGroupHeading = group => {
+        const button = buttons.get(group.id);
+        const size = button.querySelector('.stack-size');
         size.textContent = formatStackSize(groupSize(group));
         size.hidden = !size.textContent;
+        const count = group.cards.length;
+        button.querySelector('.stack-count').textContent = String(count);
+        const parts = [group.label, size.textContent, count === 1 ? '1 output' : count + ' outputs'];
+        button.setAttribute('aria-label', parts.filter(Boolean).join(', '));
     };
     const el = (tag, className, text) => {
         const node = document.createElement(tag);
@@ -46,6 +51,7 @@ function initializeOutputStacks() {
     close.title = 'Collapse stack';
     close.setAttribute('aria-label', 'Collapse stack');
     close.type = 'button';
+    close.setAttribute('aria-controls', tray.id);
     const trayCards = el('div', 'stack-tray-cards');
     tray.append(trayCards);
     const parked = el('div', 'stack-parked');
@@ -125,9 +131,7 @@ function initializeOutputStacks() {
             }
             for (const updated of updatedGroups) {
                 const button = buttons.get(updated.id);
-                button.querySelector('.stack-count').textContent = String(updated.cards.length);
-                button.setAttribute('aria-label', `${updated.label}, ${updated.cards.length} outputs`);
-                updateGroupSize(updated);
+                updateGroupHeading(updated);
                 if (updated !== group) renderStackPile(updated, button.querySelector('.stack-pile'));
             }
             status.textContent = '';
@@ -219,17 +223,14 @@ function initializeOutputStacks() {
         button.type = 'button';
         button.setAttribute('aria-expanded', 'false');
         button.setAttribute('aria-controls', tray.id);
-        button.setAttribute('aria-label', `${group.label}, ${group.cards.length} outputs`);
         const heading = el('span', 'stack-heading');
         const headingLabel = el('span', 'stack-heading-label');
         headingLabel.append(el('strong', '', group.label));
-        const size = el('span', 'stack-size', formatStackSize(groupSize(group)));
-        size.hidden = !size.textContent;
-        headingLabel.append(size);
+        headingLabel.append(el('span', 'stack-size'));
         const headingRight = el('span', 'stack-heading-right');
         const chevron = el('span', 'stack-chevron');
         chevron.setAttribute('aria-hidden', 'true');
-        headingRight.append(el('span', 'stack-count', String(group.cards.length)), chevron);
+        headingRight.append(el('span', 'stack-count'), chevron);
         heading.append(headingLabel, headingRight);
         const pile = el('span', 'stack-pile');
         pile.setAttribute('aria-hidden', 'true');
@@ -244,6 +245,7 @@ function initializeOutputStacks() {
             }
         });
         buttons.set(group.id, button);
+        updateGroupHeading(group);
         const slot = el('div', 'stack-slot');
         slot.append(button);
         shelf.append(slot);

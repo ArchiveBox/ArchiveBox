@@ -1,6 +1,5 @@
 """Native browser keeps discovered Chrome output in its Metadata stack."""
 
-import re
 from archivebox.tests.conftest import set_machine_config
 from urllib.parse import urlsplit
 import pytest
@@ -47,8 +46,15 @@ def test_chrome_discovery_metadata(snapshot, live_server, browser_runtime, tmp_p
                 page.goto(url)
             assert discovery.value.status == 200
             expect(page.locator(".thumb-card[data-discover-files] .discovery-status")).to_have_text("")
+
         # Installed plugins can add derived Metadata cards alongside discovered files.
-        metadata = page.get_by_role("button", name=re.compile(r"^Metadata, [1-9]\d* outputs$"))
+        def stack_name(group, label, count):
+            size = page.locator(f".output-stack-{group} .stack-size").text_content()
+            return ", ".join(filter(None, [label, size, "1 output" if count == 1 else f"{count} outputs"]))
+
+        count = int(page.locator(".output-stack-metadata .stack-count").inner_text())
+        assert count > 0
+        metadata = page.get_by_role("button", name=stack_name("metadata", "Metadata", count), exact=True)
         expect(metadata).to_be_visible()
         tray = page.locator(".stack-tray")
         chrome_selector = '.thumb-card[data-plugin-name="chrome" i]'
@@ -56,12 +62,12 @@ def test_chrome_discovery_metadata(snapshot, live_server, browser_runtime, tmp_p
             # Files added after sealing stay discoverable when Files is opened.
             (snapshot.output_dir / "later-note.txt").write_text("A later local note")
             with page.expect_response(lambda response: "discover_outputs=1" in response.url) as discovery:
-                page.get_by_role("button", name="Other files, 1 outputs", exact=True).click()
+                page.get_by_role("button", name=stack_name("other", "Other files", 1), exact=True).click()
             assert discovery.value.status == 200
             expect(page.locator("#stack-tray .loose-items").get_by_text("later-note.txt", exact=False)).to_be_visible()
             page.screenshot(path=str(tmp_path / "discovered-files.png"))
         else:
-            page.get_by_role("button", name="Other files, 1 outputs", exact=True).click()
+            page.get_by_role("button", name=stack_name("other", "Other files", 1), exact=True).click()
         expect(tray).to_be_visible()
         expect(tray.locator(chrome_selector)).to_have_count(0)
 
@@ -70,7 +76,7 @@ def test_chrome_discovery_metadata(snapshot, live_server, browser_runtime, tmp_p
         expect(chrome).to_have_count(1)
         expect(chrome).to_be_visible()
         cards = tray.locator('.thumb-card[data-output-group="metadata"]')
-        expect(metadata).to_have_accessible_name(f"Metadata, {cards.count()} outputs")
+        expect(metadata).to_have_accessible_name(stack_name("metadata", "Metadata", cards.count()))
 
         if deferred:
             # An explicit shared hash for an undeclared file still performs

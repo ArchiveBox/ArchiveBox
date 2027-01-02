@@ -1517,13 +1517,14 @@ def _viewer_styles(context, plugin=None):
     return stylesheet
 
 
-def card_document(fragment, context):
+def card_document(fragment, context, *, plugin):
     """Use the same isolated viewport for fragment cards in both transports."""
     if str(fragment).lstrip().lower().startswith("<!doctype html"):
         return str(fragment)
 
     return (
-        '<!doctype html><html><head><meta charset="utf-8"><style>'
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f"<title>{escape(display_plugin_name(plugin))} card</title><style>"
         "html,body{margin:0;width:100%;height:100%;overflow:hidden}"
         "body>iframe{display:block;width:100%;height:100%;border:0}"
         f"</style>{CARD_OVERFLOW_STYLE}{_viewer_styles(context)}</head><body>"
@@ -1647,31 +1648,40 @@ def manifest_file_count(captures, plugin: str, exclude_parts: str = "", exclude_
 
 
 class PassiveCardFrames(HTMLParser):
-    """Select the thumbnail representation only for already scriptless frames."""
+    """Name embedded previews and use thumbnails only for already scriptless frames."""
 
-    def __init__(self, document: str, output_url: str):
+    def __init__(self, document: str, output_url: str | None, name: str):
         super().__init__()
         self.output_url = output_url
+        self.name = name
         self.offsets = [0, *(match.end() for match in re.finditer("\n", document))]
         self.edits = []
 
     def handle_starttag(self, tag, attrs):
+        if tag != "iframe":
+            return
         values = dict(attrs)
+        line, column = self.getpos()
+        start = self.offsets[line - 1] + column
         if (
-            tag != "iframe"
+            not self.output_url
             or values.get("src") != self.output_url
             or "sandbox" not in values
             or "allow-scripts" in (values["sandbox"] or "").lower().split()
         ):
+            # Leave srcdoc and script attributes byte-for-byte intact on interactive viewers.
+            if "title" not in values:
+                at = start + len("<iframe")
+                self.edits.append((at, at, f' title="{escape(self.name)} preview"'))
             return
+        if "title" not in values:
+            attrs.append(("title", f"{self.name} preview"))
         url = urlsplit(self.output_url)
         query = [item for item in parse_qsl(url.query, keep_blank_values=True) if item[0] != "preview"]
         thumbnail_url = urlunsplit(url._replace(query=urlencode([*query, ("preview", "thumbnail")])))
         attributes = "".join(
             f' {name}="{escape(thumbnail_url if name == "src" else value)}"' if value is not None else f" {name}" for name, value in attrs
         )
-        line, column = self.getpos()
-        start = self.offsets[line - 1] + column
         self.edits.append((start, start + len(self.get_starttag_text() or ""), f"<iframe{attributes}>"))
 
 
@@ -1857,10 +1867,11 @@ def render_plugin_card_document(context, result, *, plugin=None) -> str:
                 },
             )
             rendered = tpl.render(ctx)
-            if not context.get("STATIC_EXPORT") and output_lower.endswith((".html", ".htm")):
+            if "<iframe" in rendered:
                 # A sandbox stops execution, but Chrome's preload scanner can
                 # still fetch script tags. The full preview keeps its original URL.
-                frames = PassiveCardFrames(rendered, output_url)
+                passive = not context.get("STATIC_EXPORT") and output_lower.endswith((".html", ".htm"))
+                frames = PassiveCardFrames(rendered, output_url if passive else None, ctx["display_name"])
                 frames.feed(rendered)
                 for start, end, replacement in reversed(frames.edits):
                     rendered = rendered[:start] + replacement + rendered[end:]
@@ -1869,7 +1880,7 @@ def render_plugin_card_document(context, result, *, plugin=None) -> str:
                 if rendered.lstrip().lower().startswith("<!doctype html"):
                     stylesheet = _viewer_styles(context.flatten())
                     rendered = rendered.replace("</head>", CARD_OVERFLOW_STYLE + stylesheet + "</head>", 1)
-                    rendered = add_document_metadata(rendered, result.snapshot.url)
+                    rendered = add_document_metadata(rendered, result.snapshot.url, title=f"{ctx['display_name']} card")
                 if context.get("STATIC_EXPORT") and context.get("STATIC_CARD_PATHS") is not None:
                     # Miniature full cards in card templates normally use
                     # the server's ?preview=1 route. Keep their actual iframe

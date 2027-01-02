@@ -47,7 +47,7 @@ def test_authenticated_public_provider_capture_and_preview(plugin, initialized_a
         card = page.locator(f'.stack-tray .thumb-card[data-plugin-name="{plugin}"]')
         if not card.is_visible():
             page.get_by_role("button", name="Embedded media,", exact=False).click()
-        card.locator('a[target="preview"] h4').first.click()
+        card.locator('a[target="preview"] h2').first.click()
         preview = page.frame_locator("#main-frame")
         browser_pdf = check_document_browser(page, preview, manifest)
         if browser_pdf:

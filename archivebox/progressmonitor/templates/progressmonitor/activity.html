@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="{% static 'progress-monitor.css' %}">
     <style>
         body { margin: 0; background: light-dark(#f6f8fa, var(--base)); }
+        #activity-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
         #progress-monitor {
             --font-family-primary: system-ui, sans-serif;
             min-height: 100vh;
@@ -37,7 +38,8 @@
 </head>
 <body>
     {% csrf_token %}
-    <main aria-label="Activity">
+    <main aria-labelledby="activity-title">
+        <h1 id="activity-title">Activity</h1>
         <header class="native-activity-nav" hidden>
             <a data-native-activity-back aria-label="Back"><img src="{% static 'archive.png' %}" alt=""></a>
             <span>Activity</span>

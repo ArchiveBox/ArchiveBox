@@ -1299,8 +1299,8 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
         result_pk = UUID(result_id)
     except (TypeError, ValueError):
         raise Http404 from None
-    fragment = _archive_result_card(request, snapshot, result_pk)
-    card_html = card_document(fragment, {"request": request})
+    fragment, plugin = _archive_result_card(request, snapshot, result_pk)
+    card_html = card_document(fragment, {"request": request}, plugin=plugin)
     if request.GET.get("_abx_thumbnail") == "1":
         # A painted card must cover the parent thumbnail's fallback letter.
         # Empty cards (such as a missing favicon after its onerror) stay transparent.
@@ -1345,11 +1345,13 @@ def _archive_result_card(request, snapshot, result_pk):
     else:
         result._render_output_file_map = result.output_file_map()
 
-    return render_plugin_card_document(
+    plugin = _output_card_plugin(request, result, result.embed_path()) if request.GET.get("card") else None
+    fragment = render_plugin_card_document(
         template.Context({"request": request, "CONFIG": get_request_config(request, resolve_plugins=False)}),
         result,
-        plugin=_output_card_plugin(request, result, result.embed_path()) if request.GET.get("card") else None,
+        plugin=plugin,
     )
+    return fragment, plugin or result.plugin
 
 
 def _original_domain_user(request: HttpRequest, domain: str) -> User | None:
