@@ -7,6 +7,7 @@ import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
+from contextvars import copy_context
 from itertools import batched, islice
 from pathlib import Path
 
@@ -97,7 +98,9 @@ def snapshot_inputs(snapshot, scratch, accepts):
     # within the same budget as snapshot and finish all reads before cleanup.
     names = (name for name, size in files.items() if size and valid_name(name) and accepts(name))
     with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
-        list(pool.map(stage, names))
+        # A storage miss can issue SQL too. Keep it under the same update as the snapshot.
+        context = copy_context()
+        list(pool.map(lambda name: context.copy().run(stage, name), names))
     return scratch
 
 
@@ -176,7 +179,11 @@ def process_snapshots(eligible, ids, job, plugin, env, *, admission=None, report
             with admission() if admission else nullcontext():
                 if report:
                     report(dict(done=completed, total=len(pending)))
-                for done, errors in pool.map(run, group) if workers > 1 else map(run, group):
+                # Executor threads lose the command's trace, leaving eligibility
+                # queries parentless. Concurrent tasks cannot enter one Context.
+                context = copy_context()
+                results = pool.map(lambda pk: context.copy().run(run, pk), group) if workers > 1 else map(run, group)
+                for done, errors in results:
                     completed += int(done)
                     failed += errors
     return completed, failed

@@ -782,6 +782,15 @@ def test_sentry_sends_logging_and_django_errors(initialized_archive, httpserver,
         )
         (initialized_archive / "sentry-failed-capture.log").write_text(failed_capture.stdout + failed_capture.stderr)
         run_archivebox_cmd(["config", "--set", "WGET_ARGS_EXTRA=[]"], cwd=initialized_archive, check=True)
+    # The background scan can miss a short test run. Index the two captures
+    # together so the SQL parent checks below always exercise update workers.
+    indexed = run_archivebox_cmd(
+        ["update", "--index-only"],
+        cwd=initialized_archive,
+        env={"SEARCH_BACKEND_ENGINE": "sqlite", "SEARCH_BACKEND_SQLITE_ENABLED": "True", "SEARCH_BACKEND_SONIC_ENABLED": "False"},
+        check=True,
+    )
+    assert int(require(re.search(r"Completed update jobs: (\d+)", indexed.stdout)).group(1)) >= 2, indexed.stdout
     # A plugin-owned head template must not take down the host's login page.
     head_template = initialized_archive / "custom_templates" / "sentry" / "head.html"
     head_template.parent.mkdir(parents=True, exist_ok=True)
