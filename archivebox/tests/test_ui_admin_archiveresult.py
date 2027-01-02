@@ -293,23 +293,39 @@ class TestArchiveResultAdminListView:
             page.locator('[name="username"]').fill(admin_user.username)
             page.locator('[name="password"]').fill("testpassword")
             page.get_by_role("button", name="Log in", exact=True).click()
-            for width in (1600, 800, 390, 320):
+            for width in (1600, 800, 767, 390, 320):
                 page.set_viewport_size({"width": width, "height": 1000})
                 page.locator("#result_list").wait_for()
                 page.evaluate("document.fonts.ready")
-                # Live Progress can move the whole toolbar between two browser calls.
-                search, filters, add = page.get_by_role("link", name="Add Archive Result", exact=True).evaluate(
-                    """add => [document.querySelector('#searchbar'), document.querySelector('.filter-pane-toggle'), add]
-                        .map(el => el.getBoundingClientRect().toJSON())""",
-                )
-                assert search["width"] and filters["width"] and add["width"]
-                assert search["x"] + search["width"] <= filters["x"]
-                if width >= 800:
-                    assert abs(search["y"] + search["height"] / 2 - add["y"] - add["height"] / 2) < 2
-                    assert filters["x"] + filters["width"] <= add["x"]
-                else:
-                    assert add["y"] >= search["y"] + search["height"]
-                assert add["x"] >= 0 and add["x"] + add["width"] <= width
+                add = page.get_by_role("link", name="Add Archive Result", exact=True)
+                checkbox = page.locator(".action-select").first
+                for selected in (False, True):
+                    checkbox.set_checked(selected)
+                    # Measure in one frame because Live Progress can shift the entire page.
+                    search, filters, create, delete, counts, results = add.evaluate(
+                        """add => ['.search-input-wrap', '.filter-pane-toggle', '.object-tools .addlink',
+                            '.action-buttons button', '.action-summary', '.results'].map(selector =>
+                                document.querySelector(selector).getBoundingClientRect().toJSON())""",
+                    )
+                    assert search["width"] >= 120
+                    if width <= 767:
+                        assert create["width"] == create["height"] == 44
+                        assert page.get_by_role("button", name="Selection and filters").is_visible()
+                        row = [counts, search, create, delete]
+                    else:
+                        assert create["width"] > 44
+                        row = [search, filters, create, delete, counts]
+                    assert bool(filters["width"]) == (width > 767)
+                    assert bool(delete["width"]) == selected
+                    if not selected:
+                        row.remove(delete)
+                    assert row[0]["left"] >= 0 and row[-1]["right"] <= width
+                    for left, right in zip(row, row[1:], strict=False):
+                        assert left["right"] <= right["left"]
+                        assert right["width"] > 0
+                        assert abs(search["y"] + search["height"] / 2 - right["y"] - right["height"] / 2) < 2
+                    assert abs(results["top"] - search["bottom"]) < 1
+                checkbox.uncheck()
                 page.locator("td.field-plugin_with_icon").first.scroll_into_view_if_needed()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 for plugin in plugins:

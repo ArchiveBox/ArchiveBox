@@ -182,6 +182,9 @@ window.archiveboxInitAdminChangelist = function() {
     if ($) fixInlineAddRow()
     window.djangoAdminChangeList.updateActionControlVisibility()
     window.djangoAdminChangeList.setupActionSummary()
+    // The native popover tracks open, Escape and outside clicks. A hardcoded
+    // aria-expanded from the shared template would override that state.
+    document.querySelectorAll('.action-count-toggle[popovertarget]').forEach(button => button.removeAttribute('aria-expanded'))
     window.archiveboxInitLibraryMenus?.(document)
     setupSearchModeSelect()
     window.djangoAdminChangeList.setupEmbeddedChangelistSearch()

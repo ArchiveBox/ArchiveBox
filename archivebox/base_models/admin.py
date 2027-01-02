@@ -7,6 +7,7 @@ from functools import lru_cache
 
 from django import forms
 from django.contrib import admin
+from django.contrib.admin.helpers import ActionForm
 from django.db import connections, DatabaseError, models, router
 from django.http import HttpRequest
 from django.urls import path, register_converter
@@ -215,7 +216,13 @@ class ConfigEditorMixin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
 
 
+class AdminActionForm(ActionForm):
+    # Use django-abx-search's icon buttons without the snapshot-only tag and folder fields.
+    mobile_action_icons = True
+
+
 class BaseModelAdmin(DjangoObjectActions, change_form.BaseModelAdmin):
+    action_form = AdminActionForm
     list_display = ("id", "created_at", "created_by")
     readonly_fields = ("id", "created_at", "modified_at")
     show_search_mode_selector = False

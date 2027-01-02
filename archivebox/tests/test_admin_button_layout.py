@@ -16,6 +16,34 @@ from archivebox.machine.models import Machine
 
 
 @pytest.mark.django_db(transaction=True)
+def test_user_admin_mobile_actions_share_search_row(live_server, browser_runtime, admin_user):
+    set_machine_config(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page(viewport={"width": 320, "height": 640})
+        page.goto(live_server.url + "/admin/login/?next=/admin/auth/user/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        page.locator(".action-select").first.check()
+        expect(page.get_by_role("link", name="Add user", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Create invitation links")).to_be_visible()
+        boxes = page.locator("#changelist").evaluate(
+            """list => ['.action-count-toggle', '.search-input-wrap', '.addlink', '[name=delete_selected]', '[name=invite]']
+                .map(selector => list.querySelector(selector).getBoundingClientRect().toJSON())""",
+        )
+        assert boxes[1]["width"] >= 80
+        assert all(box["height"] == 44 and box["width"] >= 44 for box in boxes)
+        assert all(abs(box["top"] - boxes[0]["top"]) < 1 for box in boxes)
+        assert all(left["right"] <= right["left"] for left, right in zip(boxes, boxes[1:], strict=False))
+        assert boxes[-1]["right"] <= 320
+        page.get_by_role("button", name="Selection and filters").click()
+        page.get_by_role("menuitem", name="Deselect all").click()
+        expect(page.locator(".action-select").first).not_to_be_checked()
+        browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtime, admin_user, crawl, tmp_path):
     machine = Machine.current()
     machine.config = {**(machine.config or {}), "BASE_URL": f"http://archivebox.localhost:{urlsplit(live_server.url).port}"}
