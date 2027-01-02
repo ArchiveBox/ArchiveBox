@@ -37,11 +37,15 @@
     .persona-import-empty { display: grid; height: 100%; place-content: center; justify-items: center; text-align: center; }
     .persona-import-empty .plugin-choice-icon { width: 56px; height: 56px; border-radius: 14px; margin: 8px 0 12px; color: var(--settings-blue); }
     .persona-import-empty svg { width: 32px; height: 32px; }
-    .persona-import-diagram { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; font-size: 13px; }
+    /* Keep the arrows aligned with the icons even when a caption wraps on mobile. */
+    .persona-import-diagram { display: grid; grid-auto-flow: column; grid-template-rows: auto auto; justify-content: start; align-items: center; gap: 4px 9px; margin-bottom: 12px; font-size: 13px; }
+    .persona-import-diagram > small { grid-row: 1; align-self: end; font-size: 11px; color: var(--muted-text); }
+    .persona-import-diagram > :is(span, svg) { grid-row: 2; }
+    .persona-import-diagram > span { display: flex; align-items: center; column-gap: inherit; }
     .persona-import-diagram > svg { width: 56px; color: var(--settings-blue); }
-    .persona-sync { display: inline-flex; align-items: center; gap: 6px; color: var(--settings-blue); font-weight: 600; white-space: nowrap; }
+    .persona-sync { gap: 6px; color: var(--settings-blue); font-weight: 600; white-space: nowrap; }
     .persona-import-diagram .plugin-choice-icon { width: 34px; height: 34px; color: var(--settings-blue); border-radius: 9px; }
-    .persona-import-diagram .plugin-choice-icon:last-of-type { color: #fff; background: linear-gradient(#629ad5, #3066a9); }
+    .persona-import-diagram > span:last-child .plugin-choice-icon { color: #fff; background: linear-gradient(#629ad5, #3066a9); }
     .persona-import-diagram .plugin-choice-icon svg { width: 20px; height: 20px; }
     .persona-import-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 22px; font-weight: 650; letter-spacing: -.5px; }
     .persona-import-title span { padding: 3px 8px; border-radius: 6px; color: light-dark(#176744,#a5e2bc); background: light-dark(#def5e8,#234437); font-size: 11px; letter-spacing: 0; }
@@ -107,5 +111,12 @@
         .persona-import-actions label:not([hidden]) ~ label { border-left: 0; border-top: 1px solid var(--divider); }
         .persona-import-actions code { display: inline; margin-left: 7px; }
         .persona-source input { font-size: 16px; }
+    }
+}
+@container browser-import (max-width: 340px) {
+    #content #content-main #persona_form .persona-card-import .persona-import-diagram {
+        gap: 4px;
+        > svg { width: 16px; }
+        .plugin-choice-icon { width: 28px; height: 28px; }
     }
 }
