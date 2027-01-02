@@ -44,6 +44,14 @@
         background: light-dark(#fffbf7, #372723); color: light-dark(#5b3329, #ffdfcd);
         box-shadow: 0 6px 24px #20293720; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
     }
+    /* Browsers without interestfor still need hover and keyboard access.
+       The native popover button handles taps and dismissal. */
+    @supports not selector(:interest-source) {
+        .persona-fire:is(:hover, :focus-visible) + #persona-burned { display: block; }
+    }
+    @supports not (anchor-name: --persona-fire) {
+        #persona-burned { top: 64px; left: 12px; }
+    }
     #persona-burned strong { display: block; margin-bottom: 5px; color: light-dark(#a3310b, #ffab85); }
     #persona-burned span { display: block; margin-top: 8px; }
     #persona-burned time { white-space: nowrap; }
@@ -133,7 +141,7 @@
                 interestfor="persona-burned" popovertarget="persona-burned">🔥</button>
         <div id="persona-burned" role="tooltip" popover="auto">
             <strong>Persona marked as burned</strong>
-            Logged-in captures were shared with a non-staff user on <time datetime="{{ original.burned_at|date:'c' }}">{{ original.burned_at|date:'Y-m-d H:i:s' }}</time>.
+            Logged-in captures became accessible to non-staff users on <time datetime="{{ original.burned_at|date:'c' }}">{{ original.burned_at|date:'Y-m-d H:i:s' }}</time>.
             <span>Change the passwords for accounts used by “{{ original.name }}”{% if burned_domains %} on {{ burned_domains|join:", " }}{% if burned_remaining %} and {{ burned_remaining }} other{{ burned_remaining|pluralize }}{% endif %}{% endif %}.</span>
             <span>Use “Log out from all devices” or “Invalidate all other sessions” where available.</span>
         </div>

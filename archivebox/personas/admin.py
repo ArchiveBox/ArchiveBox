@@ -319,17 +319,33 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         context["server_url"] = get_api_base_url(request=request)
         if obj is not None:
             if obj.burned_at and self.has_change_permission(request, obj):
-                from archivebox.core.domain_grouping import domain_key_parts
+                from heapq import nsmallest
+
+                from django.db.models import Case, CharField, Count, Value, When
+                from django.db.models.functions import StrIndex, Substr
+
+                from archivebox.core.domain_grouping import domain_key, domain_key_parts
                 from archivebox.core.models import Snapshot
                 from archivebox.personas.sharing import login_domains
 
                 # Logging out cannot clean up a saved capture. Keep recorded
                 # hosts first, then include other accounts still in the profile.
                 recorded = Snapshot.objects.filter(crawl__persona=obj, config__has_key="_PERSONA_COOKIES")
-                hosts = {domain_key_parts(key)[0] for key in recorded.order_by().values_list("reversed_domain", flat=True).distinct()}
-                current = {host.lstrip(".") for host in login_domains(obj) or ()}
-                context["burned_domains"] = (sorted(hosts) + sorted(current - hosts))[:3]
-                context["burned_remaining"] = max(0, len(hosts | current) - 3)
+                # A Persona can cover millions of sites. Group ports together
+                # (including bracketed IPv6 hosts) and count in SQL so only the
+                # three displayed names ever cross the database connection.
+                host = Case(
+                    When(reversed_domain__startswith="[", then="reversed_domain"),
+                    default=Substr("reversed_domain", StrIndex("reversed_domain", Value(":")) + 1),
+                    output_field=CharField(),
+                )
+                recorded = recorded.exclude(reversed_domain="").order_by().annotate(host=host)
+                current = {name.lstrip(".") for name in login_domains(obj) or ()}
+                count = recorded.exclude(host__in=[domain_key(name) for name in current]).aggregate(n=Count("host", distinct=True))["n"]
+                keys = recorded.values_list("host", flat=True).distinct().order_by("host")[:3]
+                preview = [domain_key_parts(key)[0] for key in keys]
+                context["burned_domains"] = preview + nsmallest(3 - len(preview), current.difference(preview))
+                context["burned_remaining"] = max(0, count + len(current) - 3)
             obj._browser_state_form = context["adminform"].form
             obj._browser_state_can_change = self.has_change_permission(request, obj)
             obj._browser_state_server_url = context["server_url"]

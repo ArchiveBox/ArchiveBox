@@ -44,27 +44,32 @@ def matches_cookie_domain(host, domains):
 def record_persona_cookies(snapshot):
     """Remember a cookie match before capture, without storing login data."""
     persona = snapshot.crawl.persona
-    if not persona or persona.name.casefold() == "anonymous" or "_PERSONA_COOKIES" in snapshot.config:
+    if not persona or persona.name.casefold() == "anonymous":
         return
-    # A later logout cannot remove credentials already present in saved
-    # files. Keep this flag across partial retries that retain old outputs.
-    try:
-        if not matches_cookie_domain(domain_key_parts(snapshot.reversed_domain)[0], cookie_domains(persona)):
-            return
-    except (OSError, ValueError, sqlite3.Error):
-        # Treat unreadable cookie storage as potentially authenticated.
-        pass
-    config = {**snapshot.config, "_PERSONA_COOKIES": True}
-    if not snapshot.safe_update({"config": config}, extra_filter={"config": snapshot.config}, refresh=False):
-        raise ValueError("Snapshot settings changed before capture.")
-    snapshot.config = config
+    if "_PERSONA_COOKIES" not in snapshot.config:
+        # A later logout cannot remove credentials already present in saved
+        # files. Keep this flag across partial retries that retain old outputs.
+        try:
+            if not matches_cookie_domain(domain_key_parts(snapshot.reversed_domain)[0], cookie_domains(persona)):
+                return
+        except (OSError, ValueError, sqlite3.Error):
+            # Treat unreadable cookie storage as potentially authenticated.
+            pass
+        config = {**snapshot.config, "_PERSONA_COOKIES": True}
+        if not snapshot.safe_update({"config": config}, extra_filter={"config": snapshot.config}, refresh=False):
+            raise ValueError("Snapshot settings changed before capture.")
+        snapshot.config = config
 
-    # A folder or an individual Snapshot may have been shared before this
-    # capture used the Persona's cookies for the first time.
+    # Recheck on retries too. A worker may have stopped after writing the
+    # Snapshot marker but before recording a pre-existing share.
     if not persona.burned_at:
         from archivebox.personas.sharing import shared_folder
 
-        if snapshot.shared_with.filter(is_staff=False).exists() or (snapshot.folder_id and shared_folder(snapshot.folder)):
+        if (
+            snapshot.config.get("PERMISSIONS") in {"public", "unlisted"}
+            or snapshot.shared_with.filter(is_staff=False).exists()
+            or (snapshot.folder_id and shared_folder(snapshot.folder))
+        ):
             from django.utils import timezone
 
             Persona.objects.filter(pk=persona.pk, burned_at__isnull=True).update(burned_at=timezone.now())

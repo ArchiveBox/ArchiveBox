@@ -203,9 +203,15 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         elif isinstance(record, Snapshot):
             record.config = {**record.config, "PERMISSIONS": permissions}
             record.ensure_permissions_config()
-            if not record.safe_update({"config": record.config, "modified_at": timezone.now()}, refresh=False):
+            # A concurrent capture may have just recorded its cookie use.
+            # Never overwrite that marker with the share sheet's stale config.
+            if not record.safe_update({"config": record.config}, extra_filter={"modified_at": record.modified_at}, refresh=False):
                 return JsonResponse({"error": "Reload to see the latest changes."}, status=409)
             permissions = record.config["PERMISSIONS"]
+            if permissions != "private":
+                from archivebox.personas.sharing import mark_shared_personas
+
+                mark_shared_personas(Snapshot.objects.filter(pk=record.pk))
         else:
             record.permissions = permissions
             record.save(update_fields=["permissions"])

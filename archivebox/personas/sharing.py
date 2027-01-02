@@ -69,21 +69,33 @@ def shared_folder(folder):
     return Folder.shared_with.through.objects.filter(folder_id__in=parents, user__is_staff=False).exists()
 
 
-def record_moves(sender, changes, **kwargs):
-    # Bulk moves bypass Model.save(). Check the destination once per batch.
-    for folder in Folder.objects.filter(pk__in={row["after"] for row in changes if row["after"]}):
-        if shared_folder(folder):
-            ids = [row["snapshot_id"] for row in changes if row["after"] == folder.pk]
-            mark_shared_personas(Snapshot.objects.filter(pk__in=ids))
-
-
-def record_membership(sender, instance, created, update_fields, **kwargs):
-    if created:
+def check_membership(sender, instance, update_fields, raw, **kwargs):
+    # A full save includes every field even for a rename. Compare the stored
+    # parent before writing, so editing metadata never scans a shared subtree.
+    instance._check_sharing = False
+    if raw or (sender is Folder and instance._state.adding):
         return
     field = "parent" if sender is Folder else "folder"
-    if update_fields is not None and not {field, field + "_id"}.intersection(update_fields):
+    target = getattr(instance, field + "_id") if update_fields is None or {field, field + "_id"} & update_fields else None
+    publishing = (
+        sender is Snapshot
+        and (update_fields is None or "config" in update_fields)
+        and instance.config.get("PERMISSIONS") in {"public", "unlisted"}
+        and (not instance._state.adding or "_PERSONA_COOKIES" in instance.config)
+    )
+    if not target and not publishing:
         return
-    if getattr(instance, field + "_id") and shared_folder(getattr(instance, field)):
+    if not instance._state.adding:
+        old = sender.objects.filter(pk=instance.pk).values(field + "_id", "permissions").first()
+        if old and old[field + "_id"] == target:
+            target = None
+        if old and old["permissions"] != "private":
+            publishing = False
+    instance._check_sharing = publishing or (target and shared_folder(getattr(instance, field)))
+
+
+def record_membership(sender, instance, **kwargs):
+    if vars(instance).pop("_check_sharing", False):
         if sender is Folder:
             mark_shared_personas(Snapshot.objects.filter(folder_id__in=folder_descendants({instance.pk})))
         else:
