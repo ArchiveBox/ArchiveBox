@@ -253,7 +253,8 @@ def test_binary_detail_view_marks_unrecorded_binary(admin_request):
 def test_plugin_detail_view_renders_shipped_plugin_config_in_dedicated_sections(admin_request, machine):
     context = unwrap(plugin_views.plugin_detail_view)(admin_request("/admin/environment/plugins/builtin.wget/"), key="builtin.wget")
 
-    assert context["title"] == get_plugin_catalog()["wget"].config.title
+    config = get_plugin_catalog()["wget"].config
+    assert context["title"] == config.title
     assert len(context["data"]) == 5
 
     summary_section, hooks_section, metadata_section, config_section, properties_section = context["data"]
@@ -272,7 +273,8 @@ def test_plugin_detail_view_renders_shipped_plugin_config_in_dedicated_sections(
 
     assert metadata_section["name"] == "Plugin Metadata"
     assert metadata_section["fields"] == {}
-    assert "Archive pages and their requisites with wget" in metadata_section["description"]
+    # Descriptions are published independently with the plugin, just like titles.
+    assert config.description.strip() and config.description in metadata_section["description"]
     assert "WGET_BINARY" in metadata_section["description"]
     assert "text/html" in metadata_section["description"]
     assert "application/warc" in metadata_section["description"]
