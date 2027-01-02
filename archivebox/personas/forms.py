@@ -50,7 +50,7 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         label="Browser Import",
         widget=forms.RadioSelect,
         choices=(
-            ("extension", "Browser extension"),
+            ("extension", "⭐️ Sync via browser extension"),
             ("discovered", "Browsers on your device"),
             ("custom", "Chrome profile path"),
             ("cdp", "CDP URL"),

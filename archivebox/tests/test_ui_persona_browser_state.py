@@ -274,7 +274,7 @@ def test_persona_browser_state_controls_in_real_browser(initialized_archive, bro
             output.mkdir(parents=True, exist_ok=True)
             state.locator(".persona-extension-setup summary").click()
             picker = state.locator(".persona-card-import")
-            expect(picker.get_by_role("radio", name="Browser extension")).to_be_checked()
+            expect(picker.get_by_role("radio", name="⭐️ Sync via browser extension")).to_be_checked()
             expect(picker.get_by_role("link", name="API key")).to_be_visible()
             picker.get_by_role("radio", name="Browsers on your device").check()
             expect(picker.locator("input:invalid")).to_have_count(0)
@@ -306,7 +306,7 @@ def test_persona_browser_state_controls_in_real_browser(initialized_archive, bro
             expect(cookies).to_be_hidden()
             options.click()
             expect(cookies).not_to_be_checked()
-            picker.get_by_role("radio", name="Browser extension").check()
+            picker.get_by_role("radio", name="⭐️ Sync via browser extension").check()
             expect(picker.locator("#id_import_source")).to_be_disabled()
             page.screenshot(path=str(output / "persona-browser-state.png"), full_page=True)
             profile = playwright.chromium.launch_persistent_context(

@@ -157,8 +157,8 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
     picker = admin_client.get(reverse("admin:personas_persona_browser_import", args=[existing.pk]), HTTP_HOST=ADMIN_TEST_HOST)
     assert picker.status_code == 200
     assert b"Auto-sync" in picker.content
-    assert html.fromstring(picker.content).xpath('//span[@data-mode-label]/text()') == [
-        "Browser extension",
+    assert html.fromstring(picker.content.decode()).xpath('//span[@data-mode-label]/text()') == [
+        "⭐️ Sync via browser extension",
         "Browsers on your device",
         "Chrome profile path",
         "CDP URL",

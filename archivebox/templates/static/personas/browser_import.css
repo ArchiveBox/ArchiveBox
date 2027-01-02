@@ -23,6 +23,7 @@
     }
     /* Override the global admin label reset, which removes all padding. */
     .abx-import-mode label { margin: 2px 0; border: 1px solid transparent; border-radius: 7px; }
+    .abx-import-mode [data-mode-label] { font-weight: 500; }
     .abx-import-mode small { padding: 1px 6px; border-radius: 5px; background: var(--darkened-bg); color: var(--muted-text); }
     label:has(input[type=radio]:checked) { border-color: var(--border-color); background: var(--surface); box-shadow: 0 1px 3px #00000009; }
     label:has(input[type=radio]:checked) .plugin-choice-icon { background: var(--settings-blue); color: var(--surface); }
