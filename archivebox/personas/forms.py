@@ -60,7 +60,9 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
     import_discovered_profile = forms.ChoiceField(required=False, label="Detected profiles", widget=forms.RadioSelect)
     import_source = forms.CharField(required=False, widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false"}))
     import_profile_name = forms.CharField(
-        required=False, label="Profile directory", widget=forms.TextInput(attrs={"placeholder": "Default or Profile 1"})
+        required=False,
+        label="Profile directory",
+        widget=forms.TextInput(attrs={"placeholder": "Default or Profile 1"}),
     )
     import_copy_profile = forms.BooleanField(required=False, initial=True, label="Browser profile")
     import_extract_cookies = forms.BooleanField(required=False, initial=True, label="Cookies")
