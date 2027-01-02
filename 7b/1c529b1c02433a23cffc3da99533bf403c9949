@@ -1,0 +1,21 @@
+archivebox/templates/static/personas/browser_import.css
+  s_3d81ae440ac4c4::t_ca96ed88f88a58 40-41,43-44,46,48,104,118
+archivebox/templates/admin/personas/persona/browser_import.html
+  s_3d81ae440ac4c4::t_ca96ed88f88a58 43,45,52,54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7b1c529b1c02433a23cffc3da99533bf403c9949",
+  "prompts": {},
+  "sessions": {
+    "s_3d81ae440ac4c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d3ad-3a70-76d3-a0d7-e65e0e7f133b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
