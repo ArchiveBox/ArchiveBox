@@ -1424,7 +1424,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         return format_html(
             """
             Archived: {} ({} files {}) &nbsp; &nbsp;
-            Favicon: <img src="{}" style="height: 20px"/> &nbsp; &nbsp;
+            Favicon: <img src="{}" alt="" style="height: 20px"/> &nbsp; &nbsp;
             Extension: {} &nbsp; &nbsp;
             """,
             "✅" if obj.is_archived else "❌",
@@ -1514,12 +1514,13 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                     fallback,
                 )
         return format_html(
-            '<a class="snapshot-title-detail-hitbox" href="{}" aria-label="Open snapshot details"></a>'
+            '<a class="snapshot-title-detail-hitbox" href="{}" tabindex="-1" aria-label="Open snapshot details: {}"></a>'
             "{}"
             '<div class="snapshot-title-url">'
             '<a class="snapshot-original-url snapshot-url" href="{}" data-original-url="{}"{}>{}<code style="user-select: all;">{}</code></a>'
             "</div>",
             detail_url,
+            title_raw if show_title else url_raw,
             title_html,
             (url_raw or obj.url) if show_title or self.public_context is not None else detail_url,
             url_raw or obj.url,
@@ -1755,7 +1756,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                 f'<span class="files-icon-pile files-icon-pile--{escape(group_id)}" role="group" aria-label="{label} saved outputs" '
                 f"data-files-icons='{members}'{pile_style}>"
                 f'<a href="{detail_url}{escape(top_fragment)}" class="files-icon-pile-top files-icon-pile-cover files-icon-plugin--{escape(top_plugin)}" '
-                f'aria-label="{top_label}" data-tooltip="{label}">{cover}</a></span>',
+                f'aria-expanded="false" aria-label="{top_label}" data-tooltip="{label}">{cover}</a></span>',
             )
 
         return mark_safe(
@@ -1767,14 +1768,14 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         archive_size = self._get_progress_stats(obj)["output_size"] or 0
         if archive_size:
             size_txt = printable_filesize(archive_size)
-            if archive_size > 52428800:
-                size_txt = mark_safe(f"<b>{size_txt}</b>")
         else:
             return ""
         return format_html(
-            '<a href="{}" title="View all files">{}</a>',
+            '<a href="{}" title="View all files" aria-label="{} — View all files for {}">{}</a>',
             self.get_snapshot_files_url(obj),
             size_txt,
+            obj.title or obj.url,
+            format_html("<b>{}</b>", size_txt) if archive_size > 52428800 else size_txt,
         )
 
     @admin.display(

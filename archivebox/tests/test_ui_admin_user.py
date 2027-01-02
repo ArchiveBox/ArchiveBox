@@ -97,7 +97,7 @@ def test_user_delete_reserves_sqlite_writer_before_webhook_lookup(tmp_path, clie
 
     from archivebox.core.models import Folder
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import DELETE_WORKER_TYPE
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
     if connection.vendor != "sqlite":
@@ -175,7 +175,7 @@ def test_user_admin_deletes_owned_archive_data(client, admin_user, django_user_m
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import DELETE_WORKER_TYPE
 
     target = django_user_model.objects.create_user(username="archive-delete-target")
     other = django_user_model.objects.create_user(username="archive-delete-other")
@@ -290,7 +290,7 @@ def test_user_admin_deletes_owned_archive_data(client, admin_user, django_user_m
     assert text.splitlines()[0] == job.created_at.isoformat()
     assert snapshot.config["_DELETED_AT"] == text
 
-    from archivebox.workers.archive_jobs import job_queue
+    from archivebox.workers.filesystem_background_jobs import job_queue
 
     def account_progress():
         return next(row for row in job_queue.rows() if row["label"] == "Deleting user accounts")
@@ -360,7 +360,7 @@ def test_worker_can_delete_the_account_that_queued_its_own_deletion(
     from django.core.management import call_command
 
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import DELETE_WORKER_TYPE
 
     Process.current()
     client.force_login(admin_user)
@@ -421,7 +421,7 @@ def test_delete_user_respects_transfers_and_shared_records(admin_client, admin_u
     from archivebox.machine.models import Process
     from archivebox.personas.models import Persona
     from archivebox.storage.models import File
-    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import DELETE_WORKER_TYPE
 
     machine = Process.current().machine
     user = django_user_model.objects.create_user(username="archive-delete-target")
@@ -465,7 +465,7 @@ def test_delete_user_respects_transfers_and_shared_records(admin_client, admin_u
     assert response.status_code == 302
     job = Process.objects.get(worker_type=DELETE_WORKER_TYPE)
     from archivebox.cli.archivebox_crawl import transfer_owner_cmd
-    from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import TRANSFER_WORKER_TYPE
 
     for _ in range(4):
         call_command("delete_archive_user", user.pk, admin_user.pk, process_id=job.pk)

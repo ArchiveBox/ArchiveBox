@@ -722,6 +722,8 @@ class _PreviewMetadataHead(HTMLParser):
     def __init__(self, *, scriptless: bool):
         super().__init__()
         self.scriptless = scriptless
+        self.has_title = False
+        self.missing_lang = None
         self.offsets = [0]
         self.insertion = 0
         self.removals = []
@@ -740,11 +742,15 @@ class _PreviewMetadataHead(HTMLParser):
         end = start + len(self.get_starttag_text() or "")
         if tag in {"html", "head"}:
             self.insertion = end
-        elif tag not in {"base", "basefont", "bgsound", "link", "meta", "title", "noframes", "script", "style", "template", "noscript"}:
+        elif tag == "title":
+            self.has_title = True
+        elif tag not in {"base", "basefont", "bgsound", "link", "meta", "noframes", "script", "style", "template", "noscript"}:
             # HTML permits omitted head/body tags. The first body element also
             # ends the head, so fragments need not scan their saved content.
             self.done = True
         values = dict(reversed(attrs))
+        if tag == "html" and "lang" not in values and not self.done:
+            self.missing_lang = start + len("<html")
         if not self.done and (
             (tag == "link" and {"canonical", "original"}.intersection((values.get("rel") or "").lower().split()))
             or (tag == "meta" and (values.get("name") or "").lower() == "robots")
@@ -773,7 +779,7 @@ class _PreviewMetadataHead(HTMLParser):
             self.done = True
 
 
-def add_document_metadata(document: str, original_url: str, *, scriptless: bool = False) -> str:
+def add_document_metadata(document: str, original_url: str, *, scriptless: bool = False, title: str = "") -> str:
     """Set attribution on a rendered representation, never its saved source."""
     if not original_url:
         return document
@@ -793,6 +799,12 @@ def add_document_metadata(document: str, original_url: str, *, scriptless: bool 
             break
     url = escape(original_url, quote=True)
     metadata = f'<link rel="canonical" href="{url}"><link rel="original" href="{url}"><meta name="robots" content="noindex, follow">'
+    # Standalone card templates may provide a more specific title than the plugin name.
+    # Only generated cards use the interface language. Never set it on archived pages.
+    if title and parsed.missing_lang is not None:
+        parsed.removals.append((parsed.missing_lang, parsed.missing_lang, ' lang="en"'))
+    if title and not parsed.has_title:
+        metadata += f"<title>{escape(title)}</title>"
     if len(parsed.removals) == 3 and document.startswith(metadata, parsed.insertion):
         # Full and thumbnail cards may also pass through shared response/export code.
         # Already-normalized metadata needs no second copy of the saved body.

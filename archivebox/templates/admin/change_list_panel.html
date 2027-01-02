@@ -23,7 +23,20 @@
       <span>(page {{ page_obj.number }}{% if public_page_count != None %} of {{ public_page_count }}{% else %}<span data-public-pages></span>{% endif %})</span>
     {% endif %}
   </div>
-{% else %}{% search_form cl %}{% endif %}
+{% else %}
+  {% search_form cl %}
+  {% if not embedded_changelist and cl.search_fields %}
+    <script>
+      // Django renders model-specific tools outside the search form. Move the
+      // original controls before the table paints so permissions and links survive.
+      {
+        const tools = document.querySelector('#content-main > .object-tools');
+        const row = document.querySelector('#toolbar .changelist-toolbar-row');
+        if (row && tools?.childElementCount && tools.getClientRects().length) row.append(tools);
+      }
+    </script>
+  {% endif %}
+{% endif %}
 {% endblock %}
 {% block results %}
 {% partialdef changelist_results %}

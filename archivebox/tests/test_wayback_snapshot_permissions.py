@@ -13,7 +13,7 @@ def test_wayback_uses_persisted_snapshot_permissions(permissions, runtime, wayba
     from archivebox.base_models.models import get_or_create_system_user_pk
     from archivebox.core.models import Snapshot
     from archivebox.crawls.models import Crawl
-    from abx_dl.events import MachineEvent
+    from abx_dl.events import MachineEvent, SnapshotEvent
     from archivebox.workers.runner import CrawlRunner
 
     crawl = Crawl.objects.create(
@@ -30,7 +30,9 @@ def test_wayback_uses_persisted_snapshot_permissions(permissions, runtime, wayba
         config_overrides={"PERMISSIONS": runtime, "ARCHIVEDOTORG_ENABLED": True},
     )
     configs = []
-    runner.bus.on(MachineEvent, lambda event: configs.append(dict(require(event.config))) if event.config_type == "user" else None)
+    attempts = []
+    runner.bus.on(SnapshotEvent, lambda event: attempts.append(event))
+    runner.bus.on(MachineEvent, lambda event: configs.append(event) if event.config_type == "user" else None)
     asyncio.run(runner.run())
     snapshot.refresh_from_db()
     assert snapshot.permissions == permissions
@@ -46,10 +48,15 @@ def test_wayback_uses_persisted_snapshot_permissions(permissions, runtime, wayba
             hooks = [process for process in Process.objects.filter(process_type="hook") if "archivedotorg" in str(process.cmd)]
             assert hooks
             assert all(process.env.get("PERMISSIONS") == "public" for process in hooks)
-    projected = [config for config in configs if config.get("PERMISSIONS") == permissions]
-    assert len(projected) >= 2
-    if not public:
-        assert all(config["ARCHIVEDOTORG_ENABLED"] is False for config in projected)
+    # Only the post-claim snapshot event can authorize submission. Matching
+    # by value alone confuses the crawl defaults with that snapshot's policy.
+    (attempt,) = attempts
+    assert attempt.snapshot_id == str(snapshot.pk)
+    assert [event.event_parent_id for event in configs] == [None, attempt.event_id]
+    initial, projected = (require(event.config) for event in configs)
+    assert initial["PERMISSIONS"] == runtime
+    assert projected["PERMISSIONS"] == permissions
+    assert projected["ARCHIVEDOTORG_ENABLED"] is public
 
 
 @pytest.mark.django_db(transaction=True)

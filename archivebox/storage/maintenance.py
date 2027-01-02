@@ -307,7 +307,7 @@ def pending_deletions(snapshot_ids=None):
     # An offline peer may still need to clear its local cache. Its job
     # must not block cleanup of the shared storage indefinitely.
     kind = "storage-delete" if "archive_remote" in settings.STORAGES else "storage-delete-local"
-    jobs = Process.objects.archive_jobs([kind], statuses=("queued", "running"), include_shared=True)
+    jobs = Process.objects.filesystem_background_jobs([kind], statuses=("queued", "running"), include_shared=True)
     target = destination()
     pending = set()
     if snapshot_ids == set():
@@ -400,9 +400,9 @@ def missing_indexes(ids=None):
 def reconcile_catalog(storage, *, progress=None):
     from django.conf import settings
     from .workers import UploadBusy, queued_captures, scan_captures
-    from archivebox.workers.archive_jobs import CATALOG_WORKER_TYPE, archive_jobs
+    from archivebox.workers.filesystem_background_jobs import CATALOG_WORKER_TYPE, filesystem_background_jobs
 
-    worker = archive_jobs()[CATALOG_WORKER_TYPE]
+    worker = filesystem_background_jobs()[CATALOG_WORKER_TYPE]
     candidates = (s for s in worker["scan"]() if settings.ARCHIVE_STORAGE_UPLOAD or not s.fs_migration_needed)
     if progress is None:
         progress = {"done": 0, "total": 0}

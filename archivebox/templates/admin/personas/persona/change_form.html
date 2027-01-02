@@ -8,10 +8,12 @@
 {% include 'plugins/config_quantity.html' %}
 {% include 'plugins/config_assets.html' %}
 <link rel="stylesheet" href="{% static 'add.css' %}">
+<link rel="stylesheet" href="{% static 'personas/browser_import.css' %}">
+<script src="{% static 'personas/browser_import.js' %}" defer></script>
 <style>
     {% if setup_editor %}
     #container #content { margin:0; padding:0; }
-    #content .admin-toolbar, #content .admin-settings-save-footer, #content .object-tools,
+    #container #content .admin-toolbar, #container #content .admin-settings-save-footer, #content .object-tools,
     #content .admin-section:not(:has(.persona-card-browser)), #content .crawl-diagram { display:none !important; }
     {% endif %}
     .admin-toolbar.is-dirty {
@@ -27,126 +29,6 @@
             top: calc(16px + var(--toolbar-height));
             height: calc(100dvh - 32px - var(--toolbar-height));
         }
-    }
-
-    .persona-import-hero {
-        margin: 0 0 22px;
-        padding: 22px 24px;
-        border-radius: 18px;
-        border: 1px solid light-dark(#d8dee9, var(--line));
-        background:
-            radial-gradient(circle at top right, rgba(67, 97, 238, 0.10), transparent 32%),
-            linear-gradient(135deg, #fff7ed 0%, #ffffff 45%, #ecfeff 100%);
-        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
-    }
-
-    .persona-import-hero h2 {
-        margin: 0 0 8px;
-        font-size: 28px;
-        line-height: 1.1;
-        color: light-dark(#111827, var(--ink));
-    }
-
-    .persona-import-hero p {
-        margin: 0;
-        color: light-dark(#475569, var(--muted));
-        max-width: 92ch;
-        font-size: 14px;
-    }
-
-    .persona-import-copy {
-        cursor: pointer;
-        color: light-dark(#0f172a, var(--ink));
-        border-bottom: 1px dashed light-dark(#64748b, var(--muted));
-    }
-
-    .abx-import-mode,
-    .abx-profile-picker {
-        margin: 0;
-        padding: 0;
-        list-style: none;
-        display: grid;
-        gap: 12px;
-    }
-
-    .abx-import-mode {
-        grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-    }
-
-    .abx-profile-picker {
-        grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-    }
-
-    .abx-import-mode > div,
-    .abx-profile-picker > div {
-        margin: 0;
-        min-width: 0;
-    }
-
-    /* Import rows grow with their contents instead of sharing a fixed flex
-       height. Avoid overflow-x:hidden turning overflow-y:visible into auto. */
-    #content-main #persona_form .persona-card-import > .form-row,
-    #content-main #persona_form .persona-card-import fieldset > div {
-        flex: none;
-        overflow: visible;
-    }
-
-    .field-import_mode label,
-    .field-import_discovered_profile label {
-        display: flex;
-        gap: 12px;
-        align-items: flex-start;
-        padding: 14px 16px;
-        border-radius: 14px;
-        border: 1px solid light-dark(#dbe4ee, var(--line));
-        background: var(--paper);
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-        cursor: pointer;
-        transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-    }
-
-    .field-import_mode label:hover,
-    .field-import_discovered_profile label:hover {
-        transform: translateY(-1px);
-        border-color: light-dark(#7c3aed, #c5b0ff);
-        box-shadow: 0 8px 20px rgba(124, 58, 237, 0.10);
-    }
-
-    .field-import_mode input[type="radio"],
-    .field-import_discovered_profile input[type="radio"] {
-        margin-top: 3px;
-        flex: 0 0 auto;
-    }
-
-    .abx-import-mode-option,
-    .abx-profile-option {
-        display: grid;
-        gap: 6px;
-    }
-
-    .abx-import-mode-option strong,
-    .abx-profile-option strong {
-        color: light-dark(#0f172a, var(--ink));
-        font-size: 15px;
-    }
-
-    .abx-import-mode-option span:last-child,
-    .abx-profile-option__meta {
-        color: light-dark(#64748b, var(--muted));
-        font-size: 12px;
-        line-height: 1.5;
-    }
-
-    .abx-profile-option code {
-        font-size: 11px;
-        line-height: 1.5;
-        white-space: normal;
-        overflow-wrap: anywhere;
-        color: light-dark(#334155, var(--ink));
-        background: light-dark(#f8fafc, var(--base));
-        border: 1px solid light-dark(#e2e8f0, var(--line));
-        border-radius: 10px;
-        padding: 8px 10px;
     }
 
     .abx-persona-path-list,
@@ -195,7 +77,7 @@
     }
 
     #content-main #persona_form .persona-card-browser .flex-container { max-width: 100% !important; }
-    #content-main #persona_form .persona-card-browser label { display: none; }
+    #content-main #persona_form .persona-card-browser .form-row > div > label { display: none; }
     #content-main #persona_form .persona-card-browser .readonly { padding: 0; background: transparent; border: 0; }
     .abx-persona-artifacts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .abx-persona-path-list { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
@@ -227,64 +109,16 @@
 </style>
 {% endblock %}
 
-{% block extrahead %}
-{{ block.super }}
-{% if add %}
-<script>
-document.addEventListener('DOMContentLoaded', function () {
-    const modeInputs = Array.from(document.querySelectorAll('input[name="import_mode"]'));
-    const discoveredRow = document.querySelector('.form-row.field-import_discovered_profile');
-    const sourceRow = document.querySelector('.form-row.field-import_source');
-    const profileRow = document.querySelector('.form-row.field-import_profile_name');
-    const copyControls = document.querySelectorAll('[data-copy-text]');
-
-    const updateVisibility = () => {
-        const selected = modeInputs.find((input) => input.checked)?.value || 'none';
-        if (discoveredRow) discoveredRow.style.display = selected === 'discovered' ? '' : 'none';
-        if (sourceRow) sourceRow.style.display = selected === 'custom' ? '' : 'none';
-        if (profileRow) profileRow.style.display = selected === 'custom' ? '' : 'none';
-    };
-
-    modeInputs.forEach((input) => input.addEventListener('change', updateVisibility));
-    updateVisibility();
-
-    copyControls.forEach(copyInspect => {
-        copyInspect.addEventListener('keydown', function (event) {
-            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }
-        });
-        copyInspect.addEventListener('click', function () {
-            navigator.clipboard?.writeText(this.dataset.copyText || this.textContent.trim());
-        });
-    });
-});
-</script>
-{% endif %}
-{% endblock %}
-
 {% block form_top %}
-{% if add %}
-<section class="persona-import-hero">
-    <div>
-        <h2>Create a new Persona (Authentication + Configuration Profile)</h2>
-        <p>
-            Import cookies and settings from any Chrome-based browser by pasting in its <code>Profile Path</code> from <code class="persona-import-copy" role="button" tabindex="0" data-copy-text="chrome://version" title="Copy chrome://version">chrome://version</code>,
-            or by pasting in a CDP url from
-            <code class="persona-import-copy" role="button" tabindex="0" data-copy-text="chrome://inspect#remote-debugging" title="Copy chrome://inspect#remote-debugging">chrome://inspect#remote-debugging</code> (e.g. <code>http://127.0.0.1:9222</code>).
-        </p>
-        <p>
-            You can also import cookies into this persona from another browser using the
-            <a href="https://extension.archivebox.io/" target="_blank" rel="noopener noreferrer">ArchiveBox browser extension</a>.
-            Create the persona here, then select it in the extension's settings to sync cookies from that browser.
-        </p>
-    </div>
-</section>
+{% if add or adminform.form.setup_editor and has_change_permission %}
+    {% include 'admin/personas/persona/browser_import.html' with form=adminform.form persona=original %}
 {% endif %}
 {{ block.super }}
 {% endblock %}
 
 {% block after_fieldset %}
     {% if adminform.form.config %}
-    {% if not add and 'persona-card-primary' in fieldset.classes or add and 'persona-card-import' in fieldset.classes %}
+    {% if 'persona-card-primary' in fieldset.classes %}
         <div id="plugin-config" class="persona-plugin-config">
             {% plugin_settings_grid adminform.form %}
         </div>

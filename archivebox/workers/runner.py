@@ -81,7 +81,7 @@ from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
 
 
 def parse_crawl_input(
-    source: str, output_dir: Path, config, *, parser_name="auto", derived_config=None, persona=None, plugins=None, limit=0
+    source: str, output_dir: Path, config, *, parser_name="auto", derived_config=None, persona=None, plugins=None, overrides=None, limit=0
 ):
     from abx_dl.orchestrator import parse_input
 
@@ -89,30 +89,30 @@ def parse_crawl_input(
     # An explicit PARSER selects input independently of capture PLUGINS.
     catalog = get_plugin_catalog()
     runtime_config = normalize_runtime_config(config)
+    input_hooks = {name: plugin.enabled_key for name, plugin in catalog.items() if plugin.config.x_accepts_internal_input}
+    # A capture selector hides unlisted parsers. A submitted False is an
+    # actual exclusion, even when the last selected parser was switched off.
+    disabled = {name for name, key in input_hooks.items() if (overrides or {}).get(key) is False}
     if parser_name not in {"auto", "url_list"}:
         parser = {"json": "jsonl", "atom": "rss", "wallabag_atom": "rss", "csv": "txt", "tsv": "txt"}.get(parser_name, parser_name)
-        catalog = catalog.select([parser if parser.startswith("parse_") else f"parse_{parser}_urls"])
+        catalog = catalog.select([parser if parser.startswith("parse_") else f"parse_{parser}_urls"], disabled_names=disabled)
         enable_requested_plugins(runtime_config, catalog)
     else:
-        # PLUGINS selects what captures each page. A selection without an input
-        # hook turns them all off, so the document would yield no URLs. Use each
-        # hook's own setting then. Enabling them all would also run a hook that
-        # was disabled by itself.
-        input_hooks = {name: plugin.enabled_key for name, plugin in catalog.items() if plugin.config.x_accepts_internal_input}
-        # A hook without an ENABLED setting has no flag, so look for its name too.
+        # A custom input hook can be selected without declaring an enable flag.
         selected = input_hooks.keys() & set(parse_plugin_selection(plugins) or ())
-        if not selected and not any(runtime_config.get(key) for key in input_hooks.values()):
+        if selected:
+            catalog = catalog.select(selected, disabled_names=disabled)
+        elif plugins and not any(runtime_config.get(key) for key in input_hooks.values()):
             from archivebox.config.common import get_config
             from archivebox.machine.models import Machine
 
-            # A saved PLUGINS already changes the flags while Machine.config loads.
-            # Blank it there too, not only in the overrides above the persona.
+            # A saved selector also masks flags during Machine config loading.
+            # Resolve input defaults without it, leaving capture settings alone.
             machine = Machine.current_readonly(fields=("config",)) or Machine()
             machine.config = {**(machine.config or {}), "PLUGINS": ""}
             own_config = get_config(machine=machine, persona=persona, overrides={"PLUGINS": ""}, include_env=False)
-            # This also keeps the hooks that the environment disables off. A hook
-            # without an ENABLED setting is always on and needs no change here.
-            enable_requested_plugins(runtime_config, catalog.select([name for name, key in input_hooks.items() if own_config.get(key)]))
+            names = [name for name, key in input_hooks.items() if own_config.get(key)]
+            enable_requested_plugins(runtime_config, catalog.select(names, disabled_names=disabled))
 
     def input_env(env):
         # The crawl limit applies after filtering and deduplication. Only
@@ -570,7 +570,8 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
         from archivebox.crawls.models import Crawl
 
         await Crawl.objects.filter(id=self.task_set.id, status=Crawl.StatusChoices.STARTED).aupdate(
-            retry_at=until, modified_at=timezone.now()
+            retry_at=until,
+            modified_at=timezone.now(),
         )
 
     async def renew_task(self, key: str, until: datetime) -> bool | None:
@@ -755,6 +756,7 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
             derived_config=self.derived_config,
             persona=self.profile.persona,
             plugins=self.base_config.get("PLUGINS"),
+            overrides=self.task_set.config,
         )
         records = [snapshot.model_dump(mode="json") for snapshot in discovered]
         created = self.task_set.create_discovered_snapshots(None, records, depth=0)
@@ -799,7 +801,7 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
         return live_ui
 
     @asynccontextmanager
-    async def task_set_event(self) -> AsyncGenerator[CrawlEvent | None, None]:
+    async def task_set_event(self) -> AsyncGenerator[CrawlEvent | None]:
         from abx_dl.models import Snapshot as AbxSnapshot
         from abx_dl.orchestrator import prepare_crawl
 
@@ -872,7 +874,7 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
         await self.run_batch(event, self._batch, self.base_config, explicit=self.initial_snapshot_ids is not None, first=self._first)
 
     @asynccontextmanager
-    async def task_event(self, task_id: str) -> AsyncGenerator[SnapshotEvent | None, None]:
+    async def task_event(self, task_id: str) -> AsyncGenerator[SnapshotEvent | None]:
         async with db_context(serialize_sqlite=True):
             payload = await self.snapshot_service.load_snapshot_payload(task_id, prepare=False)
             if not await sync_to_async(payload.eligible, thread_sensitive=True)():
@@ -1126,13 +1128,13 @@ def _scheduled_rules():
 
 
 def _deletions(deletion, operation, interval):
-    from archivebox.workers.archive_jobs import archive_jobs, run_next_archive_job
+    from archivebox.workers.filesystem_background_jobs import filesystem_background_jobs, run_next_filesystem_background_job
     from archivebox.core.models import Snapshot
     from archivebox.storage.cleanup import pending_persona_deletions
 
     def delete(since):
         with operation("Snapshot.delete_requested"):
-            archive_jobs()[Snapshot.DELETING_STATE]["run"](batch_size=100, drain=True, requested_after=since)
+            filesystem_background_jobs()[Snapshot.DELETING_STATE]["run"](batch_size=100, drain=True, requested_after=since)
 
     def drain():
         from archivebox.storage.backends import archive_storage
@@ -1143,10 +1145,10 @@ def _deletions(deletion, operation, interval):
     return BackgroundService(
         deletion,
         interval=interval,
-        before=run_next_archive_job,
+        before=run_next_filesystem_background_job,
         run=delete,
         after=drain,
-        pending=lambda since: archive_jobs()[Snapshot.DELETING_STATE]["scan"](since).exists(),
+        pending=lambda since: filesystem_background_jobs()[Snapshot.DELETING_STATE]["scan"](since).exists(),
         sweep=lambda: pending_persona_deletions(include_storage=True).exists(),
     )
 

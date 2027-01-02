@@ -398,6 +398,24 @@ def cli(ctx, help=False):
 
 
 def main(args=None, prog_name=None):
+    # A foreground runner can borrow another command's Supervisor. Consume its
+    # private settings before loading collection constants or starting Django.
+    if sys.argv[1:3] == ["run", "--no-stdin"] and os.environ.get("SUPERVISOR_PROCESS_NAME"):
+        if path := os.environ.pop("ARCHIVEBOX_RUNNER_ENV", None):
+            import json
+
+            with open(path) as stream:
+                info = os.fstat(stream.fileno())
+                if not os.path.basename(path).startswith("archivebox-runner-") or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                    raise ValueError("Expected a private foreground runner environment")
+                changes = json.load(stream)
+                os.unlink(path)
+            for key, value in changes.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
     from archivebox.config.constants import CONSTANTS
 
     os.environ.setdefault("ABX_PLUGINS_DIR", str(CONSTANTS.USER_PLUGINS_DIR))

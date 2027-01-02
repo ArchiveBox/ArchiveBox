@@ -308,6 +308,19 @@ def test_plain_text_metadata_and_private_access(client, snapshot):
     assert b"A useful article" not in response.content
 
 
+def test_admin_landmarks_and_magnification(admin_client):
+    from django.test import Client
+
+    for session, path in ((Client(), "/admin/login/"), (admin_client, "/admin/"), (admin_client, "/admin/core/snapshot/")):
+        response = session.get(path, HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 200
+        soup = fromstring(response.content.decode())
+        assert len(soup.xpath('//main | //*[@role="main"]')) == 1
+        viewport = soup.xpath('//meta[@name="viewport"]/@content')[0]
+        assert "user-scalable=no" not in viewport and "maximum-scale" not in viewport
+        assert not soup.xpath("//img[not(@alt)]")
+
+
 def test_main_form_accessible_names(admin_client):
     for path in ("/admin/core/snapshot/", "/admin/personas/persona/add/", "/add/"):
         response = admin_client.get(path, HTTP_HOST=ADMIN_TEST_HOST, follow=True)
@@ -369,7 +382,8 @@ def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_serv
                     node
                     for node in tree
                     if not node.get("ignored")
-                    and node.get("role", {}).get("value") in {"button", "textbox", "combobox", "checkbox", "link"}
+                    and node.get("role", {}).get("value")
+                    in {"button", "textbox", "combobox", "checkbox", "link", "switch", "tab", "searchbox"}
                 ]
                 unnamed = [
                     {
@@ -381,9 +395,32 @@ def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_serv
                 ]
                 assert not unnamed, (path, unnamed)
                 assert any(node.get("role", {}).get("value") == "main" and not node.get("ignored") for node in tree), path
+                if path == "/public/":
+                    cover = page.locator(".files-icon-pile-cover").first
+                    cover.focus()
+                    popup = page.locator(".files-icon-pile-popup:visible")
+                    expect(popup).to_have_count(1)
+                    popup.locator("a").first.focus()
+                    page.keyboard.press("Escape")
+                    expect(cover).to_be_focused()
+                    expect(popup).to_have_count(0)
+                    expect(cover).to_have_attribute("aria-expanded", "false")
                 if path == "/add/":
                     page.locator(".crawl-options > summary").filter(has_text="Crawl plugins").click()
                 if path in ("/add/", "/admin/personas/persona/add/"):
+                    # Switches sit next to tabs visually, but aren't options in the tablist.
+                    nodes = cdp.send("Accessibility.getFullAXTree")["nodes"]
+                    sidebar = next(
+                        node
+                        for node in nodes
+                        if node.get("name", {}).get("value") == "Plugin settings" and node["role"]["value"] == "complementary"
+                    )
+                    switches = [
+                        node
+                        for node in nodes
+                        if node["role"]["value"] == "switch" and node.get("name", {}).get("value", "").endswith(" from sidebar")
+                    ]
+                    assert switches and all(node["parentId"] == sidebar["nodeId"] for node in switches)
                     # The sidebar and every nested URL editor have independent selections.
                     for tablist in page.locator('#plugin-settings [role="tablist"]').all():
                         assert tablist.locator('[role="tab"][aria-selected="true"]').count() == 1
@@ -405,6 +442,7 @@ def test_browser_accessibility_tree_and_keyboard(snapshot, admin_user, live_serv
             stack = page.locator(".output-stack-article_text")
             stack.click()
             assert stack.get_attribute("aria-expanded") == "true"
+            expect(page.locator(".stack-tray").get_by_role("heading", level=2).first).to_be_visible()
             preview = page.locator('.stack-tray .thumb-body a[target="preview"]').first
             preview.click()
             assert preview.get_attribute("aria-current") == "true"

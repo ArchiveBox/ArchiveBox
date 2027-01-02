@@ -219,8 +219,22 @@ def test_add_bookmarks_import_reuses_tags_in_any_case(initialized_archive, https
         # A parser enabled by itself, or selected, still reads the import alone.
         (["--plugins=wget"], {"PARSE_NETSCAPE_URLS_ENABLED": "True"}, {}, {}, ["/bookmark"]),
         (["--plugins=wget,parse_netscape_urls"], {}, {}, {}, ["/bookmark"]),
+        # A parser that cannot read the source must not trigger auto detection.
+        (["--plugins=wget", "--parser=jsonl"], {}, {}, {}, []),
+        (["--plugins=wget,parse_netscape_urls"], {"PARSE_NETSCAPE_URLS_ENABLED": "False"}, {}, {}, []),
     ],
-    ids=["cli", "env", "machine", "env-parsers-off", "machine-parsers-off", "persona-parsers-off", "env-parser-on", "selected-parser"],
+    ids=[
+        "cli",
+        "env",
+        "machine",
+        "env-parsers-off",
+        "machine-parsers-off",
+        "persona-parsers-off",
+        "env-parser-on",
+        "selected-parser",
+        "explicit-parser",
+        "disabled-selection",
+    ],
 )
 def test_add_reads_import_with_selected_capture_plugins(
     initialized_archive,
@@ -272,7 +286,8 @@ def test_add_reads_import_with_selected_capture_plugins(
         assert set(Snapshot.objects.values_list("url", flat=True)) == {httpserver.url_for(path) for path in imported}
         # Parsing the import must not add parsers to each page's capture.
         captured = set(ArchiveResult.objects.values_list("plugin", flat=True))
-        assert captured == ({"wget", "parse_netscape_urls"} if "--plugins=wget,parse_netscape_urls" in args else {"wget"})
+        expected = {"wget", "parse_netscape_urls"} if "--plugins=wget,parse_netscape_urls" in args else {"wget"}
+        assert captured == (expected if imported else set())
 
 
 @pytest.mark.timeout(180)

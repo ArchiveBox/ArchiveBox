@@ -192,7 +192,7 @@ def queue_persona_deletion(sender, instance, using, **kwargs):
     # Django clears instance.pk before an outer admin transaction commits.
     # Capture identity only. Resolving persona.path would already read disk.
     pk, name = instance.pk.hex, instance.name
-    from archivebox.workers.archive_jobs import pending_account_deletion
+    from archivebox.workers.filesystem_background_jobs import pending_account_deletion
 
     parent_id = None if instance.created_by.is_active else pending_account_deletion(instance.created_by_id, using)
     local = Machine.current_readonly(fields=("pk",))
@@ -205,13 +205,15 @@ def queue_persona_deletion(sender, instance, using, **kwargs):
     remote = [cleanup_command("storage-delete", instance, "", [], target=target) for target in targets if target]
 
     def enqueue(machine):
-        jobs = [Process.archive_job("storage-delete", cmd, machine_id=machine.pk, parent_id=parent_id) for cmd in remote]
+        jobs = [Process.filesystem_background_job("storage-delete", cmd, machine_id=machine.pk, parent_id=parent_id) for cmd in remote]
         # A peer may have been offline since its last profile download. Its
         # local cleanup is independent of the currently configured bucket.
         for peer in set(peers) | {machine.pk}:
             kind = "persona-delete-local"
             cmd = signing.dumps([str(peer), pk, name], salt=kind)
-            jobs.append(Process.archive_job(kind, [cmd], machine_id=peer, parent_id=parent_id if peer == machine.pk else None))
+            jobs.append(
+                Process.filesystem_background_job(kind, [cmd], machine_id=peer, parent_id=parent_id if peer == machine.pk else None),
+            )
         Process.objects.using(using).bulk_create(jobs)
         # Local-only installations may have no storage worker. Try this
         # machine after commit and leave failed removals for the runner.
@@ -232,7 +234,7 @@ def pending_persona_deletions(*, due=True, include_storage=False):
         kinds.append("storage-delete-local")
     if due:
         Machine.current()
-    pending = Process.objects.archive_jobs(kinds, statuses=("queued",))
+    pending = Process.objects.filesystem_background_jobs(kinds, statuses=("queued",))
     return pending.filter(retry_at__lte=Now()) if due else pending
 
 
@@ -246,7 +248,7 @@ def deleting_persona_names():
 
 
 def drain_persona_deletions():
-    from archivebox.workers.archive_jobs import archive_jobs
+    from archivebox.workers.filesystem_background_jobs import filesystem_background_jobs
 
     for job in pending_persona_deletions().order_by("retry_at")[:50]:
         try:
@@ -255,7 +257,7 @@ def drain_persona_deletions():
                 raise ValueError("Persona deletion belongs to another machine")
             with storage_claim(job) as lost:
                 if lost is not None:
-                    archive_jobs()[job.worker_type]["run"](pk, name, lost)
+                    filesystem_background_jobs()[job.worker_type]["run"](pk, name, lost)
         except Exception:
             logger.exception("Local persona deletion %s remains queued", job.pk)
 
@@ -284,7 +286,7 @@ def queue_peer_cleanup(capture, *, plugin="", replaced=None, using="default"):
         kind = "storage-refresh"
     cmd = cleanup_command(kind, capture, plugin, names)
     Process.objects.using(using).bulk_create(
-        [Process.archive_job(kind, cmd, machine_id=peer) for peer in peers],
+        [Process.filesystem_background_job(kind, cmd, machine_id=peer) for peer in peers],
     )
 
 
@@ -365,7 +367,7 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None, marker=N
     if isinstance(capture, Snapshot) and not plugin and not marker:
         marker = deletion_marker()
 
-    from archivebox.workers.archive_jobs import pending_account_deletion
+    from archivebox.workers.filesystem_background_jobs import pending_account_deletion
 
     owner = (capture.owner if isinstance(capture, Snapshot) else None) or capture.created_by
     parent_id = None if plugin or owner.is_active else pending_account_deletion(owner.pk, using)
@@ -377,7 +379,9 @@ def queue_remote_deletion(capture, using, *, result=None, machine=None, marker=N
 
         def save_jobs():
             owner = machine or Machine.current()
-            jobs.bulk_create([Process.archive_job("storage-delete", cmd, machine_id=owner.pk, parent_id=parent_id) for cmd in commands])
+            jobs.bulk_create(
+                [Process.filesystem_background_job("storage-delete", cmd, machine_id=owner.pk, parent_id=parent_id) for cmd in commands],
+            )
 
         if machine:
             save_jobs()
@@ -464,7 +468,7 @@ def drain_deletions(storage, *, local_only=False):
     from .workers import active_upload
     from archivebox.core.models import Snapshot
 
-    from archivebox.workers.archive_jobs import archive_jobs
+    from archivebox.workers.filesystem_background_jobs import filesystem_background_jobs
 
     # Keep local cache removal pinned to its origin. Signed remote deletes
     # can be drained by a peer after validating the storage destination.
@@ -473,7 +477,9 @@ def drain_deletions(storage, *, local_only=False):
     if storage.remote is not None:
         kinds.extend(["storage-delete", "storage-refresh"])
     pending = (
-        Process.objects.archive_jobs(kinds, statuses=("queued",), include_shared=True).filter(retry_at__lte=Now()).order_by("retry_at")
+        Process.objects.filesystem_background_jobs(kinds, statuses=("queued",), include_shared=True)
+        .filter(retry_at__lte=Now())
+        .order_by("retry_at")
     )
     for job in list(pending[:50]):
         try:
@@ -491,7 +497,7 @@ def drain_deletions(storage, *, local_only=False):
                 continue
             with storage_claim(job) as lost:
                 if lost is not None:
-                    archive_jobs()[job.worker_type]["run"](model, pk, plugin, names, job, lost, storage, *details)
+                    filesystem_background_jobs()[job.worker_type]["run"](model, pk, plugin, names, job, lost, storage, *details)
         except Exception:
             logger.exception("Storage deletion %s remains queued", job.pk)
 
@@ -540,11 +546,11 @@ def queue_marked_deletion(directory, marker, remote, *, expired=False):
     cmd = cleanup_command(kind, capture, "", {name: marker}, marker=marker if expired else None)
     with transaction.atomic():
         if expired:
-            if Process.objects.archive_jobs([kind], statuses=("queued",), include_shared=True).filter(cmd=cmd).exists():
+            if Process.objects.filesystem_background_jobs([kind], statuses=("queued",), include_shared=True).filter(cmd=cmd).exists():
                 return
         elif directory.name in pending_deletions({directory.name}) or Snapshot.objects.filter(pk=directory.name).exists():
             return
-        Process.archive_job(kind, cmd, machine_id=machine.pk).save(force_insert=True)
+        Process.filesystem_background_job(kind, cmd, machine_id=machine.pk).save(force_insert=True)
 
 
 def delete_outputs(model, pk, plugin, names, job, lost, storage, marker_text=None):

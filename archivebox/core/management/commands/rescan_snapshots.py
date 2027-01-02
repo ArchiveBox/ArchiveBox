@@ -6,7 +6,7 @@ from uuid import UUID
 from django.core.management.base import BaseCommand, CommandError
 
 from archivebox.machine.models import Process
-from archivebox.workers.archive_jobs import RESCAN_COMMAND, archive_jobs, rescan_command, job_queue
+from archivebox.workers.filesystem_background_jobs import RESCAN_COMMAND, filesystem_background_jobs, rescan_command, job_queue
 
 
 class Command(BaseCommand):
@@ -18,7 +18,7 @@ class Command(BaseCommand):
         parser.add_argument("--process-id", type=UUID, required=True)
 
     def handle(self, *args, **options):
-        process = Process.objects.archive_jobs(job_queue.worker_types(scanned=True)).get(pk=options["process_id"])
+        process = Process.objects.filesystem_background_jobs(job_queue.worker_types(scanned=True)).get(pk=options["process_id"])
         prefix: list[str] = list(RESCAN_COMMAND)
         if options["storage"]:
             prefix.append(f"--storage={options['storage']}")
@@ -29,7 +29,7 @@ class Command(BaseCommand):
         try:
             if prefix != rescan_command():
                 raise ValueError("Storage destination changed.")
-            job = archive_jobs()[process.worker_type]
+            job = filesystem_background_jobs()[process.worker_type]
             job["run"](job["parse"](options["paths"]), process.pk)
             code = 0
         except (OSError, ValueError) as error:

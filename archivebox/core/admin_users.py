@@ -22,11 +22,12 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 
 from archivebox.auth.forms import validate_archive_username
+from archivebox.base_models.admin import AdminActionForm
 from archivebox.core.models import Snapshot
 from archivebox.core.permissions import can_view_snapshots, is_superuser, scoped_records
 from archivebox.exports.urls import build_snapshot_export_urls
 from django_abx_search.pagination.db import preview_query_budget, preview_timed_out
-from archivebox.workers.archive_jobs import enqueue_archive_user_delete
+from archivebox.workers.filesystem_background_jobs import enqueue_archive_user_delete
 from django_permission_grid.widgets import PermissionWidget
 
 
@@ -41,6 +42,7 @@ def _recent_records(queryset):
 
 
 class CustomUserAdmin(UserAdmin):
+    action_form = AdminActionForm
     sort_fields = ["id", "email", "username", "is_superuser", "last_login", "date_joined"]
     list_display = ["username", "snapshot_count_column", "id", "email", "is_superuser", "last_login", "date_joined"]
     readonly_fields = ("snapshot_set", "archiveresult_set", "tag_set", "apitoken_set", "rule_set")

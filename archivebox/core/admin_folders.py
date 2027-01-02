@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404
 from django.template.loader import render_to_string
 from django.urls import path
 
+from archivebox.base_models.admin import AdminActionForm
 from archivebox.core.permissions import can_manage_sharing, scoped_records
 from archivebox.core.admin_permissions import PermissionsAdminMixin
 from archivebox.core.models import Folder, Snapshot
@@ -54,6 +55,7 @@ class FolderForm(forms.ModelForm):
 
 
 class FolderAdmin(SmartFolderAdminMixin, PermissionsAdminMixin):
+    action_form = AdminActionForm
     permission_choices = cast(Field, Folder._meta.get_field("permissions")).choices
     change_form_template = "admin/archivebox_change_form.html"
     change_list_template = "admin/core/folder/change_list.html"

@@ -33,7 +33,7 @@
 <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
 <link href="../shadcn-theme.css" rel="stylesheet"/>
-<link href="../styles.css?v=videos-2" rel="stylesheet"/>
+<link href="../styles.css?v=videos-3" rel="stylesheet"/>
 <script defer="" src="../install.js?v=quickstart-platforms-v3"></script>
 <script defer="" src="../platform-cta.js"></script>
 <script src="../video.js" defer></script>
@@ -211,7 +211,9 @@
 <li>将机器可读的元数据保存在 JSON 和 SQLite 中。</li>
 <li>通过 ArchiveBox 生态系统扩展提取管道。</li>
 </ul>
-<figure class="card-shot card-shot--crawl-options"><a href="/screenshots/add-urls-tablet.png"><img alt="添加页面上的存档深度、域和子路径范围、URL 允许列表和 URL 拒绝列表选项" height="1366" loading="lazy" src="/screenshots/add-urls-tablet.png" width="1024"/></a></figure>
+<button class="video-playback" type="button" aria-label="播放或暂停展示整个归档集合中域名分组的视频">
+  <video class="card-video" src="../assets/networkgraph.mp4" poster="../assets/networkgraph.jpg" width="896" height="506" autoplay muted loop playsinline preload="none" loading="lazy"></video>
+</button>
 </article>
 </div>
 </section>
@@ -388,7 +390,7 @@ archivebox server 0.0.0.0:5797</code></pre></div></div></div></div>
 <div class="section-heading configuration-heading">
 <div>
 <p class="eyebrow">配置</p>
-<h2>50 多个插件和灵活的配置选项。</h2>
+<h2>150 多个插件和灵活的配置选项。</h2>
 <p><a href="https://plugins.archivebox.io/"><strong>浏览插件和提取器 ↗</strong></a></p>
 </div>
 <ul aria-label="特色插件" class="plugin-stack">
@@ -410,19 +412,9 @@ archivebox server 0.0.0.0:5797</code></pre></div></div></div></div>
 <span aria-hidden="true" class="card-icon"><svg viewbox="0 0 24 24"><path d="M4 3v7m0 4v7M12 3v11m0 4v3M20 3v3m0 4v11M1 10h6m2 8h6m2-12h6"></path></svg></span>
 <h3>调整页面捕获方式</h3>
 <p>使用 <code>TIMEOUT</code> 对于慢速网络， <code>CHECK_SSL_VALIDITY</code> 对于证书损坏的网站， <code>PUBLIC_INDEX</code>, <code>PUBLIC_SNAPSHOTS</code>， 和 <code>PUBLIC_ADD_VIEW</code> 用于阻止明显机器人的网站的发布策略和浏览器用户代理设置。</p>
-<div class="ab-terminal">
-<div class="ab-terminal__bar">
-<div class="ab-terminal__dots"><span aria-hidden="true" class="ab-terminal__dot"> </span><span aria-hidden="true" class="ab-terminal__dot"> </span><span aria-hidden="true" class="ab-terminal__dot"> </span></div>
-<span>archivebox config</span>
-</div>
-<div class="ab-terminal__body">
-<pre><span class="ab-prompt">$</span> <span class="ab-cmd">ArchiveBox配置</span>                         <span class="ab-dim"># 查看完整配置</span>
-<span class="ab-prompt">$</span> <span class="ab-cmd">archivebox 配置 --get CHROME_BINARY</span>
-<span class="ab-prompt">$</span> <span class="ab-cmd">archivebox 配置 --set TIMEOUT=240</span>
-<span class="ab-prompt">$</span> <span class="ab-cmd">archivebox 配置 --set PUBLIC_INDEX=False</span>
-<span class="ab-prompt">$</span> <span class="ab-cmd">env CHROME_BINARY=chromium archivebox 添加 'https://example.com'</span></pre>
-</div>
-</div>
+<button class="video-playback" type="button" aria-label="播放或暂停 ArchiveBox 初始设置向导视频">
+  <video class="card-video" src="../assets/setup.mp4" poster="../assets/setup.jpg" width="700" height="406" autoplay muted loop playsinline preload="none" loading="lazy"></video>
+</button>
 </article>
 <article>
 <span aria-hidden="true" class="card-icon"><svg viewbox="0 0 24 24"><path d="M8 3v5m8-5v5M6 8h12v4a6 6 0 0 1-12 0V8Zm6 10v4"></path></svg></span>

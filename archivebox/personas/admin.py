@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, JsonResponse
-from django.shortcuts import redirect
+from django.shortcuts import redirect, render
 from django.template.loader import render_to_string
 from django.urls import path, reverse
 from django.utils.html import format_html
@@ -76,21 +76,6 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             },
         ),
         (
-            "Browser Import",
-            {
-                "fields": (
-                    "import_mode",
-                    "import_discovered_profile",
-                    "import_source",
-                    "import_profile_name",
-                    "import_copy_profile",
-                    "import_extract_cookies",
-                    "import_capture_storage",
-                ),
-                "classes": ("card", "wide", "persona-card-import"),
-            },
-        ),
-        (
             "Advanced",
             {
                 "fields": ("config",),
@@ -108,7 +93,7 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 "classes": ("card", "wide", "persona-card-browser"),
             },
         ),
-        add_fieldsets[2],
+        add_fieldsets[1],
         (
             "Details",
             {
@@ -157,6 +142,7 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 "persona": obj,
                 "state": browser_state_summary(obj),
                 "can_change": getattr(obj, "_browser_state_can_change", False),
+                "form": getattr(obj, "_browser_state_form", None),
                 "server_url": getattr(obj, "_browser_state_server_url", ""),
                 "state_url": reverse("admin:personas_persona_browser_state", args=[obj.pk]),
             },
@@ -200,6 +186,11 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def get_urls(self):
         return [
             path(
+                "<hexuuid:object_id>/browser-import/",
+                self.admin_site.admin_view(self.browser_import_view),
+                name="personas_persona_browser_import",
+            ),
+            path(
                 "<hexuuid:object_id>/browser-state/",
                 self.admin_site.admin_view(require_POST(self.browser_state_view)),
                 name="personas_persona_browser_state",
@@ -210,6 +201,21 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
                 name="personas_persona_duplicate_settings",
             ),
         ] + super().get_urls()
+
+    def browser_import_view(self, request, object_id):
+        persona = self.get_object(request, str(object_id))
+        if persona is None:
+            raise Http404
+        if not self.has_change_permission(request, persona):
+            raise PermissionDenied
+        from archivebox.core.routes_util import get_api_base_url
+
+        form = PersonaAdminForm(instance=persona, load_profiles=True)
+        return render(
+            request,
+            "admin/personas/persona/browser_import.html",
+            {"form": form, "persona": persona, "server_url": get_api_base_url(request=request)},
+        )
 
     def browser_state_view(self, request, object_id):
         persona = self.get_object(request, str(object_id))
@@ -308,13 +314,22 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         return super().get_form(request, obj=obj, change=change, **kwargs)
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
-        if obj is not None:
-            from archivebox.core.routes_util import get_api_base_url
+        from archivebox.core.routes_util import get_api_base_url
 
+        context["server_url"] = get_api_base_url(request=request)
+        if obj is not None:
+            obj._browser_state_form = context["adminform"].form
             obj._browser_state_can_change = self.has_change_permission(request, obj)
-            obj._browser_state_server_url = get_api_base_url(request=request)
+            obj._browser_state_server_url = context["server_url"]
         context["detected_profile_count"] = len(context["adminform"].form.discovered_profiles) if add else 0
         return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
+
+    def response_post_save_add(self, request, obj):
+        # The extension needs a saved Persona. Keep the server URL and the
+        # next steps in view once the new name is available for sync.
+        if request.POST.get("import_mode") == "extension":
+            return redirect(reverse("admin:personas_persona_change", args=[obj.pk]) + "#persona-extension-setup")
+        return super().response_post_save_add(request, obj)
 
     def save_model(self, request, obj, form, change):
         old_path = None

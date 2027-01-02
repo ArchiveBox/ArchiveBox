@@ -265,6 +265,62 @@ finally:
     assert result.returncode == 0, result.stderr
 
 
+def test_postgres_http_worker_releases_connection_before_remote_download(pg_server, tmp_path):
+    import sys
+
+    env = pg_cli_env(pg_server, unique_dbname(), disable_extractors=True)
+    init = run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, timeout=300)
+    assert init.returncode == 0, init.stderr
+    probe = """
+import sys
+from pathlib import Path
+from threading import Semaphore
+from archivebox.workers.http_server import WorkerApplication
+
+WorkerApplication.load()
+from archivebox import tests
+from archivebox.core.models import Snapshot
+from archivebox.core.routes_util import get_snapshot_host
+from archivebox.crawls.models import Crawl
+from archivebox.storage.backends import archive_storage
+from archivebox.storage.models import File
+from django.conf import settings
+from django.db import connection
+from django.test import Client, override_settings
+from django_filesystem_migrations.storage import _downloads
+
+bucket = Path.cwd() / "bucket"
+backend = dict(BACKEND="django.core.files.storage.FileSystemStorage", OPTIONS=dict(location=bucket))
+with override_settings(ARCHIVE_STORAGE_CACHE_MAX_BYTES=1024**2, STORAGES=dict(settings.STORAGES, archive_remote=backend)):
+    crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls, config={"PERMISSIONS":"public"}, status="sealed", retry_at=None)
+    key = (snapshot.output_dir / "screenshot/screenshot.png").relative_to(archive_storage().location).as_posix()
+    image = (Path(tests.__file__).parent / "fixtures/redirected-image/image.png").read_bytes()
+    File.objects.bulk_create([File(snapshot=snapshot, path=key, size=len(image))])
+    (bucket / key).parent.mkdir(parents=True)
+    (bucket / key).write_bytes(image)
+
+    # Inspect the actual semaphore boundary. Checking only after consuming
+    # the response would miss the connection held while waiting for I/O.
+    held = []
+    def observe(frame, event, arg):
+        if event == "call" and frame.f_code is Semaphore.acquire.__code__ and frame.f_locals["self"] is _downloads:
+            held.append(connection.connection is not None)
+    sys.setprofile(observe)
+    try:
+        response = Client().get("/screenshot/screenshot.png?raw=1", headers={"Host": get_snapshot_host(str(snapshot.pk))})
+    finally:
+        sys.setprofile(None)
+    assert response.status_code == 200, response.status_code
+    assert b"".join(response.streaming_content) == image
+    assert connection.connection is None
+    assert held == [False], held
+WorkerApplication.shutdown()
+"""
+    result = subprocess.run([sys.executable, "-c", probe], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+
+
 def test_init_creates_postgres_schema(pg_server, tmp_path):
     """Fresh init against postgres should create the database + full schema, and no sqlite file."""
     dbname = unique_dbname()
@@ -1733,11 +1789,11 @@ register_storage_worker()
 
 
 @pytest.mark.parametrize("engine", ["sqlite", "postgres"])
-def test_web_only_archive_jobs(request, tmp_path, engine):
+def test_web_only_filesystem_background_jobs(request, tmp_path, engine):
     nodes, common = _storage_nodes(request, tmp_path, engine)
     web, worker = nodes[:2]
     common += """
-from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE, enqueue_crawl_owner_transfer, job_queue
+from archivebox.workers.filesystem_background_jobs import TRANSFER_WORKER_TYPE, enqueue_crawl_owner_transfer, job_queue
 from archivebox.machine.models import Process
 from django.contrib.auth import get_user_model
 Process.current()
@@ -1756,7 +1812,7 @@ with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
     dispatch = (
         common
         + """
-assert not Process.objects.archive_jobs([TRANSFER_WORKER_TYPE]).exists()
+assert not Process.objects.filesystem_background_jobs([TRANSFER_WORKER_TYPE]).exists()
 assert job_queue.pending().get().worker_type == TRANSFER_WORKER_TYPE
 with override_settings(STORAGES={"default": settings.STORAGES["default"]}):
     assert not job_queue.pending().exists()
@@ -1779,7 +1835,7 @@ def test_storage_progress_across_workers(request, tmp_path, engine, resume):
 import os
 from django.utils import timezone
 from archivebox.storage.workers import reconcile, scan_captures, upload_capture
-from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
+from archivebox.workers.filesystem_background_jobs import UPLOAD_WORKER_TYPE
 from archivebox.storage.backends import archive_storage
 storage = archive_storage()
 crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/")
@@ -1822,8 +1878,8 @@ assert File.objects.filter(snapshot=snapshot, path__endswith="/title/title.txt")
             common
             + """
 import time
-from archivebox.workers.archive_jobs import job_queue
-from archivebox.workers.archive_jobs import UPLOAD_WORKER_TYPE
+from archivebox.workers.filesystem_background_jobs import job_queue
+from archivebox.workers.filesystem_background_jobs import UPLOAD_WORKER_TYPE
 from archivebox.storage.workers import queued_captures
 from archivebox.machine.models import Process
 with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
@@ -1840,8 +1896,8 @@ with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
     assert row["indeterminate"], row
     # Monitoring may read a peer's counter. A worker must opt in
     # explicitly to see any other machine's queue.
-    assert not Process.objects.archive_jobs(["storage-upload"]).filter(status="queued").exists()
-    worker = Process.objects.archive_jobs(["storage-upload"], all_machines=True).get(status="queued")
+    assert not Process.objects.filesystem_background_jobs(["storage-upload"]).filter(status="queued").exists()
+    worker = Process.objects.filesystem_background_jobs(["storage-upload"], all_machines=True).get(status="queued")
     assert row["detail"] == worker.machine.hostname + " · www.postgresql.org", row
     assert not list(queued_captures([], worker_type=UPLOAD_WORKER_TYPE))
 """
@@ -1856,7 +1912,7 @@ with override_settings(ARCHIVE_STORAGE_UPLOAD=False):
     completed = (
         common
         + """
-from archivebox.workers.archive_jobs import job_queue
+from archivebox.workers.filesystem_background_jobs import job_queue
 assert not job_queue.rows(live=True)
 assert File.objects.filter(path__endswith="/title/title.txt").count() == 2
 """

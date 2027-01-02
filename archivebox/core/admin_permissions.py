@@ -511,7 +511,7 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         return [(value, label, PERMISSIONS_META[value][0]) for value, label in self.permission_choices]
 
     @admin.display(
-        description=format_html('<span title="Visibility" aria-label="Visibility">{}</span>', render_permission_icon("private")),
+        description=format_html('<span role="img" title="Visibility" aria-label="Visibility">{}</span>', render_permission_icon("private")),
         ordering="permissions",
     )
     def permissions_badge(self, obj):

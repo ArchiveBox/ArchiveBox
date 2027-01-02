@@ -772,6 +772,7 @@ def test_crawl_runner_uses_real_lib_dir_for_machine_binary_config(tmp_path, herm
         "ABX_INSTALL_CACHE": {"wget": "2026-03-24T00:00:00+00:00"},
     }
     machine.refresh_from_db()
+    assert machine.config is not None
     assert machine.config["CHROME_ISOLATION"] == runner.base_config["CHROME_ISOLATION"] == "snapshot"
     assert machine.config["CHROME_USER_DATA_DIR"] == "/tmp/stale-profile"
     assert "/tmp/stale-profile" not in runner.base_config.values()

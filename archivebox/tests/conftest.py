@@ -979,6 +979,17 @@ def cleanup_process_group(group_pid: int | None, *child_pids: int | None) -> Non
     assert not alive, f"processes did not stop after SIGTERM: {[proc.pid for proc in alive]}"
 
 
+def public_document_denylist(url: str) -> str:
+    # The default Persona excludes even public shares on document hosts.
+    # Opt the test crawl into its published URL and keep unrelated presets.
+    from archivebox.config.url_presets import default_url_exclusions
+    from archivebox.crawls.models import Crawl
+
+    return "\n".join(
+        rule for rule in default_url_exclusions().splitlines() if Crawl.url_passes_compiled_filters(url, allowlist=[], denylist=[rule])
+    )
+
+
 def cli_env(
     overrides: Mapping[str, str] | None = None,
     *,

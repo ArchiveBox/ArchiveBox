@@ -6,9 +6,10 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -47,7 +48,7 @@ def supervisord(data_dir: Path | None = None) -> Supervisord:
 
     runtime_dir = get_or_create_working_tmp_dir(autofix=True, quiet=False)
     assert runtime_dir, "Failed to find or create a writable TMP_DIR!"
-    manager = Supervisord(
+    manager = ArchiveBoxSupervisord(
         data_dir=data_dir,
         runtime_dir=runtime_dir,
         logs_dir=CONSTANTS.LOGS_DIR,
@@ -271,6 +272,50 @@ def enable_allauth() -> None:
         supervisor.signalProcess("worker_uvicorn", "SIGTERM" if os.environ.get("WEB_CONCURRENCY") == "1" else "SIGHUP")
 
 
+def _runner_input_hashes() -> dict[str, str]:
+    from hashlib import sha256
+
+    from archivebox.config.common import _archivebox_config_input_names, _LEGACY_CONFIG_ALIASES
+    from archivebox.config.configset import RUNTIME_REPORTING_CONFIG_KEYS
+    from archivebox.plugins.discovery import plugins
+
+    # Supervisor may belong to a server or an earlier add. Preserve raw aliases,
+    # explicit empties and removals without promoting saved settings to env vars.
+    # Supervisor owns the worker's executable search path and runtime directory.
+    keys = _archivebox_config_input_names() | plugins.input_names | _LEGACY_CONFIG_ALIASES.keys() | {"PUBLIC_SNAPSHOTS"}
+    keys -= RUNTIME_REPORTING_CONFIG_KEYS | {"PATH", "TMP_DIR"}
+    return {key: sha256(os.fsencode(value)).hexdigest() for key, value in os.environ.items() if key.upper() in keys}
+
+
+class ArchiveBoxSupervisord(Supervisord):
+    def create_supervisord_config(self, log_file: Path):
+        super().create_supervisord_config(log_file)
+        # Compose shares the socket across PID namespaces. Only the launching
+        # process can observe the inherited inputs. Record fingerprints beside
+        # the socket before it opens, without persisting any setting values.
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.runtime_dir, delete=False) as stream:
+            json.dump(_runner_input_hashes(), stream)
+        os.replace(stream.name, self.runtime_dir / "supervisord.env.json")
+
+
+@contextmanager
+def _runner_environment(runtime_dir: Path, worker):
+    inherited = json.loads((runtime_dir / "supervisord.env.json").read_text())
+    current = _runner_input_hashes()
+    changes = {key: os.environ.get(key) for key in inherited.keys() | current.keys() if inherited.get(key) != current.get(key)}
+    if not changes:
+        yield
+        return
+
+    # Program files are readable in the worker admin. Only a reference to the
+    # private file belongs there. Close it before launch and clean up failed starts.
+    with tempfile.NamedTemporaryFile(mode="w", dir=runtime_dir, prefix="archivebox-runner-", delete_on_close=False) as stream:
+        json.dump(changes, stream)
+        stream.close()
+        worker["environment"] += f",ARCHIVEBOX_RUNNER_ENV={json.dumps(stream.name)}"
+        yield
+
+
 def run_runner_worker(
     args: list[str],
     *,
@@ -312,18 +357,19 @@ def run_runner_worker(
             on_abort=on_abort,
         )
 
-    return supervisord().run_worker(
-        supervisor,
-        worker,
-        services=services,
-        keep_running=keep_running,
-        takeover_in_progress=takeover_in_progress,
-        abort_marker="ARCHIVEBOX_CRAWL_ABORTED",
-        prompt_prefix="ARCHIVEBOX_HOOK_INTERRUPTED ",
-        interrupt_prompt=interrupt_prompt if interactive_interrupts else None,
-        force_exit_message=b"\n[!] Forcing aborted crawl to exit now.\n",
-        interrupt_message="[*] Forwarding Ctrl+C to the active crawl hook...",
-    )
+    with _runner_environment(supervisord().runtime_dir, worker):
+        return supervisord().run_worker(
+            supervisor,
+            worker,
+            services=services,
+            keep_running=keep_running,
+            takeover_in_progress=takeover_in_progress,
+            abort_marker="ARCHIVEBOX_CRAWL_ABORTED",
+            prompt_prefix="ARCHIVEBOX_HOOK_INTERRUPTED ",
+            interrupt_prompt=interrupt_prompt if interactive_interrupts else None,
+            force_exit_message=b"\n[!] Forcing aborted crawl to exit now.\n",
+            interrupt_message="[*] Forwarding Ctrl+C to the active crawl hook...",
+        )
 
 
 def format_runtime_components(components: list[str] | tuple[str, ...]) -> str:

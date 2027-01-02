@@ -121,9 +121,8 @@
     frame.addEventListener('load', () => {
       const doc = frame.contentDocument;
       if (row.dataset.section === 'persona') {
-        const panel = doc.querySelector('#plugin-panel-system-crawl_defaults');
-        if (!panel) { row.dataset.status = 'warning'; return; }
-        panel.focus({preventScroll: true});
+        // A URL fragment would scroll past Browser Import on first open.
+        if (!doc.querySelector(frame.dataset.panel)) { row.dataset.status = 'warning'; return; }
         doc.querySelector('#persona_form').addEventListener('submit', event => event.preventDefault());
         // The editor already tracks changes and undos across all its widgets.
         const toolbar = doc.querySelector('.admin-toolbar:has(.ab-settings-save-top)');
@@ -637,7 +636,7 @@
       // Init creates the persona before setup. Its own visibility takes
       // precedence over Machine defaults, including on the very first Add.
       const persona = section('persona').querySelector('iframe');
-      const url = persona.dataset.src.split('#')[0];
+      const url = persona.dataset.src;
       const doc = persona.src ? persona.contentDocument : await parse(await fetch(url));
       const form = doc.querySelector('#persona_form');
       if (!form || (persona.src && !form.querySelector('[name=settings_editor]'))) {
@@ -656,7 +655,9 @@
         form.querySelector('#plugin-settings').remove();
       }
       const values = new FormData(form);
-      if (values.has('settings_changed') || (!permissionsInput.disabled && values.get('permissions') !== permissionsInput.value)) {
+      // One-time imports change browser state even without any setting edits.
+      const importing = values.get('import_discovered_profile') || values.get('import_source')?.trim();
+      if (importing || values.has('settings_changed') || (!permissionsInput.disabled && values.get('permissions') !== permissionsInput.value)) {
         if (!permissionsInput.disabled) values.set('permissions', permissionsInput.value);
         values.set('settings_editor', '1');
         values.set('_continue', '1');

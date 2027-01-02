@@ -78,7 +78,7 @@ window.LiveProgress(ui => {
         const adminUrl = snapshot.admin_url || `/admin/core/snapshot/${snapshot.id || 'unknown'}/change/`;
         const canCancel = snapshot.status === 'queued' || snapshot.status === 'started';
         const cancelBtn = canCancel
-            ? `<button class="cancel-item-btn" data-cancel-type="snapshot" data-action="cancel" data-action-url="/api/v1/core/snapshot/${snapshot.id}" data-snapshot-id="${snapshot.id}" data-task-id="${snapshot.id}" data-label="✕" title="Cancel snapshot">✕</button>`
+            ? `<button class="cancel-item-btn" data-cancel-type="snapshot" data-action="cancel" data-action-url="/api/v1/core/snapshot/${snapshot.id}" data-snapshot-id="${snapshot.id}" data-task-id="${snapshot.id}" data-label="✕" aria-label="Cancel snapshot" title="Cancel snapshot">✕</button>`
             : '';
         // Queued snapshots with nothing to report yet render as one compact
         // line; the status badge and cancel button already convey the state.
@@ -258,7 +258,7 @@ window.LiveProgress(ui => {
             : '';
         const canCancel = crawl.status === 'queued' || crawl.status === 'started' || crawl.status === 'paused';
         const cancelBtn = canCancel
-            ? `<button class="cancel-item-btn" data-cancel-type="crawl" data-action="cancel" data-action-url="/api/v1/crawls/crawl/${crawl.id}" data-crawl-id="${crawl.id}" data-job-id="${crawl.id}" data-label="✕" title="Cancel crawl">✕</button>`
+            ? `<button class="cancel-item-btn" data-cancel-type="crawl" data-action="cancel" data-action-url="/api/v1/crawls/crawl/${crawl.id}" data-crawl-id="${crawl.id}" data-job-id="${crawl.id}" data-label="✕" aria-label="Cancel crawl" title="Cancel crawl">✕</button>`
             : '';
         const actions = canCancel ? crawlAction(crawl) + cancelBtn : '';
         const queued = crawl.status === 'queued';
@@ -458,8 +458,8 @@ window.LiveProgress(ui => {
         }).join('');
     }
 
-    const jobs = document.getElementById('archivebox-jobs');
-    const jobTemplate = document.getElementById('archivebox-job');
+    const jobs = document.getElementById('filesystem-background-jobs');
+    const jobTemplate = document.getElementById('filesystem-background-job');
     // Worker rows outlive an idle monitor. Forward taps to its visible
     // button so an idle tap can't change the saved preference for later.
     jobs?.addEventListener('click', () => {
@@ -468,7 +468,7 @@ window.LiveProgress(ui => {
     });
 
     let jobExpiry;
-    function updateArchiveJobs(samples) {
+    function updateFilesystemBackgroundJobs(samples) {
         if (!jobs || !jobTemplate || !samples) return;
         clearTimeout(jobExpiry);
         const now = serverNowMs() / 1000;
@@ -506,7 +506,7 @@ window.LiveProgress(ui => {
         });
         if (active.length) {
             const expires = Math.min(...active.map(s => s.at + 120));
-            jobExpiry = setTimeout(() => updateArchiveJobs(active), (expires - now) * 1000 + 1);
+            jobExpiry = setTimeout(() => updateFilesystemBackgroundJobs(active), (expires - now) * 1000 + 1);
         }
     }
 
@@ -1023,7 +1023,7 @@ window.LiveProgress(ui => {
         unit: 'URL',
         throughputTitle: rate => `Last hour · ${rate.successful} URLs saved, ${rate.last_hour} attempts, ${rate.navigation_failures || 0} Chrome navigation failures. Last 30 minutes · ${rate.last_30_minutes} attempts.`,
         onMetrics(data) {
-            updateArchiveJobs(data.archive_jobs);
+            updateFilesystemBackgroundJobs(data.filesystem_background_jobs);
             if (data.collection) document.dispatchEvent(new CustomEvent('archivebox:collection', {detail: data.collection}));
         },
         metrics(data, count, metricBadge) {

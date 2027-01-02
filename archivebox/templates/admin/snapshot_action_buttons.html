@@ -13,6 +13,12 @@
     <button type="button" class="button" data-tag-merge-open aria-label="Merge Tags" disabled>{% include "django_admin_change_form/action_icon.html" with action=value %}Merge Tags</button>
     <span data-tag-merge-editor hidden>{% tag_merge_input "bulk_tag_merge" "Final tag name…" %}</span>
   </span>
+{% elif value == 'invite' %}
+  {% with icon_template="django_admin_change_form/action_icon.html" icon="link" %}{{ block.super }}{% endwith %}
+{% elif value == 'kill_processes' %}
+  <button type="button" class="button" name="{{ value }}" data-admin-action="{{ value }}" aria-label="{{ label }}" title="{{ label }}">
+    <svg class="admin-action-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z" fill="currentColor"/></svg>{{ label }}
+  </button>
 {% elif value == 'seal_selected_crawls' %}
   {% with icon_template="django_admin_change_form/action_icon.html" icon="check" %}{{ block.super }}{% endwith %}
 {% elif tagged_list and value == 'delete_selected' %}

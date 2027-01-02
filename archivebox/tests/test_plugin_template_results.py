@@ -33,7 +33,7 @@ def test_manifest_sources_preserves_escaped_paths_and_capture_order(snapshot):
 @pytest.mark.parametrize("plugin", ["dom", "wget", "singlefile", "readability", "defuddle"])
 @pytest.mark.parametrize("static", [False, True])
 def test_only_scriptless_live_cards_select_passive_thumbnail(snapshot, plugin, static):
-    from archivebox.core.templatetags.core_tags import render_plugin_card_document
+    from archivebox.core.templatetags.core_tags import card_document, render_plugin_card_document
 
     result = ArchiveResult.objects.create(
         snapshot=snapshot,
@@ -43,6 +43,9 @@ def test_only_scriptless_live_cards_select_passive_thumbnail(snapshot, plugin, s
         output_files={"output.html": {"size": 12, "mimetype": "text/html"}},
     )
     rendered = render_plugin_card_document(Context({"STATIC_EXPORT": static, "STATIC_EXPORT_DIR": str(snapshot.output_dir)}), result)
+    document = card_document(rendered, {}, plugin=plugin)
+    assert '<html lang="en"' in document
+    assert document.count("<title>") == 1
     frames = []
 
     class Frames(HTMLParser):
@@ -58,6 +61,7 @@ def test_only_scriptless_live_cards_select_passive_thumbnail(snapshot, plugin, s
     assert len(frames) == 1
     frame = frames[0]
     passive = plugin in {"dom", "wget", "singlefile"}
+    assert frame["title"]
     assert frame["sandbox"] == ("allow-same-origin" if passive else "allow-scripts allow-same-origin")
     assert (parse_qs(urlsplit(frame["src"]).query).get("preview") == ["thumbnail"]) == (passive and not static)
 

@@ -191,10 +191,10 @@ Crawl setup hooks communicate through files and running services. Snapshot hooks
 
 | `status` | Meaning | Exit code |
 | --- | --- | --- |
-| `succeeded` | The hook completed its work. | 0 |
-| `noresults` | The hook ran and found nothing to save. | 0 |
-| `skipped` | The hook skipped this input. | 0 |
-| `failed` | The hook encountered an error. | Nonzero |
+| `succeeded` | Produced meaningful output | 0 |
+| `noresults` | Ran successfully but found nothing applicable | 0 |
+| `skipped` | Configuration prevented execution | 0 |
+| `failed` | Missing required dependency or unexpected failure | Nonzero |
 
 `output_str` can carry a relative path, text or a status message. Title sets `output_str_type: "text"` and `default_output_path: "title.txt"`. yt-dlp declares the formats it saves in `output_mimetypes` and groups its previews under **Embedded media** with `snapshot_output_group: "embedded_media"`.
 

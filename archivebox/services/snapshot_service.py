@@ -616,7 +616,7 @@ class SnapshotService(LeasedProjection[list[str], datetime]):
         defaults: list[str] | None,
         derived: dict[str, Any],
         factory: Callable[..., DownloadSnapshotService],
-    ) -> AsyncGenerator[SnapshotEvent | None, None]:
+    ) -> AsyncGenerator[SnapshotEvent | None]:
         from abx_dl.models import Snapshot
         from archivebox.plugins.discovery import snapshot_attempt_timeout
 

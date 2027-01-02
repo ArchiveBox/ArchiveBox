@@ -420,7 +420,7 @@ def collection_summary(user, *, public=False, refresh=True):
                         target = Snapshot.filesystem.current
                         layouts = snapshots.order_by("fs_version").values_list("fs_version", flat=True)
                         oldest = layouts.first()
-                        from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE, job_queue
+                        from archivebox.workers.filesystem_background_jobs import MIGRATE_WORKER_TYPE, job_queue
 
                         if oldest and oldest < target:
                             remaining = snapshots.filter(fs_version__lt=target).count()

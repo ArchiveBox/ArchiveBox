@@ -1158,6 +1158,7 @@ def test_crawl_job_display_names_preserve_admin_routes(admin_client):
 def test_schedule_page_only_hydrates_displayed_snapshots(admin_client, admin_user, crawl):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
+    from lxml.html import fromstring
 
     from archivebox.crawls.models import CrawlSchedule
 
@@ -1172,6 +1173,12 @@ def test_schedule_page_only_hydrates_displayed_snapshots(admin_client, admin_use
     with CaptureQueriesContext(connection) as queries:
         first = admin_client.get(url, HTTP_HOST=ADMIN_TEST_HOST)
     assert first.status_code == 200
+    panel = fromstring(first.content).xpath("//*[@data-crawl-snapshots-list]")[0]
+    assert panel.xpath('.//input[@type="search"]/@aria-label') == ["Filter snapshots by title, URL, or ID"]
+    assert panel.xpath(".//select/@aria-label") == ["Snapshot status"]
+    assert panel.xpath('.//table[@aria-label="Snapshots"]')
+    assert len(panel.xpath(".//tbody/tr")) == 50
+    assert not panel.xpath(".//a[img][not(@aria-label)] | .//img[not(@alt)]")
     assert b"schedule_snapshots_page=2" in first.content
     assert not any(q["sql"].startswith("SELECT COUNT(") and 'FROM "core_snapshot"' in q["sql"] for q in queries)
     second = admin_client.get(url, {"schedule_snapshots_page": "2"}, HTTP_HOST=ADMIN_TEST_HOST)

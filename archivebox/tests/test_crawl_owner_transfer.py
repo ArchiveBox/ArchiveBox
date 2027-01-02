@@ -28,7 +28,7 @@ def test_admin_queues_transfer_for_daemon(tmp_path, client, django_user_model, r
 
     from django.urls import reverse
 
-    from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE as WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import TRANSFER_WORKER_TYPE as WORKER_TYPE
     from archivebox.tests.conftest import ADMIN_TEST_HOST, WEB_TEST_HOST
     from archivebox.tests.test_orm_helpers import use_archivebox_db
 
@@ -118,11 +118,11 @@ def test_admin_queues_transfer_for_daemon(tmp_path, client, django_user_model, r
         job = Process.objects.get(pk=response.json()["process_id"])
         assert job.status == Process.StatusChoices.QUEUED
         assert job.cmd == ["crawl", "transfer-owner", str(crawl.pk), str(owner.pk), str(recipient.pk)]
-        from archivebox.workers.archive_jobs import job_queue, archive_jobs
+        from archivebox.workers.filesystem_background_jobs import job_queue, filesystem_background_jobs
 
         # The worker discovers the snapshots under the crawl lock. Before
         # that, only the request itself has been counted.
-        assert archive_jobs()[job.worker_type]["unit"] == "snapshots"
+        assert filesystem_background_jobs()[job.worker_type]["unit"] == "snapshots"
         (transfer,) = (row for row in job_queue.rows() if row["label"] == "Transferring ownership")
         assert (transfer["queued"], transfer["total"], transfer["unit"]) == (True, 1, "crawls")
         assert not job_queue.rows(live=True)
@@ -179,7 +179,7 @@ run_pending_crawls(daemon=True, maintenance_only=True)
         alias = next(path for path in crawl.output_dir.rglob("*") if path.is_symlink())
         assert alias.resolve(strict=True) == target
 
-        from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+        from archivebox.workers.filesystem_background_jobs import DELETE_WORKER_TYPE
 
         deletion = client.post(
             reverse("admin:auth_user_changelist"),

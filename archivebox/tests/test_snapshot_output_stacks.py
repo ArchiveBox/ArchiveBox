@@ -622,7 +622,7 @@ def test_stacks_render_live_and_static_without_losing_output_actions(snapshot, a
     assert 'href="./defuddle/content.html"' in exported
     for html in (live_html, exported):
         assert 'data-plugin-name="liteparse"' in html
-        (label,) = fromstring(html).xpath('//*[@data-plugin-name="liteparse"]//h4/span[@class="card-title-label"]')
+        (label,) = fromstring(html).xpath('//*[@data-plugin-name="liteparse"]//h2/span[@class="card-title-label"]')
         assert label.xpath('./span[@class="card-title-text"]/text()') == [liteparse] == ["Liteparse OCR"]
         for card in fromstring(html).xpath("//*[@data-plugin-name]"):
             title = get_plugin_catalog()[card.get("data-plugin-name")].config.title
@@ -1549,7 +1549,9 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
         )
         assert page.locator("#snapshot-output-browser").is_visible()
         assert page.locator('a[href*="download=zip"]').count() == 0
-        assert actions.get_by_role("button", name="Download snapshot ZIP", exact=True).count() == 1
+        download = actions.get_by_role("button", name="Download snapshot ZIP", exact=True)
+        assert download.count() == 1
+        assert download.get_attribute("aria-description") == f"5 succeeded, 1 failed, {expected_size}"
         with page.expect_download() as download_info:
             actions.locator(".header-url-download .header-status").click()
         archive_path = tmp_path / "snapshot.zip"
@@ -1698,7 +1700,7 @@ def test_responsive_header_and_expanded_stack_scroll_with_page(
             assert abs(caret["y"] + caret["height"] / 2 - bounds["y"] - bounds["height"]) <= 16, width
             assert 0 <= require(page.locator("#stack-tray").bounding_box())["y"] - bounds["y"] - bounds["height"] <= 16
             assert page.locator("#stack-tray .card-title-size").evaluate_all("""sizes => sizes.length > 0 && sizes.every(size => {
-                const header = size.closest('h4').getBoundingClientRect(), box = size.getBoundingClientRect();
+                const header = size.closest('h2').getBoundingClientRect(), box = size.getBoundingClientRect();
                 return box.top >= header.bottom || (box.left >= header.left && box.right <= header.right &&
                     box.top >= header.top && box.bottom <= header.bottom && size.scrollWidth === size.clientWidth);
             })"""), width
@@ -2286,8 +2288,7 @@ def test_metadata_priority_matches_rendered_snapshot_and_file_piles(snapshot, ad
     response = visitor.get(snapshot.get_absolute_url(), HTTP_HOST=WEB_TEST_HOST)
     assert response.status_code == 200
     detail = fromstring(response.content)
-    detail_order = [plugin for plugin in preferred if plugin != "favicon"]
-    assert detail.xpath('//*[@data-output-group="metadata"]/@data-plugin-name') == detail_order
+    assert detail.xpath('//*[@data-output-group="metadata"]/@data-plugin-name') == preferred
     assert detail.xpath('//*[@data-output-group="html"]/@data-plugin-name') == ["singlefile"]
     assert detail.xpath('//*[@data-output-group="images"]/@data-plugin-name') == ["screenshot"]
 

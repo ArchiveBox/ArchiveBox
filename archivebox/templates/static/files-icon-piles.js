@@ -49,6 +49,7 @@
 
     function initializePile(pile) {
         if (initializedPiles.has(pile)) return;
+        const cover = pile.querySelector('.files-icon-pile-cover');
         const popup = createPopup(pile);
         initializedPiles.add(pile);
         let hideTimer;
@@ -70,6 +71,7 @@
             window.clearTimeout(hideTimer);
             if (activePopup && activePopup !== controller) activePopup.closeImmediately();
             activePopup = controller;
+            cover.setAttribute('aria-expanded', 'true');
             pile.classList.add('is-open');
             updatePosition();
             if (!popup.matches(':popover-open')) popup.showPopover();
@@ -81,6 +83,7 @@
         }
 
         function closePopup() {
+            cover.setAttribute('aria-expanded', 'false');
             if (popup.matches(':popover-open')) popup.hidePopover();
             if (trackingPosition) {
                 window.removeEventListener('scroll', updatePosition, true);
@@ -110,15 +113,19 @@
         };
 
         popup.addEventListener('toggle', (event) => {
-            if (event.newState === 'closed' && trackingPosition) {
-                window.removeEventListener('scroll', updatePosition, true);
-                window.removeEventListener('resize', updatePosition);
-                trackingPosition = false;
-                pile.classList.remove('is-open');
-                if (activePopup === controller) activePopup = null;
+            if (event.newState === 'closed' && trackingPosition && !popup.matches(':popover-open')) {
+                closePopup();
             }
         });
 
+        pile.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || activePopup !== controller) return;
+            // Focus opens the pile, so return focus before dismissing the manual popover.
+            event.preventDefault();
+            event.stopPropagation();
+            cover.focus({preventScroll: true});
+            controller.closeImmediately();
+        });
         pile.addEventListener('pointerenter', openPopup);
         pile.addEventListener('pointerleave', scheduleClose);
         pile.addEventListener('focusin', openPopup);

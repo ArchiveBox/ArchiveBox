@@ -555,7 +555,6 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
     from abx_dl.orchestrator import compute_install_phase_timeout, get_install_plugins
 
     from archivebox.plugins.discovery import (
-        enable_requested_plugins,
         get_enabled_plugins,
         get_plugin_catalog,
         prepare_installed_static_assets,
@@ -578,7 +577,13 @@ async def _run_install(plugin_names: list[str] | None = None) -> None:
         return
     plugins_label = ", ".join(plugin_names) if plugin_names else f"enabled ({len(selected_plugins)} of {len(catalog)} available)"
     install_config = dict(config)
-    enable_requested_plugins(install_config, selected_plugins)
+    if plugin_names:
+        # Dependencies must be installable before a plugin can start. Only
+        # enable explicitly requested plugins for this install event so the
+        # worker's runtime settings and automatic installs stay unchanged.
+        for plugin in selected_plugins.values():
+            if plugin.enabled_key in plugin.config.properties:
+                install_config[plugin.enabled_key] = True
     install_config["ABX_RUNTIME"] = "archivebox"
     install_timeout = compute_install_phase_timeout(get_install_plugins(selected_plugins), install_config)
     timeout_seconds = config["TIMEOUT"]

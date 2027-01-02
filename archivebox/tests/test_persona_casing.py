@@ -35,15 +35,18 @@ def test_persona_exclusions_survive_rename_and_opt_out(admin_user):
     for name in ("Default", "Anonymous"):
         persona = Persona.objects.get(name=name)
         persona.name = f"{name} browsing"
+        assert persona.config is not None
         persona.config["TIMEOUT"] = 74
         persona.save()
         persona.refresh_from_db()
         assert get_config(persona=persona).URL_DENYLIST.splitlines() == defaults
         for rules in ("\n".join(rule for rule in defaults if rule != "preset:gmail"), ""):
+            assert persona.config is not None
             persona.config["URL_DENYLIST"] = rules
             persona.save()
             persona.refresh_from_db()
             assert get_config(persona=persona).URL_DENYLIST == rules
+            assert persona.config is not None
             assert persona.config["TIMEOUT"] == 74
 
     custom = Persona.objects.create(name="Reading", config={"URL_DENYLIST": "mail.google.com"}, created_by=admin_user)
@@ -183,6 +186,7 @@ def test_admin_delete_removes_files_before_recreating_with_different_case(admin_
     assert response.status_code == 302, response.content
     recreated = Persona.objects.get()
     assert recreated.name == "PERSONAL"
+    assert recreated.config is not None
     assert len(recreated.config["URL_DENYLIST"].splitlines()) == 16
     assert (recreated.path / "chrome_profile").is_dir()
     assert not (recreated.path / "chrome_profile/Preferences").exists()
@@ -250,6 +254,7 @@ def test_admin_case_only_edit_preserves_profile_directory(admin_client, admin_us
     assert response.status_code == 302, response.content
     persona.refresh_from_db()
     assert persona.name == "personal"
+    assert persona.config is not None
     assert len(persona.config["URL_DENYLIST"].splitlines()) == 16
     assert profile.stat().st_ino == inode
     assert profile.read_text() == '{"profile":{"name":"Keep this profile"}}'

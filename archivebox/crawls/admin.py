@@ -218,9 +218,9 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
         <div class="crawl-snapshots-toolbar" style="display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 12px; background: light-dark(#f8fafc, var(--base)); border-bottom: 1px solid light-dark(#e2e8f0, var(--line));">
             <form method="get" style="display: flex; gap: 8px; align-items: center; flex: 1 1 540px; margin: 0;">
                 {preserved_inputs}
-                <input type="search" name="{query_param}" value="{escape(query)}" placeholder="Filter snapshots by title, URL, or ID"
+                <input type="search" name="{query_param}" value="{escape(query)}" aria-label="Filter snapshots by title, URL, or ID" placeholder="Filter snapshots by title, URL, or ID"
                        style="min-width: 260px; flex: 1 1 360px; padding: 7px 10px; border: 1px solid light-dark(#cbd5e1, var(--line)); border-radius: 6px;">
-                <select name="{status_param}" style="max-width: 170px; padding: 7px 10px; border: 1px solid light-dark(#cbd5e1, var(--line)); border-radius: 6px;">
+                <select name="{status_param}" aria-label="Snapshot status" style="max-width: 170px; padding: 7px 10px; border: 1px solid light-dark(#cbd5e1, var(--line)); border-radius: 6px;">
                     <option value="">All statuses</option>
                     {status_options}
                 </select>
@@ -256,7 +256,7 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
         status = snapshot.status or "queued"
         color, bg = status_colors.get(status, ("light-dark(#6c757d, var(--muted))", "light-dark(#f8f9fa, var(--base))"))
         permissions = snapshot.snapshot_permissions
-        permission_icon, _permission_label, permission_fg, permission_bg = PERMISSIONS_META[permissions]
+        permission_icon, permission_label, permission_fg, permission_bg = PERMISSIONS_META[permissions]
 
         # Calculate progress
         total = snapshot.total_results
@@ -322,11 +322,11 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
                                  color: {color}; background: {bg};">{status}</span>
                 </td>
                 <td style="padding: 6px 8px; white-space: nowrap; text-align: center;">
-                    <span title="{permissions}" style="display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:999px; font-size:12px; color:{permission_fg}; background:{permission_bg};">{permission_icon}</span>
+                    <span role="img" aria-label="{escape(permission_label)}" title="{permissions}" style="display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:999px; font-size:12px; color:{permission_fg}; background:{permission_bg};">{permission_icon}</span>
                 </td>
                 <td style="padding: 6px 8px; white-space: nowrap;">
-                    <a href="{escape(detail_url)}" style="text-decoration: none;">
-                        <img src="{escape(favicon_url)}"
+                    <a href="{escape(detail_url)}" aria-label="Open snapshot details for {escape(snapshot.title or snapshot.url)}" style="text-decoration: none;">
+                        <img src="{escape(favicon_url)}" alt=""
                              style="width: 16px; height: 16px; vertical-align: middle; margin-right: 4px;"
                              onerror="this.style.display='none'"/>
                     </a>
@@ -349,7 +349,8 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
                         </div>
                         <a href="/admin/core/archiveresult/?snapshot__id__exact={snapshot.id}"
                            style="font-size: 11px; color: light-dark(#417690, var(--blue)); min-width: 35px; text-decoration: none;"
-                           title="View archive results">{progress_text}</a>
+                           aria-label="{progress_text} — View archive results for {escape(snapshot.title or snapshot.url)}"
+                           aria-description="{progress_title}" title="View archive results">{progress_text}</a>
                     </div>
                 </td>
                 <td style="padding: 6px 8px; white-space: nowrap; color: light-dark(#888, var(--muted)); font-size: 11px;">
@@ -372,20 +373,20 @@ def render_snapshots_list(snapshots_qs, request=None, crawl=None, page_size=50, 
     return mark_safe(f"""
         <div data-crawl-snapshots-list style="border: 1px solid light-dark(#ddd, var(--line)); border-radius: 6px; overflow: hidden; max-width: 100%;">
             {controls}
-            <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+            <table aria-label="Snapshots" style="width: 100%; border-collapse: collapse; font-size: 13px;">
                 <thead>
                     <tr style="background: light-dark(#f5f5f5, var(--base)); border-bottom: 2px solid light-dark(#ddd, var(--line));">
-                        <th style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">Status</th>
-                        <th style="padding: 8px 4px; text-align: center; font-weight: 600; color: light-dark(#333, var(--ink)); width: 22px;" title="Visibility">{
+                        <th scope="col" style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">Status</th>
+                        <th scope="col" style="padding: 8px 4px; text-align: center; font-weight: 600; color: light-dark(#333, var(--ink)); width: 22px;" title="Visibility">{
         render_permission_icon(PERMISSIONS_PRIVATE)
     }</th>
-                        <th style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink)); width: 24px;"></th>
-                        <th style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">Title</th>
-                        <th style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">URL</th>
-                        <th style="padding: 8px; text-align: center; font-weight: 600; color: light-dark(#333, var(--ink));">Progress</th>
-                        <th style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">Created</th>
+                        <th scope="col" aria-label="Snapshot" style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink)); width: 24px;"></th>
+                        <th scope="col" style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">Title</th>
+                        <th scope="col" style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">URL</th>
+                        <th scope="col" style="padding: 8px; text-align: center; font-weight: 600; color: light-dark(#333, var(--ink));">Progress</th>
+                        <th scope="col" style="padding: 8px; text-align: left; font-weight: 600; color: light-dark(#333, var(--ink));">Created</th>
                         {
-        '<th style="padding: 8px; text-align: right; font-weight: 600; color: light-dark(#333, var(--ink));">Actions</th>'
+        '<th scope="col" style="padding: 8px; text-align: right; font-weight: 600; color: light-dark(#333, var(--ink));">Actions</th>'
         if crawl is not None
         else ""
     }
@@ -877,7 +878,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     def transfer_owner_view(self, request, object_id):
         from django.contrib.auth import get_user_model
 
-        from archivebox.workers.archive_jobs import enqueue_crawl_owner_transfer
+        from archivebox.workers.filesystem_background_jobs import enqueue_crawl_owner_transfer
 
         if not request.user.is_superuser:
             raise PermissionDenied
@@ -1085,7 +1086,8 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         from archivebox.core.sidebar_crawls import _crawl_name
 
         name = _crawl_name({"pk": obj.pk, "label": obj.label, "seed": obj.urls[:512]})
-        return format_html('<a href="{}" data-crawl-name="{}">{}</a>', obj.admin_change_url, name, str(obj.pk)[-8:])
+        # Django already links the first column. A nested anchor leaves an empty tab stop.
+        return format_html('<span data-crawl-name="{}">{}</span>', name, str(obj.pk)[-8:])
 
     @admin.display(description="Owner", ordering="created_by")
     def owner(self, obj):

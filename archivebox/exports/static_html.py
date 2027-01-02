@@ -437,7 +437,7 @@ def write_static_plugin_previews(context, *, player_files: dict[str, str] | None
         # original embed path, especially for partial or older collections.
         card_context = {**context, "STATIC_EXPORT_DIR": generated, "output_path_raw": pages.get(output["path"], output["path"])}
         fragment = render_plugin_card_document(template.Context(card_context), result, plugin=plugin)
-        document = card_document(fragment, card_context)
+        document = card_document(fragment, card_context, plugin=plugin)
         cards[key] = save(str(key), portable_document(document, plugin, output["path"]), "card")
 
 

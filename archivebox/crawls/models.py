@@ -248,7 +248,7 @@ class CrawlQuerySet(PagedQuerySet):
             track_membership(lambda: Snapshot.objects.filter(crawl__in=self).values_list("pk", flat=True)),
         ):
             if "created_by" in kwargs or "created_by_id" in kwargs:
-                from archivebox.workers.archive_jobs import queue_owner_changes
+                from archivebox.workers.filesystem_background_jobs import queue_owner_changes
 
                 with transaction.atomic(using=self.db):
                     count = queue_owner_changes(self, "created_by", kwargs.pop("created_by", kwargs.pop("created_by_id", None)))
@@ -615,7 +615,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             using = kwargs.get("using") or "default"
             with sqlite_immediate_transaction_mode(using), transaction.atomic(using=using, savepoint=False):
                 if change_owner and old_crawl is not None:
-                    from archivebox.workers.archive_jobs import queue_owner_changes
+                    from archivebox.workers.filesystem_background_jobs import queue_owner_changes
 
                     queue_owner_changes(type(self).objects.filter(pk=self.pk), "created_by", self.created_by_id)
                     self.created_by_id = old_crawl.created_by_id

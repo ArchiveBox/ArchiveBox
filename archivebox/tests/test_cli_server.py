@@ -889,6 +889,29 @@ def test_foreground_runner_starts_enabled_plugin_daemon_before_snapshot_hooks(in
     assert "spawned: 'worker_sonic' with pid" in supervisord_log
 
 
+@pytest.mark.django_db(transaction=True)
+def test_foreground_add_uses_callers_environment_with_existing_supervisor(archivebox_daemon_server, recursive_test_site):
+    from archivebox.core.models import ArchiveResult
+    from archivebox.tests.test_orm_helpers import use_archivebox_db
+
+    server = archivebox_daemon_server(PLUGINS="htmltotext", WGET_ENABLED="False")
+    state = server.wait_for_workers(("worker_uvicorn", "worker_runner"))
+    # The server's canonical switch and selector must not shadow the foreground
+    # command's alias or its explicit selection when they share Supervisor.
+    env = {**server.env, "SAVE_WGET": "True", "WGET_TIMEOUT": "37"}
+    env.pop("WGET_ENABLED")
+    result = run_archivebox_cmd(["add", "--plugins=wget", recursive_test_site["root_url"]], cwd=server.data_dir, env=env)
+    assert result.returncode == 0, result.stderr or result.stdout
+    with use_archivebox_db(server.data_dir):
+        capture = ArchiveResult.objects.get(plugin="wget")
+        assert capture.status == ArchiveResult.StatusChoices.SUCCEEDED
+        assert capture.process.exit_code == 0
+        assert str(capture.process.env["WGET_TIMEOUT"]) == "37"
+        assert (capture.snapshot.output_dir / capture.output_str).is_file()
+        assert not ArchiveResult.objects.filter(plugin="htmltotext").exists()
+    assert server.worker_state()["worker_uvicorn"]["pid"] == state["worker_uvicorn"]["pid"]
+
+
 @pytest.mark.parametrize("worker", ["worker_runner", "worker_maintenance"])
 def test_server_daemon_restarts_runner_killed_by_signal(archivebox_daemon_server, worker):
     server = archivebox_daemon_server(

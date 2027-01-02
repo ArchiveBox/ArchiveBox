@@ -1,12 +1,12 @@
 {
   "name": "archivebox",
-  "version": "1.0.0rc315",
+  "version": "1.0.0rc337",
   "repository": "github:ArchiveBox/ArchiveBox",
   "license": "MIT",
   "dependencies": {
-    "@postlight/parser": "^2.2.3",
-    "readability-extractor": "github:ArchiveBox/readability-extractor",
-    "single-file-cli": "^2.41.0",
+    "@jocmp/mercury-parser": "3.1.2",
+    "readability-extractor": "0.0.17",
+    "single-file-cli": "2.43.1",
     "puppeteer": "^26.3.0",
     "@puppeteer/browsers": "^3.3.3"
   }

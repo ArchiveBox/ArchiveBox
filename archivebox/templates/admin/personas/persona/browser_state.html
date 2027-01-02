@@ -29,6 +29,11 @@
     <p class="persona-state-empty" data-state-empty {% if state.domains %}hidden{% endif %}>No saved sites</p>
     <div class="persona-state-message" data-state-status role="status" aria-live="polite"></div>
     {% if state.unavailable %}<small class="persona-state-unavailable">Summary unavailable: {{ state.unavailable|join:', ' }}</small>{% endif %}
-    {% if can_change %}{% include 'admin/personas/persona/extension_setup.html' %}{% endif %}
+    {% if can_change and not form.setup_editor %}
+    <details id="persona-extension-setup" class="persona-extension-setup" data-url="{% url 'admin:personas_persona_browser_import' persona.pk %}" {% if form.errors and form.data.import_mode %}open{% endif %}>
+        <summary>Sync or import from your browser</summary>
+        <div>{% if form.errors and form.data.import_mode %}{% include 'admin/personas/persona/browser_import.html' %}{% endif %}</div>
+    </details>
+    {% endif %}
 </section>
 {% include 'admin/personas/persona/browser_state_assets.html' %}

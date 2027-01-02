@@ -467,7 +467,7 @@
 {% else %}
     <div class="abx-admin-dashboard">
         {% if app_list %}
-            <main class="abx-admin-layout" id="content-main">
+            <div class="abx-admin-layout" id="content-main">
                 <section class="abx-admin-section" aria-labelledby="abx-admin-main-title">
                     <div class="abx-admin-section__head">
                         <h2 id="abx-admin-main-title">{% translate "Collection" %}</h2>
@@ -698,7 +698,7 @@
                         </div>
                     </details>
                 </aside>
-            </main>
+            </div>
         {% else %}
             <p class="abx-admin-empty">{% translate "You do not have permission to view or edit anything." %}</p>
         {% endif %}

@@ -22,9 +22,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-from django.utils.html import format_html
-from django.utils.safestring import SafeString
-
 if TYPE_CHECKING:
     from archivebox.personas.models import Persona
 
@@ -87,6 +84,15 @@ class PersonaImportSource:
         return BROWSER_LABELS.get(self.browser, self.browser.title())
 
     @property
+    def browser_icon(self) -> str:
+        # The macOS companion exports a Persona Template per browser. Keep
+        # its import type intact so that we use its portable cookie files.
+        if self.browser == "persona" and self.source_name:
+            browser_name = self.source_name.partition(" - ")[0]
+            return next((name for name in BROWSER_PROFILE_FINDERS if BROWSER_LABELS[name] == browser_name), "persona")
+        return self.browser
+
+    @property
     def profile_path(self) -> Path | None:
         if not self.user_data_dir or not self.profile_dir:
             return None
@@ -113,16 +119,6 @@ class PersonaImportSource:
                 "cdp_url": self.cdp_url or "",
             },
             sort_keys=True,
-        )
-
-    def as_choice_label(self) -> SafeString:
-        path_str = str(self.profile_path or self.user_data_dir or self.cdp_url or "")
-        binary_suffix = f"Using {self.browser_binary}" if self.browser_binary else "Chromium resolved by abxpkg"
-        return format_html(
-            '<span class="abx-profile-option"><strong>{}</strong><span class="abx-profile-option__meta">{}</span><code>{}</code></span>',
-            self.display_label,
-            binary_suffix,
-            path_str,
         )
 
     @classmethod
@@ -568,9 +564,24 @@ def import_persona_from_source(
     # environment, let the originating browser decode its own profile instead.
     has_native_cookie_decoder = platform.system() != "Linux" or bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
     native_cookie_import = source.kind == "browser-profile" and source.browser in native_cookie_browsers and has_native_cookie_decoder
-    portable_import = source.kind == "browser-profile" and source.browser == "persona"
-    if source.kind == "browser-profile" and not portable_import and (import_cookies or capture_storage):
-        if not native_cookie_import:
+    persona_profile = source.kind == "browser-profile" and source.browser == "persona"
+    export_dir = None
+    if persona_profile and (import_cookies or capture_storage):
+        from archivebox.config.constants import CONSTANTS
+
+        assert source.user_data_dir is not None
+        source_dir = source.user_data_dir.parent
+        # A managed browser can have logins before its first export. Only
+        # open a staged copy from this collection. Profiles moved from another
+        # host need both portable files, and a partial export must never be
+        # replaced with whatever cookies happen to be in the profile.
+        exports = [source_dir / name for name in ("auth.json", "cookies.txt")]
+        if all(path.is_file() for path in exports):
+            export_dir = source_dir
+        elif source_dir.parent != CONSTANTS.PERSONAS_DIR.resolve() or any(path.exists() for path in exports):
+            raise ValueError("This persona has no complete portable cookie export. Re-import it on the original browser host first.")
+    if source.kind == "browser-profile" and export_dir is None and (import_cookies or capture_storage):
+        if not native_cookie_import and not persona_profile:
             browser_binary = resolve_source_browser_binary(source)
         assert source.profile_path is not None
         for cookie_db in (source.profile_path / "Network" / "Cookies", source.profile_path / "Cookies"):
@@ -600,11 +611,7 @@ def import_persona_from_source(
             )
 
         if import_cookies or capture_storage:
-            if portable_import:
-                assert source.user_data_dir is not None
-                export_dir = source.user_data_dir.parent
-                if not all((export_dir / name).is_file() for name in ("auth.json", "cookies.txt")):
-                    raise ValueError("This persona has no portable cookie export. Re-import it on the original browser host first.")
+            if export_dir is not None:
                 auth_payload = json.loads((export_dir / "auth.json").read_text())
                 if not isinstance(auth_payload, dict) or not isinstance(auth_payload.get("cookies"), list):
                     raise ValueError("Invalid persona auth.json: expected a cookies list.")

@@ -7,7 +7,7 @@
       {% if kind == "crawlschedule" %}{% include "django_admin_change_form/change_diagram.html#schedule_icon" %}
       {% else %}{% include "admin/capture_icon.html" with name=label only %}{% endif %}
       <div>
-        <span>{{ label }}<a class="ab-count" href="{{ related.url }}" aria-label="View all {{ label }} records">{{ related.items|length }}{% if related.more %}+{% endif %}</a></span>
+        <span>{{ label }}<a class="ab-count" href="{{ related.url }}" aria-label="{{ related.items|length }}{% if related.more %}+{% endif %} — View all {{ label }} records">{{ related.items|length }}{% if related.more %}+{% endif %}</a></span>
         {% for item in related.items %}
           {% if kind == "crawlschedule" %}
             <a class="ab-item" href="{% url 'admin:crawls_crawlschedule_change' item.pk %}">{% firstof item.label item.schedule %}</a>

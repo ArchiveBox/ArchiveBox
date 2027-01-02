@@ -1299,8 +1299,8 @@ def _plugin_card_document_response(request: HttpRequest, snapshot: Snapshot, res
         result_pk = UUID(result_id)
     except (TypeError, ValueError):
         raise Http404 from None
-    fragment = _archive_result_card(request, snapshot, result_pk)
-    card_html = card_document(fragment, {"request": request})
+    fragment, plugin = _archive_result_card(request, snapshot, result_pk)
+    card_html = card_document(fragment, {"request": request}, plugin=plugin)
     if request.GET.get("_abx_thumbnail") == "1":
         # A painted card must cover the parent thumbnail's fallback letter.
         # Empty cards (such as a missing favicon after its onerror) stay transparent.
@@ -1345,11 +1345,13 @@ def _archive_result_card(request, snapshot, result_pk):
     else:
         result._render_output_file_map = result.output_file_map()
 
-    return render_plugin_card_document(
+    plugin = _output_card_plugin(request, result, result.embed_path()) if request.GET.get("card") else None
+    fragment = render_plugin_card_document(
         template.Context({"request": request, "CONFIG": get_request_config(request, resolve_plugins=False)}),
         result,
-        plugin=_output_card_plugin(request, result, result.embed_path()) if request.GET.get("card") else None,
+        plugin=plugin,
     )
+    return fragment, plugin or result.plugin
 
 
 def _original_domain_user(request: HttpRequest, domain: str) -> User | None:
@@ -2710,10 +2712,44 @@ class AddView(UserPassesTestMixin, FormView):
         if not text.strip():
             return JsonResponse({"format": None, "urls": []})
 
+        # A preview posts only the input and parser choices. Use the Add
+        # form's permission checks and the same frozen selection as a worker,
+        # without creating a crawl or passing arbitrary settings to hooks.
+        config = settings.CONFIG
+        persona = None
+        frozen = {}
+        if "persona" in request.POST:
+            from archivebox.config.common import build_crawl_config_snapshot
+            from django_abx_plugins.selection import format_plugin_selection
+
+            form = self.get_form()
+            if "persona" in form.errors or "config" in form.errors:
+                return JsonResponse({}, status=400)
+            persona = form.cleaned_data["persona"]
+            custom = self._get_custom_config_overrides(form)
+            allowed = plugins.explicit_enabled_keys(custom) | {"PARSER"}
+            choices = {key: value for key, value in custom.items() if key in allowed}
+            if selected := form.cleaned_data.get("plugins"):
+                choices["PLUGINS"] = format_plugin_selection(selected)
+            try:
+                frozen = build_crawl_config_snapshot(persona=persona, overrides=choices)
+                config = get_config(crawl=Crawl(config=frozen, persona=persona), persona=persona)
+            except ValueError:
+                return JsonResponse({}, status=400)
+
         # Ask the hooks for one more URL than the Add form displays. Let
         # them stop on record boundaries, including multiline CSV fields.
         with TemporaryDirectory() as directory:
-            snapshots = parse_crawl_input(text, Path(directory), settings.CONFIG, plugins=settings.CONFIG.PLUGINS, limit=101)
+            snapshots = parse_crawl_input(
+                text,
+                Path(directory),
+                config,
+                parser_name=str(config.PARSER or "auto").strip().lower(),
+                plugins=config.PLUGINS,
+                persona=persona,
+                overrides=frozen,
+                limit=101,
+            )
         input_format = next((fmt for item in snapshots if (fmt := getattr(item, "format", None))), None)
         urls = list(dict.fromkeys(item.url for item in snapshots))[:101]
         return JsonResponse({"format": input_format, "urls": urls})

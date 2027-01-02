@@ -278,7 +278,7 @@ def test_wacz_export_fills_limit_across_accessible_owners(saved_site, admin_user
 
     from archivebox.cli.archivebox_crawl import transfer_owner_cmd
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import TRANSFER_WORKER_TYPE
 
     Process.current()
     owner = user_manager().create_user(username="recording-owner")

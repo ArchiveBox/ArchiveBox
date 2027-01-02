@@ -69,7 +69,7 @@ Local collection commands default to `--user=system`, which has unrestricted acc
 
 ### Run ArchiveBox with configuration options
 
-You can set environment variables in your shell profile, a config file, or by using the `env` command.
+You can set [configuration options](Configuration.md) in your shell profile, a config file, or by using the `env` command.
 
 ```bash
 # set config via the CLI

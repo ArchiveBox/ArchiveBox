@@ -884,12 +884,12 @@
                 font-weight: 700;
             }
             .thumb-card .thumb-body > a:not(.thumb-actions a),
-            .thumb-card .thumb-body > h4 {
+            .thumb-card .thumb-body > h2 {
                 grid-column: 1;
                 grid-row: 1;
                 min-width: 0;
             }
-            .thumb-card .thumb-body h4 {
+            .thumb-card .thumb-body h2 {
                 /* The label and the entire size are separate flex items.
                    With room for one line, an oversized size moves fully out
                    of view instead of showing a number without its units. */
@@ -1364,7 +1364,7 @@
                                 {% if title_tags %}
                                     <span class="header-text-dot header-tags-dot" aria-hidden="true">·</span>
                                     <details class="header-tags snapshot-variants">
-                                        <summary aria-label="Show all tags">
+                                        <summary aria-description="Show all tags">
                                             {% for tag in title_tags %}<span class="tag-pill" style="{{tag.style}}" title="{{tag.name}}"{% if forloop.counter > 2 %} hidden{% endif %}>{{tag.name}}</span>{% endfor %}
                                             {% if title_tags|length > 1 %}<span class="header-tags-more"{% if title_tags|length <= 2 %} hidden{% endif %}>+{{ title_tags|length|add:"-2" }}</span>{% endif %}
                                         </summary>
@@ -1387,7 +1387,7 @@
                             </a>
                             {% endif %}
                                 {% if not STATIC_EXPORT %}
-                                {% if admin_login_hint %}<a href="{% snapshot_zip_url snapshot %}"{% else %}<button type="button" data-zip-path="{% snapshot_url snapshot %}"{% endif %} class="header-url-action header-url-download" onclick="return window.archiveboxHandleZipClick(this, event);" aria-label="Download snapshot ZIP" title="Download the entire snapshot directory as ZIP">
+                                {% if admin_login_hint %}<a href="{% snapshot_zip_url snapshot %}"{% else %}<button type="button" data-zip-path="{% snapshot_url snapshot %}"{% endif %} class="header-url-action header-url-download" onclick="return window.archiveboxHandleZipClick(this, event);" aria-label="Download snapshot ZIP" aria-description="{% if num_outputs or num_failures %}{{ num_outputs }} succeeded, {{ num_failures }} failed, {% endif %}{{ size }}" title="Download the entire snapshot directory as ZIP">
                                 {% endif %}
                                     <span class="header-status" title="Snapshot output counts">
                                 {% if num_outputs or num_failures %}
@@ -1439,7 +1439,7 @@
                                 <div class="thumb-actions">
                                     <a href="{% snapshot_files_url snapshot %}" data-no-preview="1" aria-label="Browse all snapshot files" title="{% if STATIC_EXPORT %}Open snapshot manifest{% else %}Browse all snapshot files{% endif %}" target="_blank" rel="noopener">📁</a>
                                 </div>
-                                <h4><span class="card-title-icon">⚠️</span> Failed</h4>
+                                <h2><span class="card-title-icon" aria-hidden="true">⚠️</span> Failed</h2>
                             </div>
                             <div class="thumbnail-wrapper other-files-preview">
                                 <div class="loose-items failed-items">

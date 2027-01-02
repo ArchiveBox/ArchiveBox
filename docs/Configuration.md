@@ -5,23 +5,31 @@ Configuration of ArchiveBox is done by using the `archivebox config` command, mo
 *Some equivalent examples of setting some configuration options:*
 ```bash
 archivebox config --set TIMEOUT=120
+
 # OR edit ArchiveBox.conf and add this under its existing [ARCHIVING_CONFIG] section:
 TIMEOUT=120
+
 # OR
 env TIMEOUT=120 archivebox add ~/Downloads/bookmarks_export.html
 ```
 
-**Environment variables have the highest priority**, including values set by Docker Compose or systemd. For each setting, ArchiveBox checks the environment, explicit runtime overrides, Snapshot, Crawl, Persona and Machine in that order, subject to the field’s scope. Before the Machine record is available it reads `ArchiveBox.conf`. Unset fields use their schema defaults. Personas store overrides, not copies of system defaults; the Default persona passes through unchanged values. At creation, a crawl stores the resolved `crawl_frozen` settings, including explicit crawl overrides. Persona-owned plugin settings remain inherited unless explicitly overridden on the crawl: later persona edits and credential rotation must reach subsequent snapshots in long-running crawls. Core settings already captured on the crawl remain stable (e.g. `USER_AGENT`); `crawl_execution` settings such as binaries and browser runtime paths are resolved live. Snapshot config contains only local overrides, not another full copy.
+**Environment variables have the highest priority** including over config set in the UI, on Crawl/Persona, or in ArchiveBox.conf. 
+For each setting, ArchiveBox checks the 
 
-Resolve sources once, then project for the consumer without mutating source mappings or the process environment. Server/worker configuration keeps server settings; crawl records and hook environments exclude them, including inherited environment aliases. `BASE_URL`, `SONIC_DIR`, and `OPENCODE_STATE_DIR` remain available for capture. Internal-URL checks use current server routing settings rather than storing them on every crawl. Hooks receive necessary plugin credentials; saved process records redact them separately. Re-read persona/crawl settings between snapshots, preserve the existing browser-profile/cookie lifecycle, and add no config history or per-result copies.
+1. environment variables **(highest precedence)**
+2. explicit runtime overrides (CLI args)
+3. Snapshot.config
+4. Crawl.config
+5. Persona.config
+6. Machine.config <-> data/ArchiveBox.conf (kept in sync by server)
+7. Defaults **(lowest precedence)**
 
-```text
-new crawl: resolved capture defaults + persona + explicit crawl overrides → stored Crawl.config
-next snapshot: stored crawl + live inherited/execution settings + snapshot overrides + worker environment → hook env
-persona TWOCAPTCHA_API_KEY changes → next snapshot sees it; an explicit crawl value wins unless the worker sets it in the environment
-```
 
 For more examples see [Usage: Configuration](https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#run-archivebox-with-configuration-options).
+
+> [!TIP]
+> **For plugin-owned config:** go here and search for the relevant plugin:  
+> **[➡️ ArchiveBox Plugins 🧩](https://archivebox.io/plugins)**
 
 <br/>
 
@@ -75,13 +83,13 @@ archivebox add --no-only-new https://example.com      # force a re-archive even 
 
 ---
 #### `TIMEOUT`
-**Possible Values:** [`60`]/`120`/...
+**Possible Values:** [`600`]/`120`/...
 Maximum allowed runtime **per-extractor, per-Snapshot** in seconds. If you have a slow network connection or are seeing frequent timeout errors, you can raise this value.
 
-This is a *plugin-shared* setting — each individual extractor can override it with its own `<EXTRACTOR>_TIMEOUT` (e.g. [`WGET_TIMEOUT`](https://plugins.archivebox.io/#wget), [`CHROME_TIMEOUT`](https://plugins.archivebox.io/#chrome), [`YTDLP_TIMEOUT`](https://plugins.archivebox.io/#ytdlp)). See the [per-plugin docs](https://plugins.archivebox.io/) for the full list.
+This is a *plugin-shared* setting — extractors that declare [`TIMEOUT` as their `x-fallback`](ArchiveBox-Plugin-Specification.md#-settings-and-dependencies) can override it with their own `<EXTRACTOR>_TIMEOUT` (e.g. [`WGET_TIMEOUT`](https://plugins.archivebox.io/#wget), [`CHROME_TIMEOUT`](https://plugins.archivebox.io/#chrome), [`YTDLP_TIMEOUT`](https://plugins.archivebox.io/#ytdlp)). See the [per-plugin docs](https://plugins.archivebox.io/) for the full list.
 
 > [!NOTE]
-> `TIMEOUT` only caps a single extractor invocation. To bound the *total* wall-clock runtime of an entire crawl, use [`CRAWL_TIMEOUT`](#crawl_timeout) instead.
+> `TIMEOUT` only caps a [single extractor invocation](ArchiveBox-Plugin-Specification.md#cleanup-and-signals). To bound the *total* wall-clock runtime of an entire crawl, use [`CRAWL_TIMEOUT`](#crawl_timeout) instead.
 
 > [!WARNING]
 > Do not set this to anything less than `5` seconds — Chrome will hang indefinitely and many sites will fail completely. Anywhere between `30` and `3000` is the recommended range.
@@ -92,7 +100,7 @@ This is a *plugin-shared* setting — each individual extractor can override it 
 ---
 #### `RESOLUTION`
 **Possible Values:** [`1440,2000`]/`1024,768`/...
-Default screenshot/PDF viewport resolution in `width,height` pixels. Used as the fallback for `SCREENSHOT_RESOLUTION`, `PDF_RESOLUTION`, and `CHROME_RESOLUTION`.
+Default screenshot/PDF viewport resolution in `width,height` pixels. Used as the fallback for `PDF_RESOLUTION` and `CHROME_RESOLUTION`. `SCREENSHOT_RESOLUTION` defaults to the current browser viewport.
 
 This is a *plugin-shared* setting — individual extractors override it via `<EXTRACTOR>_RESOLUTION` (e.g. [`SCREENSHOT_RESOLUTION`](https://plugins.archivebox.io/#screenshot), [`PDF_RESOLUTION`](https://plugins.archivebox.io/#pdf), [`CHROME_RESOLUTION`](https://plugins.archivebox.io/#chrome)). See the [per-plugin docs](https://plugins.archivebox.io/) for plugin-specific overrides.
 
@@ -108,10 +116,10 @@ This is a *plugin-shared* setting — every HTTP-fetching extractor ([`wget`](ht
 
 ---
 #### `USER_AGENT`
-**Possible Values:** [`Mozilla/5.0 ... ArchiveBox/{VERSION} ...`]/`"Mozilla/5.0 ..."`/...
-The default `User-Agent` string sent during archiving. The built-in default identifies ArchiveBox and links back to the GitHub repo so site operators can identify and contact archivers if needed.
+**Possible Values:** [`""`]/`"Mozilla/5.0 ..."`/...
+The default `User-Agent` string sent during archiving. Leave empty to use the [saved browser identity](https://github.com/ArchiveBox/abx-plugins/blob/main/abx_plugins/plugins/chrome/README.md#persona-hydration-and-live-observation).
 
-This is a *plugin-shared* setting — each extractor ([`wget`](https://plugins.archivebox.io/#wget), [`chrome`](https://plugins.archivebox.io/#chrome), [`yt-dlp`](https://plugins.archivebox.io/#ytdlp), [`singlefile`](https://plugins.archivebox.io/#singlefile), …) can override it with its own `<EXTRACTOR>_USER_AGENT`, otherwise it falls back to this value. See the [per-plugin docs](https://plugins.archivebox.io/) for per-extractor specifics.
+This is a *plugin-shared* setting — extractors such as [`wget`](https://plugins.archivebox.io/#wget) and [`chrome`](https://plugins.archivebox.io/#chrome) can override it with their own `<EXTRACTOR>_USER_AGENT`. See the [per-plugin docs](https://plugins.archivebox.io/) for per-extractor specifics.
 
 > [!NOTE]
 > Some sites block requests that look like bots or that don't match a real browser. If you're getting 403s or empty responses, try setting this to a current Chrome/Firefox UA string.
@@ -146,9 +154,9 @@ archivebox add --persona=personal https://members.example.com/feed
 <a id="active_persona"></a>
 #### `DEFAULT_PERSONA`
 **Possible Values:** [`Default`]/`personal`/`work`/...
-The persona profile used when no explicit persona is selected for a new crawl. The selected persona is stored on the Crawl row; `DEFAULT_PERSONA` is not duplicated into `Crawl.config`. Personas bundle a Chrome user-data-dir, a `cookies.txt`, auth state, a user-agent, and any other per-identity config into a single named profile, letting you swap between archiving contexts (logged-out vs. signed-into-work-account vs. signed-into-personal-account) without manually juggling files.
+The default persona selected in the authenticated Add form. [`archivebox add`](Usage.md#import-browser-cookies-into-a-persona) defaults to `Default` unless `--persona` is supplied. The selected persona is stored on the Crawl row; `DEFAULT_PERSONA` is not duplicated into `Crawl.config`. Personas bundle a Chrome user-data-dir, a `cookies.txt`, auth state, a [user-agent](#user_agent), and any other per-identity config into a single named profile, letting you swap between archiving contexts (logged-out vs. signed-into-work-account vs. signed-into-personal-account) without manually juggling files.
 
-ArchiveBox auto-creates the named persona on disk if it doesn't already exist. See the [Chromium profile setup guide](https://github.com/ArchiveBox/ArchiveBox/wiki/Chromium-Install#setting-up-a-chromium-user-profile) for profile setup instructions.
+See the [Chromium profile setup guide](https://github.com/ArchiveBox/ArchiveBox/wiki/Chromium-Install#setting-up-a-chromium-user-profile) for profile setup instructions.
 
 *Related options:*
 [`COOKIES_FILE`](#cookies_file)
@@ -294,13 +302,15 @@ This option supersedes the removed `PUBLIC_SNAPSHOTS` boolean and is also driven
 **Possible Values:** [`""`]/`wget,favicon,screenshot`/`chrome,singlefile,dom`/...
 Comma-separated **whitelist** of plugins to load and run for this archiving run. When empty (the default), ArchiveBox uses the installed/enabled plugin set — i.e. every plugin whose `<PLUGIN>_ENABLED` config evaluates true.
 
-When set, only the listed plugins (plus any plugins they declare as `required_plugins` in their `config.json` — e.g. picking `singlefile` automatically pulls in `chrome`) participate in the run. If none of them is a `parse_*_urls` plugin, a submitted bookmark export, feed or other document is still read to find its URLs, by every such parser whose own `<PLUGIN>_ENABLED` is true or that has no such setting. The pages found there are captured with the listed plugins only. Equivalent to the CLI flag:
+When set, only the listed plugins (plus any plugins they declare as [`required_plugins`](ArchiveBox-Plugin-Specification.md#-settings-and-dependencies) in their `config.json` — e.g. picking `singlefile` automatically pulls in `chrome`) capture each page.
+
+For bookmark exports, feeds and other documents, `--parser` selects the input parser. With automatic detection, ArchiveBox uses the parsers selected in `PLUGINS`. If only capture plugins are selected, ArchiveBox reads the document with the enabled input parsers, including those without an enable switch. This leaves the page capture selection unchanged.
+
+`PLUGINS` is used internally to store explicit plugin selections. Use [`<PLUGIN>_ENABLED`](#plugin-configuration) for persistent configuration or `archivebox add --plugins` for individual captures.
 
 ```bash
 archivebox add --plugins=wget,favicon,screenshot https://example.com
 ```
-
-The admin "Add" form and REST API both write to `PLUGINS` when you select extractors — there is no separate "enabled set" config knob; `PLUGINS` is the single source of truth for which plugins run on any given Crawl, Snapshot, or Persona scope.
 
 Useful for one-off runs ("just grab a screenshot and skip everything else") or for reproducible per-crawl pipelines stored on the Crawl row.
 
@@ -1096,7 +1106,7 @@ That site is regenerated from each plugin's `config.json` schema on every releas
 
 ### Shared core options that plugins fall back to
 
-A handful of *core* options (documented above on this page) act as the **fallback default** for every plugin that has a matching per-extractor override. If you set the core option, every plugin honors it; if you also set the plugin-specific override, that wins for just that one plugin.
+A handful of *core* options (documented above on this page) act as the **fallback default** for plugins that declare the corresponding [`x-fallback`](ArchiveBox-Plugin-Specification.md#-settings-and-dependencies). If you also set the plugin-specific override, that wins for just that one plugin.
 
 | Core option (this doc) | Plugin-level overrides (see [abx-plugins](https://plugins.archivebox.io/)) |
 |---|---|
@@ -1104,15 +1114,15 @@ A handful of *core* options (documented above on this page) act as the **fallbac
 | [`CHECK_SSL_VALIDITY`](#check_ssl_validity) | [`WGET_CHECK_SSL_VALIDITY`](https://plugins.archivebox.io/#wget), [`YTDLP_CHECK_SSL_VALIDITY`](https://plugins.archivebox.io/#ytdlp), [`GALLERYDL_CHECK_SSL_VALIDITY`](https://plugins.archivebox.io/#gallerydl), [`CHROME_CHECK_SSL_VALIDITY`](https://plugins.archivebox.io/#chrome), ... |
 | [`USER_AGENT`](#user_agent) | [`WGET_USER_AGENT`](https://plugins.archivebox.io/#wget), [`CHROME_USER_AGENT`](https://plugins.archivebox.io/#chrome), ... |
 | [`COOKIES_FILE`](#cookies_file) | [`WGET_COOKIES_FILE`](https://plugins.archivebox.io/#wget), [`YTDLP_COOKIES_FILE`](https://plugins.archivebox.io/#ytdlp), [`GALLERYDL_COOKIES_FILE`](https://plugins.archivebox.io/#gallerydl), ... |
-| [`RESOLUTION`](#resolution) | [`SCREENSHOT_RESOLUTION`](https://plugins.archivebox.io/#screenshot), [`PDF_RESOLUTION`](https://plugins.archivebox.io/#pdf), [`CHROME_RESOLUTION`](https://plugins.archivebox.io/#chrome) |
+| [`RESOLUTION`](#resolution) | [`PDF_RESOLUTION`](https://plugins.archivebox.io/#pdf), [`CHROME_RESOLUTION`](https://plugins.archivebox.io/#chrome) |
 
 > [!TIP]
-> The resolution order for any plugin-tunable option is always:
+> The resolution order for options with an `x-fallback` is
 > **1.** `<PLUGIN>_<OPTION>` (explicit per-plugin override) →
 > **2.** the matching shared core option above →
 > **3.** the plugin's own hardcoded default.
 >
-> So setting `TIMEOUT=120` once at the top of your `ArchiveBox.conf` raises the timeout for *every* extractor at once; setting `CHROME_TIMEOUT=300` on top of that lifts it further for just Chrome.
+> Setting [`TIMEOUT=120`](#timeout) in `ArchiveBox.conf` sets the timeout for extractors that declare it as their fallback. Setting `CHROME_TIMEOUT=300` overrides it for Chrome.
 
 ### Listing & setting plugin options
 

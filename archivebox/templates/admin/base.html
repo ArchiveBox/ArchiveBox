@@ -46,7 +46,7 @@
         {% endif %}
         
         {% block responsive %}
-            <meta name="viewport" content="user-scalable=no, width=device-width, initial-scale=1.0, maximum-scale=1.0">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
             {% if not snapshot_list_assets %}<link rel="stylesheet" type="text/css" href="{% static "admin/css/responsive.css" %}">{% endif %}
             {% if LANGUAGE_BIDI %}
                 <link rel="stylesheet" type="text/css" href="{% static "admin/css/responsive_rtl.css" %}">
@@ -162,7 +162,7 @@
 
             {# Popups and setup pages also need the upgrade instructions, even without a navbar. #}
             {% if request.user.is_superuser and not request.migration_warning and not is_popup and not setup_editor %}
-                {% include "admin/migration_notice.html" with m=migration_notice archive_jobs=True only %}
+                {% include "admin/migration_notice.html" with m=migration_notice filesystem_background_jobs=True only %}
             {% elif migration_notice %}
                 {% include "admin/migration_notice.html" with m=migration_notice only %}
             {% endif %}
@@ -174,12 +174,14 @@
                     {% endif %}
                 {% endif %}
 
+                <nav aria-label="{% translate 'Breadcrumbs' %}">
                 {% block breadcrumbs %}
-                    <div class="breadcrumbs" role="navigation" aria-label="Breadcrumbs">
+                    <div class="breadcrumbs">
                         <a href="{% url 'admin:index' %}">{% trans 'Home' %}</a>
                         {% if title %} &rsaquo; {{ title }}{% endif %}
                     </div>
                 {% endblock %}
+                </nav>
                 <script>
                     // Django emits separators as bare text. Keep the Core and
                     // Crawl Jobs app separators inside their links so display:none

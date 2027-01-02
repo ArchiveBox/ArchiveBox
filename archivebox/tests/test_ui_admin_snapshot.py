@@ -1498,7 +1498,7 @@ class TestSnapshotProgressStats:
 
         static_cards = html.fromstring(static_html).xpath("//div/@data-plugin-name")
         live_cards = html.fromstring(live_html).xpath("//div/@data-plugin-name")
-        assert static_cards == [wget_result.plugin]
+        assert static_cards == [wget_result.plugin, favicon_result.plugin]
         assert live_cards == static_cards
         assert f'data-plugin-name="{wget_result.plugin}"' in static_html
         assert f'href="./{output_path}"' in static_html

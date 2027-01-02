@@ -133,16 +133,16 @@ def test_metrics_scope_finished_attempts_and_cached_read_only_access(admin_user,
 
 def test_idle_queues_do_not_light_up_admin_progress(client, admin_user, snapshot):
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import RESCAN_WORKER_TYPE, job_queue, enqueue_archive_job
+    from archivebox.workers.filesystem_background_jobs import RESCAN_WORKER_TYPE, job_queue, enqueue_filesystem_background_job
 
     Process.current()
     snapshot.write_index_jsonl()
-    enqueue_archive_job(RESCAN_WORKER_TYPE, [str(snapshot.output_dir)])
+    enqueue_filesystem_background_job(RESCAN_WORKER_TYPE, [str(snapshot.output_dir)])
     assert any(row["queued"] and row["label"] == "Reading changes from disk" for row in job_queue.rows())
     client.force_login(admin_user)
     response = client.get("/progress.json?poll=1&tree=0", HTTP_HOST=ADMIN_TEST_HOST)
     assert response.status_code == 200
-    assert response.json()["archive_jobs"] == []
+    assert response.json()["filesystem_background_jobs"] == []
 
 
 def test_progress_uses_frozen_plugin_selection_without_worker_cache(client, admin_user, crawl, snapshot):

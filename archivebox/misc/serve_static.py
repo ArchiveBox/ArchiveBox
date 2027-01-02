@@ -145,6 +145,18 @@ def _resolve_existing_path(path: Path, *, request=None, operation=None, strict: 
     return path.resolve(strict=True) if strict else None
 
 
+def _release_snapshot_connection():
+    from django.db import connection
+
+    # A download permit, remote read or slow client can outlive every SQL
+    # query in a request. Return the session to Django's pool for the next
+    # request without disconnecting PostgreSQL or interrupting a transaction.
+    if connection.connection is None or not connection.settings_dict["OPTIONS"].get("pool"):
+        return
+    if not connection.in_atomic_block and connection.get_autocommit():
+        connection.close()
+
+
 def _authorize_shared_file(request):
     from archivebox.core.permissions import PERMISSIONS_PRIVATE, can_view_snapshot, get_snapshot_permissions
 
@@ -264,6 +276,7 @@ def _open_archive_path(
             from archivebox.storage.backends import archive_storage
 
             storage = archive_storage()
+            _release_snapshot_connection()
             storage.restore(fullpath.relative_to(storage.location).as_posix(), recorded=False, authorize=_authorize_shared_file(request))
         if not fullpath.exists():
             from archivebox.storage.files import recorded_output
@@ -295,6 +308,7 @@ def _open_archive_path(
                     fullpath, rel_path = local_match
                 else:
                     storage = archive_storage()
+                    _release_snapshot_connection()
                     storage.restore(
                         fullpath.relative_to(storage.location).as_posix(),
                         recorded=False,
@@ -1438,12 +1452,21 @@ def serve_static_with_byterange_support(
 
                     # Document renderers need a seekable source. A restore
                     # would return the very same superseded local file.
+                    _release_snapshot_connection()
                     source = RemoteFileReader(fullpath).open_file()
                 elif pinned is None:
                     from archivebox.storage.backends import archive_storage
 
                     storage = archive_storage()
-                    storage.restore(fullpath.relative_to(storage.location).as_posix(), authorize=_authorize_shared_file(request))
+                    # recorded_output already matched this key to the snapshot.
+                    # Repeating that query would immediately reacquire a session
+                    # before waiting for a download permit.
+                    _release_snapshot_connection()
+                    storage.restore(
+                        fullpath.relative_to(storage.location).as_posix(),
+                        recorded=False,
+                        authorize=_authorize_shared_file(request),
+                    )
                     # Pin the actual materialized inode under the same containment
                     # checks as a local request, including aliases and symlinks.
                     with _open_archive_path(document_root, path, case_sensitive=True, request=request) as (_, _, _, local, _):
@@ -1482,6 +1505,8 @@ def serve_static_with_byterange_support(
                     statobj=statobj,
                     open_source=open_source,
                 )
+            if response.streaming:
+                _release_snapshot_connection()
             return response
     except (FileNotFoundError, NotADirectoryError, PermissionError, SuspiciousFileOperation) as error:
         raise Http404("Archive output is unavailable") from error
@@ -2349,6 +2374,7 @@ def _serve_static_response(
                 response["Content-Length"] = stop - start
                 response.status_code = 206
         if remote_reader is not None:
+            _release_snapshot_connection()
             remote_reader.open(open_source)
         if (
             is_snapshot_file

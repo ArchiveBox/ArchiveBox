@@ -126,10 +126,10 @@ def test_index_only_reads_remote_files_without_restoring_or_rewriting(snapshot, 
     Process.current()
     scanner = {}
     assert scan_plugins(get_config(), scanner, history={}) == 1
-    from archivebox.workers.archive_jobs import job_queue, archive_jobs
+    from archivebox.workers.filesystem_background_jobs import job_queue, filesystem_background_jobs
 
     job = Process.objects.get(worker_type="search_backend_sqlite")
-    registered = archive_jobs()[job.worker_type]
+    registered = filesystem_background_jobs()[job.worker_type]
     assert callable(registered["scan"]) and callable(registered["run"])
     row = next(row for row in job_queue.rows() if row["label"] == "Updating SQLite FTS5 index")
     assert (row["queued"], row["done"], row["total"]) == (True, 0, 1)
@@ -1586,7 +1586,7 @@ def test_catalog_recovers_legacy_capture_without_download_metadata(snapshot, buc
     import json
 
     from archivebox.storage.inventory import snapshot_roots
-    from archivebox.workers.archive_jobs import job_queue
+    from archivebox.workers.filesystem_background_jobs import job_queue
     from archivebox.storage.maintenance import reconcile_catalog
 
     settings.ARCHIVE_STORAGE_UPLOAD = True
@@ -1924,7 +1924,7 @@ def test_account_deletion_waits_for_storage(snapshot, bucket, admin_client, admi
     from archivebox.personas.models import Persona
     from archivebox.storage.cleanup import drain_deletions
     from archivebox.tests.conftest import ADMIN_TEST_HOST
-    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import DELETE_WORKER_TYPE
 
     Process.current()
     user = django_user_model.objects.create_user(username="archive-delete-target")
@@ -1978,7 +1978,7 @@ def test_rescan_queues_user_deletion(request, remote, admin_user, django_user_mo
     from archivebox.crawls.models import Crawl
     from archivebox.machine.models import Process
     from archivebox.storage.cleanup import deletion_marker, drain_deletions, write_deletion_marker
-    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import DELETE_WORKER_TYPE
 
     Process.current()
     root = request.getfixturevalue("bucket") if remote else CONSTANTS.ARCHIVE_DIR
@@ -2040,7 +2040,7 @@ def test_rescan_expires_only_account_marker(request, remote, admin_user, reused)
     from archivebox.storage.cleanup import deletion_marker, drain_deletions, write_deletion_marker
 
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import DELETE_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import DELETE_WORKER_TYPE
 
     Process.current()
     root = request.getfixturevalue("bucket") if remote else CONSTANTS.ARCHIVE_DIR
@@ -2188,7 +2188,7 @@ def test_continuous_storage_rescan_imports_timestamp_directory(bucket, history):
     from archivebox.core.models import Snapshot
     from archivebox.core.rescan import reconcile_rescan, rescan_paths, scan_page
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import MIGRATE_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import MIGRATE_WORKER_TYPE
 
     Process.current()
     old = bucket / "1710000000"
@@ -2512,7 +2512,7 @@ def test_owner_changes_move_saved_files_after_commit(snapshot, bucket, django_us
     from archivebox.cli.archivebox_crawl import transfer_owner_cmd
     from archivebox.core.models import Snapshot
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import TRANSFER_WORKER_TYPE
+    from archivebox.workers.filesystem_background_jobs import TRANSFER_WORKER_TYPE
 
     Process.current()
     snapshot.crawl.status = "sealed"
@@ -2559,7 +2559,7 @@ def test_owner_changes_move_saved_files_after_commit(snapshot, bucket, django_us
 def test_repeated_owner_transfer_keeps_remote_history(snapshot, bucket, django_user_model):
     from archivebox.cli.archivebox_crawl import transfer_owner_cmd
     from archivebox.machine.models import Process
-    from archivebox.workers.archive_jobs import enqueue_crawl_owner_transfer
+    from archivebox.workers.filesystem_background_jobs import enqueue_crawl_owner_transfer
 
     Process.current()
     crawl = snapshot.crawl

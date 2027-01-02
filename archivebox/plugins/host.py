@@ -906,7 +906,7 @@ class ArchiveBoxHost:
                 "iface__iface",
                 "iface__ip_local",
                 "iface__ip_public",
-            )
+            ),
         )
 
     @staticmethod
@@ -959,22 +959,23 @@ class ArchiveBoxHost:
             # Background hooks wait for the page or other hooks. Summing
             # that wait would count the same capture time many times over.
             elapsed = Sum(F("end_ts") - F("start_ts"), filter=~Q(hook_name__contains=".bg.") & Q(end_ts__gt=F("start_ts")))
+            if source == "plugins":
+                yield from results.values_list("plugin").annotate(
+                    Sum("output_size"),
+                    snaps=Count("snapshot_id", distinct=True),
+                    elapsed=elapsed,
+                )
+                return
             aggregates.update(size=Sum("output_size"), hits=Count("process_id", filter=Q(start_ts__isnull=False)), elapsed=elapsed)
         if source == "links":
             ids = results.filter(plugin__in=plugins).values("snapshot_id").distinct()[:20]
             yield from Snapshot.objects.filter(pk__in=ids).order_by().values_list(Cast("pk", CharField()), Substr("url", 1, 256))
             return
-        if source == "plugins":
-            yield from results.values_list("plugin").annotate(
-                Sum("output_size"), snaps=Count("snapshot_id", distinct=True), elapsed=elapsed
-            )
-            return
-
+        domain_for = cache(group_host)
         if source == "transfers":
             aggregates.update({name: Sum("output_size", filter=Q(plugin=name)) for name in plugins})
             # Each manifest describes the whole output directory. Group it
             # inside PostgreSQL to keep millions of file records off the wire.
-            domain_for = cache(group_host)
             for name, (prefix, sep) in file_hosts.items():
                 files = "output_files"
                 if connection.vendor == "postgresql":
@@ -1026,14 +1027,16 @@ class ArchiveBoxHost:
             meta = {pk: (str(c), domain_label_from_key(d), url, label) for pk, c, d, url, label in snapshots.values_list(*fields)}
             # Only the editor needs public IPs. One process per crawl in
             # this batch avoids fetching a Process for every snapshot.
+            crawl_ips = {}
             if source == "starts":
                 pids = {meta[pk][0]: UUID(pid) for pk, *_, pid in rows if pk in meta}
                 ips = dict(Process.objects.filter(pk__in=pids.values()).order_by().values_list("pk", "iface__ip_public"))
+                crawl_ips = {crawl: ips.get(pid) for crawl, pid in pids.items()}
             for pk, start, *values in rows:
                 if pk not in meta:
                     continue
                 if source == "starts":
-                    values[1] = ips.get(pids[meta[pk][0]])
+                    values[1] = crawl_ips[meta[pk][0]]
                 elif source == "transfers":
                     sizes = {k: v for k, v in zip(plugins, values[3:], strict=True) if v}
                     for name in sizes.keys() & file_hosts:
