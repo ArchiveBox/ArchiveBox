@@ -606,7 +606,14 @@ def drain_old_archive_dirs(
 
 
 def process_all_db_snapshots(
-    *, snapshots=None, batch_size=500, resume=None, wait_for_turn=None, reverse=False, reconcile=False, rescan=False
+    *,
+    snapshots=None,
+    batch_size=500,
+    resume=None,
+    wait_for_turn=None,
+    reverse=False,
+    reconcile=False,
+    rescan=False,
 ):
     """Stream DB selections without waking captures or enumerating unknown directories."""
     from functools import partial
@@ -621,7 +628,7 @@ def process_all_db_snapshots(
         print(
             "[*] Phase 2: Checking stored snapshots..."
             if reconcile
-            else "[*] Phase 2: Selecting database snapshots with stale filesystem versions..."
+            else "[*] Phase 2: Selecting database snapshots with stale filesystem versions...",
         )
         eligible = Q(fs_version__in=Snapshot.filesystem.paths) | Q(fs_version__lt="0.8.", fs_version__regex=TIMESTAMP_VERSION)
         if reconcile:
