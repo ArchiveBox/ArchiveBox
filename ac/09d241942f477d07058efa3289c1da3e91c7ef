@@ -1,0 +1,83 @@
+archivebox/tests/test_snapshot_accessibility.py
+  s_36eb0738ffa2cf::t_3b7ea7488ad83e 398
+  s_36eb0738ffa2cf::t_b7fa4559479a59 311-323,385-386,399-407,411-423,445
+archivebox/tests/test_ui_admin_crawl.py
+  s_13875c652141e9::t_8586875ca4e293 1161
+  s_13875c652141e9::t_7cddb6f12d9214 1176-1181
+archivebox/core/admin_permissions.py
+  s_36eb0738ffa2cf::t_7f9bd8114119a1 514
+archivebox/core/admin_snapshots.py
+  s_36eb0738ffa2cf::t_fe48e92e81b569 1427,1517,1523,1759,1774,1777-1778
+archivebox/core/models.py
+  s_36eb0738ffa2cf::t_5bc68dc9bf3ae6 3540
+archivebox/core/templatetags/core_tags.py
+  s_36eb0738ffa2cf::t_0e2f318d5d064e 1520,1526-1527,1651,1653,1656,1661-1662,1664-1665,1667,1672-1675,1677-1678,1870,1873-1874,1883
+archivebox/core/views.py
+  s_36eb0738ffa2cf::t_e37e977ffa97ae 1302-1303,1348-1349,1352,1354
+archivebox/crawls/admin.py
+  s_13875c652141e9::t_4306aebf1c0a9e 221,223,259,325,328-329,352-353,376,379-380,383-387,389,1089-1090
+archivebox/exports/static_html.py
+  s_36eb0738ffa2cf::t_6342ce4ac0e9cc 440
+archivebox/plugins/discovery.py
+  s_36eb0738ffa2cf::t_4c85bb1561372d 725-726,745-747,752-753,782,802-807
+archivebox/progressmonitor/templates/progressmonitor/activity.html
+  s_36eb0738ffa2cf::t_42a274f136237d 16,41-42
+archivebox/templates/admin/base.html
+  s_36eb0738ffa2cf::t_60d5458296eef8 49,177,179,184
+archivebox/templates/admin/change_diagram.html
+  s_36eb0738ffa2cf::t_8c332210972877 10
+archivebox/templates/admin/index.html
+  s_36eb0738ffa2cf::t_a46b7f7357fe33 470,701
+archivebox/templates/admin/login.html
+  s_36eb0738ffa2cf::t_a63a5a59f73dd0 39
+archivebox/templates/core/add.html
+  s_36eb0738ffa2cf::t_6e46c5e75e3eb4 6-7
+archivebox/templates/core/base.html
+  s_36eb0738ffa2cf::t_32f2399784d8b2 7
+archivebox/templates/core/snapshot.html
+  s_36eb0738ffa2cf::t_42ef38b2386539 887,892,1367,1390,1442
+archivebox/templates/core/snapshot_output_cards.html
+  s_36eb0738ffa2cf::t_7098404591be64 6,18,24,34,42,48,54,56,64,69
+archivebox/templates/core/snapshot_stacks.css.html
+  s_36eb0738ffa2cf::t_b311622e92be7b 181-183
+archivebox/templates/core/snapshot_stacks.js.html
+  s_36eb0738ffa2cf::t_00bfb609edc959 26-29,32-35,54,134,229,233,248
+archivebox/templates/static/files-icon-piles.js
+  s_36eb0738ffa2cf::t_5853295fd3f383 52,74,86,116-117,121-128
+archivebox/tests/test_authenticated_provider_preview.py
+  s_36eb0738ffa2cf::t_cbcf615dcd10a8 50
+archivebox/tests/test_chrome_discovery_metadata.py
+  s_36eb0738ffa2cf::t_ae2352ac8a7df1 49,51-57,65,70,79
+archivebox/tests/test_plugin_template_results.py
+  s_36eb0738ffa2cf::t_f097122bdbae05 36,46-48,64
+archivebox/tests/test_snapshot_derived_cards.py
+  s_36eb0738ffa2cf::t_a938f3aa41b8ed 59
+archivebox/tests/test_snapshot_output_stacks.py
+  s_36eb0738ffa2cf::t_accb88788e716f 625,1552-1554,1703
+archivebox/tests/test_ui_progress_polling.py
+  s_36eb0738ffa2cf::t_cb293e60cc9a92 474
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ac09d241942f477d07058efa3289c1da3e91c7ef",
+  "prompts": {},
+  "sessions": {
+    "s_13875c652141e9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "019e0db9-b5f1-78a0-9a25-34f77a94022b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_36eb0738ffa2cf": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d365-7602-7a30-b31c-eb0db888451a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
