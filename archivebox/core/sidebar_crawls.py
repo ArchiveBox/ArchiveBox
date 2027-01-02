@@ -43,7 +43,7 @@ def _crawl_name(row):
                 return hostname
         except ValueError:
             continue
-    return str(row["pk"])[-8:]
+    return str(row["pk"])[-8:] if "pk" in row else Crawl._meta.verbose_name
 
 
 def _date_entry(key, *, expand=False, loaded=False):

@@ -304,7 +304,7 @@ class TestArchiveResultAdminListView:
                     checkbox.set_checked(selected)
                     # Measure in one frame because Live Progress can shift the entire page.
                     search, filters, create, delete, counts, results = page.evaluate(
-                        """() => ['.search-input-wrap', '.filter-pane-toggle', '.object-tools .addlink',
+                        """() => ['.django-query-control', '.filter-pane-toggle', '.object-tools .addlink',
                             '.action-buttons button', '.action-summary', '.results'].map(selector =>
                                 document.querySelector(selector).getBoundingClientRect().toJSON())""",
                     )
@@ -312,7 +312,7 @@ class TestArchiveResultAdminListView:
                     assert bool(create["width"]) != selected
                     visible_action = delete if selected else create
                     if width <= 767:
-                        assert visible_action["width"] == visible_action["height"] == 32
+                        assert visible_action["width"] == visible_action["height"] == 28
                         assert page.get_by_role("button", name="Selection and filters").is_visible()
                         row = [counts, search, visible_action]
                     else:
@@ -325,7 +325,7 @@ class TestArchiveResultAdminListView:
                         assert left["right"] <= right["left"]
                         assert right["width"] > 0
                         assert abs(search["y"] + search["height"] / 2 - right["y"] - right["height"] / 2) < 2
-                    assert abs(results["top"] - search["bottom"] - (6 if width <= 767 else 0)) <= 1
+                    assert abs(results["top"] - search["bottom"] - (4 if width <= 767 else 0)) <= 1
                 checkbox.uncheck()
                 page.locator("td.field-plugin_with_icon").first.scroll_into_view_if_needed()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

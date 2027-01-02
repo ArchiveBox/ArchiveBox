@@ -492,6 +492,15 @@ def test_crawl_admin_resume_action_requeues_paused_children_only(client, admin_u
     assert unrelated_snapshot.retry_at == RETRY_AT_MAX
 
 
+def test_crawl_admin_seal_action_uses_stop_icon(admin_client, crawl):
+    response = admin_client.get(reverse("admin:crawls_crawl_changelist"), HTTP_HOST=ADMIN_TEST_HOST)
+    assert response.status_code == 200
+    button = re.search(r'<button[^>]*name="seal_selected_crawls".*?</button>', response.content.decode(), re.S)
+    assert button is not None
+    assert 'aria-label="Stop"' in button[0]
+    assert '<polygon' in button[0] and '<rect' in button[0]
+
+
 def test_crawl_admin_pause_action_updates_only_crawl_scheduler_row(client, admin_user, crawl):
     snapshots = crawl.create_snapshots_from_urls()
     client.force_login(admin_user)
@@ -985,7 +994,12 @@ def test_crawl_admin_prioritizes_running_before_pagination(admin_client, admin_u
         first = admin_client.get(url, {"q": "priority-test", "o": "3"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert first.status_code == 200
     first_list = first.context["cl"]
-    assert first_list.list_display.index("owner") + 1 == first_list.list_display.index("num_total_snapshots")
+    assert list(first_list.list_display[:6]) == ["action_checkbox", "created_at_display", "owner", "crawl_label", "permissions_badge", "num_total_snapshots"]
+    content = first.content.decode()
+    assert "column-short_id" not in content
+    assert 'class="snapshot-created-at__time"' in content
+    assert f'data-crawl-name="{seeded[0].label}">{seeded[0].label}</span>' in content
+    assert reverse("admin:crawls_crawl_change", args=[seeded[0].pk]) in content
     assert first_list.list_display.index("num_total_snapshots") + 1 == first_list.list_display.index("depth")
     assert "num_archived_snapshots" not in first_list.list_display
     actual = [row.pk for row in first_list.result_list]

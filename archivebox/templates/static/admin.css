@@ -324,6 +324,10 @@ html[data-theme="dark"] .select2-container--default :is(.select2-selection__choi
     #user-tools { flex: 1; justify-content: flex-end; gap: 4px; }
     #user-tools .navbar-username { max-width: 120px; }
 }
+@media (max-width: 767px) {
+    body.change-list #header { padding-inline-start: calc((var(--checkbox-column-width) - 26px) / 2); }
+    body.change-list #site-name #logo { width: 26px; height: 26px; object-fit: contain; margin: 0; padding: 0; }
+}
 @media (max-width: 700px) {
     #header { gap: 6px; padding: 4px 6px; }
     #site-name img, #site-name #logo { max-height: 26px; max-width: 26px; margin: 0; }
@@ -615,38 +619,6 @@ html[data-theme="dark"] .select2-container--default :is(.select2-selection__choi
     padding-right: 2px;
 }
 
-body.change-list:not(.model-snapshot) #result_list th.action-checkbox-column,
-body.change-list:not(.model-snapshot) #result_list td.action-checkbox {
-    position: sticky;
-    left: 0;
-    z-index: 2;
-    width: 40px;
-    min-width: 40px;
-    max-width: 40px;
-    padding-left: 10px !important;
-    padding-right: 10px !important;
-    box-sizing: border-box;
-    text-align: center;
-    background: inherit;
-}
-
-body.change-list:not(.model-snapshot) #result_list th.action-checkbox-column {
-    z-index: 3;
-    background: light-dark(#f8fafc, var(--base));
-}
-
-body.change-list:not(.model-snapshot) #result_list th.action-checkbox-column input,
-body.change-list:not(.model-snapshot) #result_list td.action-checkbox input {
-    display: block;
-    margin: 0 auto;
-}
-
-#content th.field-preview_icon,
-#content td.field-preview_icon {
-    padding-left: 2px;
-    padding-right: 2px;
-}
-
 body.model-snapshot.change-list #result_list col.snapshot-permissions-col,
 body.model-snapshot.change-list #result_list th.column-permissions_badge,
 body.model-snapshot.change-list #result_list td.field-permissions_badge,
@@ -680,27 +652,18 @@ body.model-crawl.change-list #result_list th.column-permissions_badge .text span
     padding: 0 !important;
 }
 
-body.model-crawl.change-list #result_list th.column-short_id,
-body.model-crawl.change-list #result_list td.field-short_id {
-    width: 70px !important;
-    min-width: 70px !important;
-    max-width: 70px !important;
-}
-
-body.model-crawl.change-list #result_list th.column-short_id,
-body.model-crawl.change-list #result_list td.field-short_id {
-    padding-left: 4px !important;
-    padding-right: 4px !important;
-}
-
-body.model-crawl.change-list #result_list td.field-short_id a {
-    display: inline-block;
-    max-width: 62px;
-    overflow: hidden;
-    text-overflow: clip;
-    white-space: nowrap;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-    font-size: 12px;
+body.model-crawl.change-list #content #result_list {
+    & :is(.column-created_at_display, .field-created_at_display) {
+        width: 96px !important;
+        min-width: 96px !important;
+        max-width: 96px !important;
+    }
+    & .column-created_at_display .text { text-align: center; }
+    & .field-created_at_display a { color: var(--archivebox-accent, #862447); font-weight: 500; }
+    & .snapshot-created-at__time { color: light-dark(#606b79, var(--muted)); font-size: 12px; }
+    & :is(.column-owner, .field-owner) { min-width: 7ch; }
+    & .field-crawl_label { min-width: 17ch; max-width: 24ch; overflow-wrap: anywhere; }
+    & .column-permissions_badge .text { vertical-align: middle; }
 }
 
 #result_list .column-permissions_badge svg {
@@ -1604,11 +1567,6 @@ tbody .output-link:hover {opacity: 1;}
         text-align: center;
     }
 
-    .model-snapshot.change-list #result_list tbody tr.selected {
-        border-color: light-dark(#facc15, #edd195);
-        background: light-dark(#fffde7, #403520);
-    }
-
     .model-snapshot.change-list #result_list tbody th,
     .model-snapshot.change-list #result_list tbody td {
         display: block;
@@ -1754,26 +1712,6 @@ tbody .output-link:hover {opacity: 1;}
         grid-auto-columns: 22px !important;
     }
 
-    .model-snapshot.change-list #changelist #toolbar #changelist-search > div {
-        grid-template-columns: minmax(0, 1fr) auto;
-    }
-
-    .model-snapshot.change-list #changelist #toolbar label[for="searchbar"] {
-        top: 0;
-    }
-
-    .model-snapshot.change-list #changelist #toolbar .search-mode-selector {
-        gap: 5px !important;
-    }
-
-    .model-snapshot.change-list #changelist #toolbar .search-mode-selector label {
-        font-size: 12px !important;
-    }
-
-    .model-snapshot.change-list #changelist #changelist-form > .actions-top .action-buttons {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
     .model-snapshot.change-list #result_list tbody {
         grid-template-columns: minmax(0, 1fr);
         padding: 8px;
@@ -1838,7 +1776,6 @@ tbody .output-link:hover {opacity: 1;}
         margin: 0;
         width: 16px;
         height: 16px;
-        accent-color: light-dark(#61798b, var(--muted));
         vertical-align: middle;
     }
     .model-snapshot.change-list #result_list tbody td.field-permissions_badge,
@@ -2710,11 +2647,11 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
     border-color: var(--body-quiet-color, #667085);
     color: var(--body-fg, #344054);
 }
+#content #changelist #changelist-form .actions .button[name="seal_selected_crawls"],
 #content .admin-toolbar:has(.admin-toolbar-title) .admin-btn-danger {
     color: var(--error-fg, #b42318);
 }
 @media (max-width: 767px) {
-    body:not(.model-snapshot) #content #changelist #changelist-form .actions { --action-control-height: 44px; }
     .submit-row input, .submit-row button, .submit-row a.button,
     #content .object-tools a, #content .object-tools button { min-height: 44px; padding: 10px 12px; }
 }
@@ -2723,17 +2660,16 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
 /* Django gives every action span a full row on mobile. The export caret
    belongs beside its label or it pushes the download icon off the button. */
 #content #changelist #changelist-form .actions .library-export-toggle > span { flex: none; margin: 0; }
-body.model-snapshot.change-list #content #changelist #changelist-form > .actions-top .action-summary {
-    grid-area: counts !important;
-    align-self: stretch !important;
-    justify-self: stretch;
-    box-sizing: border-box;
-    margin: 0 !important;
-    padding-inline-end: 6px !important;
-    min-height: var(--library-toolbar-height, 44px) !important;
-    border-bottom: 1px solid var(--hairline-color, #e4e7ec);
-}
 @media (min-width: 768px) {
+    body.model-snapshot.change-list #content #changelist #changelist-form > .actions-top .action-summary {
+        grid-area: counts !important;
+        justify-self: stretch;
+        box-sizing: border-box;
+        margin: 0 !important;
+        padding-inline-end: 6px !important;
+        min-height: var(--library-toolbar-height, 44px) !important;
+        border-bottom: 1px solid var(--hairline-color, #e4e7ec);
+    }
     body.model-snapshot.change-list #content #changelist:has(.action-buttons:not([hidden])) {
         & #toolbar, & #changelist-form > .actions-top .action-summary { border-bottom: 0 !important; }
         & #changelist-form > .actions-top .action-summary { height: auto !important; padding-block: 0 !important; }
@@ -2761,18 +2697,7 @@ body.model-snapshot.change-list #content #changelist #changelist-form > .actions
 .model-tag.change-list #result_list .field-name { min-width: 16ch; overflow-wrap: anywhere; }
 .model-tag.change-list #result_list .tag-inline-cell:has(.tag-inline-input[hidden]) { flex-wrap: nowrap; }
 @media (max-width: 767px) {
-    body.model-tag.change-list {
-        --font-family-primary: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-        --tag-tint: var(--archivebox-accent, #a51c50);
-        font-family: var(--font-family-primary);
-        accent-color: var(--tag-tint);
-    }
-    body.model-tag.change-list #content { background: var(--paper); }
-    body.model-tag.change-list #content #changelist #toolbar { padding-inline: 4px; }
     body.model-tag.change-list #changelist {
-        box-shadow: none;
-        & .changelist-form-container > div { gap: 8px !important; }
-        & #changelist-form .actions-top .action-summary a, & #result_list tbody td a { text-decoration: none; color: var(--tag-tint); }
         & #result_list tbody .field-name a { color: light-dark(#1c1c1e, var(--ink)); font-weight: 600; letter-spacing: -.25px; }
         & #result_list .field-num_snapshots a {
             display: inline-block;
@@ -2782,32 +2707,12 @@ body.model-snapshot.change-list #content #changelist #changelist-form > .actions
             border-radius: 16px;
             font-weight: 600;
         }
-        & #result_list tbody td { padding-block: 10px; color: light-dark(#63636c, var(--muted)); }
-        & #result_list tbody tr.selected { background: light-dark(#fcf3f7, var(--base)); }
-        & #result_list tbody tr.selected td { background: inherit; }
-        & #result_list thead th, & #result_list thead th a { color: light-dark(#65656d, var(--muted)); font-weight: 500; background: light-dark(#fafafa, var(--base)); }
-        & #result_list thead th { border-bottom: 1px solid light-dark(#e5e5ea, var(--line)); }
-        & .paginator { text-align: center; color: light-dark(#707078, var(--muted)); border: 0; }
-        & #result_list input[type="checkbox"] { accent-color: var(--tag-tint); }
-    }
-    body.model-tag.change-list #result_list :is(th.action-checkbox-column, td.action-checkbox) {
-        min-width: 34px;
-        width: 34px;
-        padding-inline: 8px !important;
     }
     .model-tag.change-list #result_list .field-name { min-width: 120px; }
     @media (min-width: 385px) {
         .model-tag.change-list #result_list .column-created_by { white-space: nowrap; min-width: 64px; }
     }
     .model-tag.change-list #result_list .tag-inline-cell { gap: 2px; }
-    .model-tag.change-list #result_list thead th {
-        padding: 6px 3px;
-        font-size: 11.5px;
-        letter-spacing: -.1px;
-        text-transform: none;
-        white-space: normal;
-    }
-    .model-tag.change-list #result_list thead th .text :is(span, a) { padding: 0; white-space: normal; }
     .model-tag.change-list #result_list :is(.field-created_at, .field-created_by) { white-space: normal; font-size: 12px; }
     .model-tag.change-list #result_list .field-created_at { min-width: 10ch; }
     .model-tag.change-list #result_list :is(.field-num_snapshots, .column-num_snapshots .text) { text-align: center; }

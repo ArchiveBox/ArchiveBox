@@ -13,6 +13,7 @@ from archivebox.search.config import (
 )
 from archivebox.search.query import IncompleteSearch, query_search_index, url_search_q
 from django_abx_search.backends import filter_search_ids, normalize_uuid, ranked_page_ids
+from django_abx_search.change_list.search import SearchAdminMixin
 from archivebox.search.views import get_cached_search_state, snapshot_search_queryset
 
 
@@ -55,6 +56,15 @@ class SearchResultsChangeList(ChangeList):
         lookup_params.pop("per_page", None)
         lookup_params.pop("_archivebox_select_all", None)
         return lookup_params
+
+
+class ModelSearchAdminMixin(SearchAdminMixin):
+    def get_search_backend(self, request):
+        from archivebox.plugins.discovery import get_plugin_app
+        from archivebox.search.backends import get_backend
+
+        provider = get_backend(config=request.archivebox_config)
+        return get_plugin_app(provider.name) if provider else None
 
 
 class SearchResultsAdminMixin(admin.ModelAdmin):

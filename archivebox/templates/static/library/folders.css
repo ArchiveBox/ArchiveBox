@@ -123,15 +123,14 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
   --snapshot-permission-width:calc(var(--library-search-icon-width) + var(--snapshot-permission-inset));
 }
 .snapshot-library #result_list col.snapshot-selection-col{width:var(--snapshot-checkbox-width)}
-.snapshot-library #changelist #toolbar .django-query-icon{flex:0 0 var(--library-search-icon-width);padding-inline:0}
-body.model-snapshot.change-list .snapshot-library #changelist #toolbar{box-sizing:border-box;display:flex!important;align-items:center;height:var(--library-toolbar-height);min-height:var(--library-toolbar-height);padding:5px 6px!important;padding-inline-start:var(--library-toolbar-inline)!important;border-bottom:1px solid var(--hairline-color,#e4e7ec)!important}
+body.model-snapshot.change-list .snapshot-library #changelist #toolbar{box-sizing:border-box;display:flex!important;align-items:center;min-height:var(--library-toolbar-height);padding:5px 6px!important;padding-inline-start:var(--library-toolbar-inline)!important;border-bottom:1px solid var(--hairline-color,#e4e7ec)!important}
 body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-container>div{gap:0!important}
 .snapshot-library #changelist #toolbar .changelist-toolbar-row{display:flex;align-items:center;gap:var(--library-toolbar-gap,6px);width:100%}
 .snapshot-library #changelist #toolbar #changelist-search{flex:1;min-width:0}
 /* The search and count controls share a grid; status belongs across both. */
 .snapshot-library #changelist .archivebox-search-stream-status{grid-column:1/-1;box-sizing:border-box;margin:0;padding:4px 12px;color:var(--body-fg,#1d2939);background:var(--darkened-bg,#f7f8fa);border-bottom:1px solid var(--hairline-color,#e4e7ec);font-size:12px;font-weight:600;line-height:16px}
 
-.snapshot-library #changelist #toolbar :is(.snapshot-view-icon-toggle,.filter-pane-toggle,.search-input-wrap,.folder-sidebar-reopen){box-sizing:border-box;height:var(--library-control-size,32px);min-height:var(--library-control-size,32px);border:1px solid var(--border-color,#d0d5dd);border-radius:4px;background:var(--body-bg,#fff);box-shadow:none}
+.snapshot-library #changelist #toolbar :is(.snapshot-view-icon-toggle,.filter-pane-toggle,.folder-sidebar-reopen){box-sizing:border-box;height:var(--library-control-size,32px);min-height:var(--library-control-size,32px);border:1px solid var(--border-color,#d0d5dd);border-radius:4px;background:var(--body-bg,#fff);box-shadow:none}
 .snapshot-library #changelist #toolbar .snapshot-view-icon-toggle{width:var(--library-control-size);min-width:var(--library-control-size);flex:0 0 var(--library-control-size)}
 .snapshot-library #changelist #toolbar .filter-pane-toggle{width:auto;min-width:70px;padding:0 10px;font-size:12px;align-self:center}
 #changelist .queryset-pagination { --pagination-control-size:var(--library-control-size,32px); --accent: var(--archivebox-accent); }
@@ -143,8 +142,6 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
   text-decoration: none;
 }
 #changelist .queryset-pagination a.queryset-pagination-control:hover { background: var(--darkened-bg); }
-.snapshot-library #changelist #toolbar .search-input-addon{width:44px;min-width:44px;max-width:44px;border-radius:0;background:var(--darkened-bg,#f7f8fa)}
-.snapshot-library #changelist #toolbar .search-mode-select{width:44px!important;min-width:44px!important;max-width:44px!important;padding:0!important}
 .folder-row-actions:has(+ .snapshot-permissions-menu:popover-open)>.folder-menu-toggle{color:var(--archivebox-accent,#a51c50);background:color-mix(in srgb,var(--archivebox-accent,#a51c50) 8%,var(--body-bg,#fff))}
 .folder-sidebar :is(.library-tag-rename-field,.folder-inline-editor){display:flex;align-items:center;gap:8px;box-sizing:border-box;min-height:var(--library-row-height);min-width:0;margin:0;padding:6px 8px;border-radius:4px;color:var(--body-quiet-color,#667085);font-size:12px;font-weight:400;line-height:20px;text-decoration:none!important}
 .library-transfer-actions{display:flex;align-items:center;gap:12px}
@@ -303,12 +300,14 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
     --folder-bar-gap: 6px;
     --library-control-size: 32px;
 
-    #header { padding-inline: var(--folder-bar-gap); }
-    #site-name #logo {
-      width: 26px;
-      height: 26px;
-      object-fit: contain;
-      margin-inline: calc((var(--library-control-size) - 26px) / 2);
+    @media (min-width: 768px) {
+      #header { padding-inline: var(--folder-bar-gap); }
+      #site-name #logo {
+        width: 26px;
+        height: 26px;
+        object-fit: contain;
+        margin-inline: calc((var(--library-control-size) - 26px) / 2);
+      }
     }
   }
   body.model-snapshot.change-list .snapshot-library {
@@ -370,18 +369,6 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
       min-width: 70px;
       inset-inline-start: auto;
       inset-inline-end: calc(2 * var(--folder-bar-gap) + var(--folder-heading-actions) * var(--library-control-size));
-    }
-    #changelist #toolbar #changelist-search > div { column-gap: 0 !important; }
-    #changelist #changelist-search .django-query-control { min-height: var(--library-control-size); }
-    #changelist #changelist-search .query {
-      min-height: calc(var(--library-control-size) - 2px);
-      padding-block: 3px;
-      padding-inline: calc(var(--folder-bar-gap) + 1px);
-      line-height: 1.5;
-      align-content: center;
-    }
-    #changelist #toolbar .django-query-icon {
-      flex-basis: calc(var(--library-control-size) - 2px);
     }
     #result_list tbody tr:has(td.action-checkbox) {
       grid-template-columns: var(--library-control-size) minmax(0, 1fr) max-content max-content;
@@ -522,9 +509,9 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
       grid-area: mode;
       align-self: center;
       justify-self: center;
-      padding: 6px;
-      width: 32px;
-      height: 32px;
+      padding: var(--tool-inset, 6px);
+      width: var(--library-control-size);
+      height: var(--library-control-size);
       box-sizing: border-box;
     }
   }
@@ -573,7 +560,7 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
     .folder-search-filter { display: grid !important; place-items: center; flex: 0 0 32px; height: 32px; box-sizing: border-box; color: light-dark(#667085, var(--muted)); order: -1; border: 1px solid light-dark(#d0d5dd, var(--line)); border-right: 0; border-radius: 4px 0 0 4px; background: light-dark(#f7f8fa, var(--base)); }
     #folder-sidebar .folder-section-heading > #folder-search { margin-left: -6px; border-radius: 0 4px 4px 0; }
     .folder-section-heading > :is(.library-create-toggle, .library-sort-toggle, .library-add) { border: 1px solid light-dark(#d0d5dd, var(--line)); border-radius: 4px; }
-    &::before { content: ''; position: absolute; left: 0; right: 0; top: 43px; border-bottom: 1px solid light-dark(#e4e7ec, var(--line)); pointer-events: none; z-index: 1; }
+
     .folder-search-filter svg { width: 15px; height: 15px; }
     .folder-actions { padding-block: 0; }
     .folder-actions, .folder-actions .snapshot-export-block, .folder-actions .snapshot-export-links { min-height: 33px; }

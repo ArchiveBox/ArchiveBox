@@ -43,7 +43,10 @@ function setupSnapshotPermissionsQuickEdit() {
             menu.style.top = Math.max(6, (innerHeight - menu.offsetHeight) / 2) + 'px'
             return
         }
-        const r = toggle.getBoundingClientRect()
+        // A bulk action popover closes when Share opens. Its trigger stays
+        // on screen and remains the anchor for the permissions popover.
+        const anchor = toggle.closest('.action-buttons[popover]')?.previousElementSibling || toggle
+        const r = anchor.getBoundingClientRect()
         if (!r.width || r.bottom < 0 || r.top > innerHeight) return closeMenu()
         if (active.previous) {
             const child = active.previous.menu.getBoundingClientRect()
@@ -493,6 +496,7 @@ function setupSnapshotPermissionsQuickEdit() {
         if (bulk) {
             const same = active?.toggle === bulk
             while (active) closeMenu()
+            bulk.closest('.action-buttons:popover-open')?.hidePopover()
             if (!same) openShare(bulk, bulk)
             return
         }

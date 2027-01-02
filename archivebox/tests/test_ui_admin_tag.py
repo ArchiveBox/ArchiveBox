@@ -126,7 +126,7 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
         page.get_by_role("button", name="Log in", exact=True).click()
         field = page.get_by_role("combobox", name="Add tag", exact=True)
         expect(field).to_be_visible()
-        search = page.get_by_role("textbox", name="Search", exact=True)
+        search = page.get_by_role("combobox", name="Search Tags", exact=True)
         left, right = field.bounding_box(), search.bounding_box()
         assert left is not None
         assert right is not None
@@ -138,17 +138,17 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
             # Reuse the snapshot list's inset controls and edge-to-edge results.
             filters = require(page.locator(".action-count-toggle").bounding_box())
             expect(page.locator("#changelist-toolbar-filter-toggle")).to_be_hidden()
-            search_box = require(page.locator(".search-input-wrap").bounding_box())
+            search_box = require(page.locator(".django-query-control").bounding_box())
             assert filters["x"] == 6
             assert filters["x"] + filters["width"] < search_box["x"]
-            assert search_box["height"] == filters["height"] == 32
+            assert search_box["height"] == filters["height"] == 28
             assert filters["y"] == search_box["y"]
             if selected:
                 expect(field).to_be_hidden()
             else:
                 create = require(field.bounding_box())
                 assert create["x"] > search_box["x"] + search_box["width"]
-                assert create["y"] == search_box["y"] and create["height"] == 32
+                assert create["y"] == search_box["y"] and create["height"] == 28
                 assert create["x"] + create["width"] == 384
             table = page.locator(".results").bounding_box()
             assert table is not None
@@ -176,7 +176,7 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
         check_mobile_layout(selected=True)
         mobile_controls = page.locator(".tag-list-action-group .button").evaluate_all("""buttons =>
             buttons.map(el => {const r = el.getBoundingClientRect();return [r.left, r.right, r.height, innerWidth];})""")
-        assert all(0 <= x < end <= width and height >= 44 for x, end, height, width in mobile_controls)
+        assert all(0 <= x < end <= width and height == 36 for x, end, height, width in mobile_controls)
         for i, (left, right, _, width) in enumerate(mobile_controls):
             assert abs(left - i * width / len(mobile_controls)) < 1
             assert abs(right - (i + 1) * width / len(mobile_controls)) < 1
@@ -194,16 +194,11 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
             assert box["width"] >= 44 and box["y"] + box["height"] <= require(merge.bounding_box())["y"]
         merge.press("Escape")
         expect(merge).to_have_count(0)
-        # Landscape has room for all six icons, but the merge input needs
-        # more space than the button that opened it.
+        # Keep the six shortcuts together even in landscape.
         page.set_viewport_size({"width": 600, "height": 390})
         opener = page.locator("[data-tag-merge-open]")
-        search = require(page.locator("#searchbar").bounding_box())
-        assert abs(require(opener.bounding_box())["y"] - search["y"]) < 2
-        opener.click()
-        expect(merge).to_be_focused()
-        assert require(merge.bounding_box())["width"] > 150
-        merge.press("Escape")
+        search = require(page.locator("#toolbar .query").bounding_box())
+        assert require(opener.bounding_box())["y"] > search["y"] + search["height"]
         page.set_viewport_size({"width": 390, "height": 844})
         rows.nth(1).uncheck()
         rows.first.uncheck()

@@ -25,12 +25,22 @@
         </form>
     {% elif inviting %}
         <h1 class="h4 mb-3">Invitation links</h1>
+        {% if links %}<p>Send each link privately. It lets the recipient set a password once. ArchiveBox won’t send an email.</p>{% endif %}
         {% for account, url in links %}
             <label for="invite-{{ account.pk }}">{{ account.username }}</label>
             <input class="form-control mb-3" id="invite-{{ account.pk }}" readonly value="{{ url }}" onclick="this.select()">
-        {% empty %}
-            <p>Select active non-staff users with password authentication disabled.</p>
         {% endfor %}
+        {% if password_users %}
+            <h2 class="h5">Reset a password without email</h2>
+            <p>Open the user’s password settings and disable password-based authentication. This signs them out and stops their current password from working.</p>
+            <p>On their account, choose <strong>Create invitation link</strong> and send the link privately.</p>
+            {% for account in password_users %}
+                <p><a href="{% url 'admin:auth_user_password_change' account.pk %}">Password settings for {{ account.username }}</a></p>
+            {% endfor %}
+        {% elif not links %}
+            <p>Invitation links are available only for active users without staff or superuser status.</p>
+        {% endif %}
+        <a href="{% url 'admin:auth_user_changelist' %}">Back to Users</a>
     {% else %}
         <p>This invitation has expired or has already been used.</p>
     {% endif %}

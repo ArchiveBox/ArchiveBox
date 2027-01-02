@@ -2799,13 +2799,11 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
                 assert len(buttons) == 5
                 tops = [require(button.bounding_box())["y"] for button in buttons]
                 assert max(tops) - min(tops) < 1
-                # Five controls need a separate row on the phones in this
-                # matrix. At 700–744px the same icons fit beside search.
-                inline = width >= 700
-                assert tops[0] == pytest.approx(toolbar["y"] + (6 if inline else 45), abs=1)
+                # More than three actions stay together below search on mobile.
+                assert tops[0] == pytest.approx(toolbar["y"] + 37, abs=1)
                 assert toolbar["width"] >= 148
                 for button in page.locator(".actions-top .action-buttons .button").all():
-                    assert require(button.bounding_box())["height"] == pytest.approx(32 if inline else 44, abs=1)
+                    assert require(button.bounding_box())["height"] == pytest.approx(36, abs=1)
                 tag_toggle.click()
                 assert page.locator(".actions-top .actions-tags-with-buttons").is_visible()
             else:
