@@ -70,3 +70,23 @@ def test_removed_apps_are_not_installed_or_routed(admin_client, app, route):
 def test_installed_storage_app_owns_admin_route(admin_client):
     assert getattr(resolve("/admin/storage/").func, "func").__module__.startswith("abx_plugins.plugins.storage.")
     assert admin_client.get("/admin/storage/", HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
+
+
+# Collect Django TestCase classes from the installed plugins. The host CI
+# supplies its database and auth fixtures, while each plugin keeps its own
+# permission checks alongside the adapters it ships.
+def _collect_host_cases():
+    from importlib import import_module
+    from inspect import isclass
+    from django.test import SimpleTestCase
+    from archivebox.plugins.discovery import BUILTIN_PLUGINS_DIR
+
+    for path in sorted(BUILTIN_PLUGINS_DIR.glob("*/archivebox/host_cases.py")):
+        plugin = path.parents[1].name
+        module = import_module(f"abx_plugins.plugins.{plugin}.archivebox.host_cases")
+        for name, case in vars(module).items():
+            if isclass(case) and case.__module__ == module.__name__ and issubclass(case, SimpleTestCase):
+                globals()[f"Test_{plugin}_{name}"] = case
+
+
+_collect_host_cases()
