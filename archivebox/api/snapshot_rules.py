@@ -178,17 +178,19 @@ def new_crawl(snapshot, action, payload):
     config = dict(original.config or {})
     overrides = dict(snapshot.config or {})
     overrides.pop("RETRY_PLUGINS", None)
-    depth = action.get("max_depth", original.max_depth)
-    # Existing collections store the editable retry script in the database.
-    # Its original action omits only_new, but a retry must revisit the seed.
+    # The installed retry script starts a new crawl at the failed URL. Only
+    # that seed needs another capture. Rediscovery must respect ONLY_NEW and
+    # the hops already spent reaching it, even across repeated failures.
     retry = payload["event"] == "PERIODIC" and action.get("tags") == "retry"
-    if "only_new" in action or retry:
-        config["ONLY_NEW"] = action.get("only_new", False)
+    depth = action.get("max_depth", max(0, original.max_depth - snapshot.depth) if retry else original.max_depth)
+    if "only_new" in action:
+        config["ONLY_NEW"] = action["only_new"]
         overrides.pop("ONLY_NEW", None)
     # A depth-positive seed must run to discover new links. Children still
     # use the crawl's ONLY_NEW setting. Skip before creating an empty crawl.
     if (
         not depth
+        and not retry
         and overrides.get("ONLY_NEW", config.get("ONLY_NEW", True))
         and Snapshot.objects.filter(url__in=equivalent_urls(url)).exists()
     ):

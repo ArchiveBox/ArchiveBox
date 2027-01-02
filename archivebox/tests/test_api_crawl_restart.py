@@ -35,6 +35,46 @@ def submission(client, api_admin_user, api_headers):
     return crawl, captured, pending, patch
 
 
+def test_retained_plugin_edit_drains_the_previous_runner_without_reclaiming_its_work(submission):
+    from asgiref.sync import async_to_sync
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from archivebox.workers.runner import CrawlRunner
+
+    crawl, captured, pending, patch = submission
+    deadline = timezone.now() + timedelta(minutes=3)
+    crawl.update_and_requeue(status="started", retry_at=deadline)
+    pending.update_and_requeue(status="started", retry_at=deadline)
+    paused = Snapshot.objects.create(
+        crawl=crawl, url="https://news.ycombinator.com/item?id=18728546", status="paused", retry_at=RETRY_AT_MAX
+    )
+    runner = CrawlRunner(Crawl.objects.get(pk=crawl.pk), show_progress=False)
+    edit = {
+        "config": {"WGET_ENABLED": False, "CHROME_MHTML_ENABLED": False, "SINGLEFILE_ENABLED": False},
+        "delete_existing_snapshots": False,
+    }
+    with CaptureQueriesContext(connection) as queries:
+        result = patch(edit)
+    assert result["status"] == "queued"
+    pending.refresh_from_db()
+    paused.refresh_from_db()
+    assert pending.status == "started" and pending.retry_at == deadline
+    assert paused.is_paused and paused.retry_at == RETRY_AT_MAX
+    assert not any(q["sql"].startswith('UPDATE "core_snapshot"') for q in queries)
+    assert crawl.snapshot_set.get(pk=captured.pk).status == "sealed"
+    selection = set(crawl.config["PLUGINS"].split(","))
+    assert selection.isdisjoint({"wget", "singlefile", "chrome_mhtml"})
+    assert {"archivewebpage", "dom", "responses"} <= selection
+    for refresh in (False, True, True):
+        assert async_to_sync(runner.admission_stopped)(refresh_config=refresh)
+    assert not async_to_sync(runner.cancelled)()
+    async_to_sync(runner.bus.destroy)()
+    successor = CrawlRunner(crawl, show_progress=False)
+    assert not async_to_sync(successor.admission_stopped)()
+    async_to_sync(successor.bus.destroy)()
+    assert patch(edit)["modified_at"] == result["modified_at"]
+
+
 def test_paused_depth_change_prepares_a_fresh_seed_for_resume(submission):
     crawl, captured, pending, patch = submission
     patch({"action": "pause"})
@@ -46,6 +86,33 @@ def test_paused_depth_change_prepares_a_fresh_seed_for_resume(submission):
     patch({"action": "resume"})
     seed.refresh_from_db()
     assert seed.status == crawl.status == "queued"
+
+
+def test_repeating_plugin_flags_after_persona_edit_preserves_captures(submission):
+    crawl, captured, pending, patch = submission
+    patch({"persona": "Anonymous", "delete_existing_snapshots": False})
+    flags = {"WGET_ENABLED": False, "SINGLEFILE_ENABLED": False}
+    patch({"config": flags, "delete_existing_snapshots": False})
+    frozen = crawl.config.copy()
+    persona = crawl.persona
+    persona.config = {**persona.config, "CRAWL_MAX_URLS": frozen["CRAWL_MAX_URLS"] + 1}
+    persona.save()
+    assert not patch({"config": flags})["delete_existing_snapshots"]
+    assert crawl.config == frozen
+    assert set(crawl.snapshot_set.values_list("pk", flat=True)) == {captured.pk, pending.pk}
+
+
+def test_retained_plugin_edit_preserves_shared_visibility(submission):
+    crawl, captured, pending, patch = submission
+    patch({"persona": "Anonymous", "delete_existing_snapshots": False})
+    persona = crawl.persona
+    persona.config = {**persona.config, "PERMISSIONS": "unlisted"}
+    persona.save()
+    crawl.config = {**crawl.config, "PERMISSIONS": "public"}
+    crawl.save(update_fields=["config"])
+    patch({"config": {"WGET_ENABLED": False}, "delete_existing_snapshots": False})
+    assert crawl.permissions == "public"
+    assert set(crawl.snapshot_set.values_list("pk", flat=True)) == {captured.pk, pending.pk}
 
 
 def test_sealed_crawl_only_restarts_explicitly(submission):
@@ -73,6 +140,9 @@ def test_sealed_crawl_only_restarts_explicitly(submission):
         {"action": "invalid"},
         {"status": "invalid"},
         {"config": {"DELETE_AFTER": "not a duration"}},
+        {"config": {"CRAWL_MAX_URLS": -1}},
+        {"config": {"CRAWL_MAX_SIZE": -1}},
+        {"config": {"PLUGINS": "archivewebpage,not_a_plugin"}},
     ],
 )
 def test_invalid_patch_cannot_delete_snapshots(submission, edit):

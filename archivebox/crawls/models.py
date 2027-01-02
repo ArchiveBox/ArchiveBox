@@ -347,9 +347,13 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
 
             # DELETING tells the runner to terminate an active writer.
             # Overwriting it with PAUSED would let that writer finish.
-            pending = self.snapshot_set.filter(status__in=Snapshot.RUNNABLE_STATES).order_by("pk")
-            for snapshot in cast(PagedQuerySet, pending).paged_iterator():
-                snapshot.pause()
+            # Match resume's single guarded write. Saving and refreshing each
+            # child holds the scheduler lock for thousands of round trips.
+            self.snapshot_set.filter(status__in=Snapshot.RUNNABLE_STATES).update(
+                status=Snapshot.StatusChoices.PAUSED,
+                retry_at=RETRY_AT_MAX,
+                modified_at=timezone.now(),
+            )
         return paused
 
     def pause_for_limit(self, *, unstarted: "Snapshot | None" = None) -> None:
@@ -1545,6 +1549,7 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         # encoded (/%C3%BCber); key by URI so both dedupe to the first spelling.
         url_for_uri: dict[str, str] = {}
         resource_urls: set[str] = set()
+        parent_uri = iri_to_uri(parent_snapshot.url).partition("#")[0] if parent_snapshot and depth else None
         for record in records:
             url = str(record.get("url") or "").strip()
             if not url:
@@ -1558,7 +1563,15 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
                 print(f"[yellow][!] Skipping internal ArchiveBox discovered snapshot URL: {url}[/yellow]")
                 continue
             if self.url_passes_compiled_filters(url, allowlist=allowlist, denylist=denylist):
-                url = url_for_uri.setdefault(iri_to_uri(url), url)
+                uri = iri_to_uri(url)
+                # A table of contents can consume the crawl budget by capturing
+                # the parent once per heading. Keep explicit seeds, links into
+                # other pages and hash routes such as #/path and #!state.
+                if parent_uri and "#" in uri:
+                    document, _, anchor = uri.partition("#")
+                    if document == parent_uri and re.fullmatch(r"[\w.-]*", anchor):
+                        continue
+                url = url_for_uri.setdefault(uri, url)
                 # A src can lack an extension. Another parser may see the same URL
                 # as plain text, so honor the resource type regardless of read order.
                 if depth and record.get("resourceType") in ("image", "script", "stylesheet", "font"):
@@ -1669,10 +1682,11 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         from archivebox.api.webhook_events import hook_subscriptions, snapshot_tag_rules
         from archivebox.api.webhook_membership import track_membership
 
-        # These seeds already passed URL validation above. Keep individual
-        # saves when a subscriber needs the insert or relationship signals.
+        # Seeds and child URLs passed the same validation above. Batch both
+        # so a large page doesn't hold up the worker with one DNS lookup and
+        # transaction per link. Subscribers still need individual signals.
         created_snapshots = []
-        if depth == 0 and len(snapshots) > 1 and not hook_subscriptions(Snapshot).filter(signal__in=("CREATE", "M2M_ADD")).exists():
+        if len(snapshots) > 1 and not hook_subscriptions(Snapshot).filter(signal__in=("CREATE", "M2M_ADD")).exists():
             from archivebox.core.models import Folder
             from archivebox.core.permissions import PERMISSIONS_PRIVATE
             from archivebox.misc.db import sqlite_immediate_transaction_mode
