@@ -2,6 +2,10 @@
 {% load i18n snapshot_search_field %}
 {% block toolbar_attrs %}{% if public %} class="public-snapshot-toolbar"{% endif %}{% endblock %}
 
+{% block changelist_tools %}
+  {% if cl.model_admin and cl.opts.model_name != 'snapshot' and cl.opts.model_name != 'crawl' and cl.opts.model_name != 'tag' %}{{ block.super }}{% endif %}
+{% endblock %}
+
 {% block toolbar_tools %}
 {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
     {% if not public %}

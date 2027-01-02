@@ -149,7 +149,7 @@ wheels = [
 
 [[package]]
 name = "archivebox"
-version = "1.0.0rc344"
+version = "1.0.0rc345"
 source = { editable = "." }
 dependencies = [
     { name = "abx-dl" },
@@ -343,9 +343,9 @@ requires-dist = [
     { name = "django-abx-config", url = "https://github.com/ArchiveBox/django-abx-config/archive/ad2407aec98119501a8a487aefa08d6fa47862f7.tar.gz" },
     { name = "django-abx-model-workers", url = "https://github.com/ArchiveBox/django-abx-model-workers/archive/76d2d299a07d2158a32f016ff8185ce136d51f11.tar.gz" },
     { name = "django-abx-plugins", url = "https://github.com/ArchiveBox/django-abx-plugins/archive/6d42db99ab8d2de8b74730f60a2e55a8c4b6a516.tar.gz" },
-    { name = "django-abx-search", url = "https://github.com/ArchiveBox/django-abx-search/archive/54d8087432e530929cb2a56877216ed0b99e2b2f.tar.gz" },
+    { name = "django-abx-search", url = "https://github.com/ArchiveBox/django-abx-search/archive/1c5d45316934b61c41bce60f2fbb971c548f286e.tar.gz" },
     { name = "django-abxbus", url = "https://github.com/ArchiveBox/django-abxbus/archive/df8898d3974d1deb212b0d48a21b8c2480d6f272.tar.gz" },
-    { name = "django-admin-change-form", url = "https://github.com/ArchiveBox/django-admin-change-form/archive/831da9bfdb6b30bc8b3748cfbfd36c74ccc5dab7.tar.gz" },
+    { name = "django-admin-change-form", url = "https://github.com/ArchiveBox/django-admin-change-form/archive/d61f21ee91d33fcc5aafe23de8de47c249d5cb5d.tar.gz" },
     { name = "django-admin-data-views", specifier = ">=0.4.1" },
     { name = "django-admin-timing", url = "https://github.com/ArchiveBox/django-admin-timing/archive/7e83d023e5233a85495525b8143344d57e2e9cbe.tar.gz" },
     { name = "django-allauth", extras = ["saml"], marker = "extra == 'saml'", specifier = ">=65.22.1,<66" },
@@ -1236,11 +1236,11 @@ provides-extras = ["admin", "config"]
 [[package]]
 name = "django-abx-search"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-abx-search/archive/54d8087432e530929cb2a56877216ed0b99e2b2f.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-abx-search/archive/1c5d45316934b61c41bce60f2fbb971c548f286e.tar.gz" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { hash = "sha256:4e4ed3efcb1c909f254e90379390bb08292c31c2fe3797450f5ac9ee355cfbf1" }
+sdist = { hash = "sha256:511f565d80490d440ce34f73fc3c8ceea1e077fddc1cc43156fa12f4e15f0221" }
 
 [package.metadata]
 requires-dist = [{ name = "django", specifier = ">=5.2" }]
@@ -1264,11 +1264,11 @@ requires-dist = [
 [[package]]
 name = "django-admin-change-form"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-admin-change-form/archive/831da9bfdb6b30bc8b3748cfbfd36c74ccc5dab7.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-admin-change-form/archive/d61f21ee91d33fcc5aafe23de8de47c249d5cb5d.tar.gz" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { hash = "sha256:580d8b69d405f026b5619199417fc0d751180463ad20bac7c9c13f4c64045eb4" }
+sdist = { hash = "sha256:904e609eea47605688045333b0f8ac4d57d6eb6b0d17ff488d72fcd5e9bdfc0b" }
 
 [package.metadata]
 requires-dist = [{ name = "django", specifier = ">=6.0" }]

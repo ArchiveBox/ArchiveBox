@@ -390,6 +390,61 @@ def test_postgres_schema_matches_models(pg_server, tmp_path):
     assert result.returncode == 0, f"Model state does not match migrations: {result.stdout}\n{result.stderr}"
 
 
+@pytest.mark.parametrize("engine", ["sqlite", "postgres"])
+def test_configset_delete_uses_process_index(request, tmp_path, engine):
+    # Select the engine before Django starts. A SQLite filename alone cannot
+    # switch the test process away from its configured PostgreSQL connection.
+    env = (
+        pg_cli_env(request.getfixturevalue("pg_server"), unique_dbname())
+        if engine == "postgres"
+        else cli_env(ARCHIVEBOX_DATABASE_ENGINE="sqlite", ARCHIVEBOX_DATABASE_NAME=str(tmp_path / "index.sqlite3"))
+    )
+    run_archivebox_cmd(["init", "--quick"], cwd=tmp_path, env=env, check=True, timeout=300)
+    check = """
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test.utils import CaptureQueriesContext
+from archivebox.machine.models import ConfigSet, Process
+from archivebox.misc.db import migration_lock
+
+saved = ConfigSet.objects.create(created_from_label="Process.env", config={"TIMEOUT": "42"})
+hook = Process.objects.create(machine=saved.machine, config_set=saved)
+
+def indexed():
+    with connection.cursor() as cursor:
+        if connection.vendor == "sqlite":
+            # Explain the actual FK check. ConfigSet.process finds writers,
+            # while deleting a ConfigSet must find every consumer.
+            cursor.execute("EXPLAIN QUERY PLAN DELETE FROM machine_configset WHERE id = %s", [saved.pk.hex])
+            return any("mach_proc_config_set_idx" in row[3] for row in cursor.fetchall() if "machine_process" in row[3])
+        # PostgreSQL can prefer a sequential scan on a tiny test collection.
+        # Check the actual index column, validity and predicate instead.
+        cursor.execute('''
+            SELECT indisvalid, pg_get_indexdef(indexrelid, 1, true), pg_get_expr(indpred, indrelid)
+            FROM pg_index WHERE indrelid = 'machine_process'::regclass AND indexrelid = to_regclass('mach_proc_config_set_idx')
+        ''')
+        rows = cursor.fetchall()
+        if rows:
+            assert rows == [(True, "config_set_id", "(config_set_id IS NOT NULL)")], rows
+        return bool(rows)
+
+assert indexed()
+# Only the migration owner may write after rolling back the schema.
+with migration_lock(), CaptureQueriesContext(connection) as queries:
+    MigrationExecutor(connection).migrate([("machine", "0025_remove_process_url")])
+    assert not indexed()
+    MigrationExecutor(connection).migrate([("machine", "0026_process_config_set_index")])
+assert not any("PRAGMA foreign_key_check" in q["sql"] for q in queries)
+assert indexed()
+assert Process.objects.get(pk=hook.pk).env["TIMEOUT"] == "42"
+print(connection.vendor)
+"""
+    result = run_archivebox_cmd(["manage", "shell", "-c", check], cwd=tmp_path, env=env, timeout=120)
+    assert result.returncode == 0, result.stderr
+    assert isinstance(result.stdout, str)
+    assert result.stdout.strip().splitlines()[-1] == ("postgresql" if engine == "postgres" else "sqlite")
+
+
 def test_status_and_reinit_on_postgres(pg_server, tmp_path):
     """status works against postgres, and a second init takes the 'verify existing' path."""
     dbname = unique_dbname()

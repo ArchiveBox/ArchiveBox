@@ -134,7 +134,7 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
     assert require(source.source_name).encode() in response.content
     assert b"Persona Template" in response.content
     assert b"Auto-sync" in response.content
-    assert b'<span data-mode-label>Blank Persona</span>' in response.content
+    assert b"<span data-mode-label>Blank Persona</span>" in response.content
     assert html.fromstring(response.content).xpath('//input[@name="import_mode" and @value="extension" and @checked]')
     assert b"Import via CDP (Advanced)" in response.content
     assert b"auth.json" in response.content
@@ -157,7 +157,7 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
     picker = admin_client.get(reverse("admin:personas_persona_browser_import", args=[existing.pk]), HTTP_HOST=ADMIN_TEST_HOST)
     assert picker.status_code == 200
     assert b"Auto-sync" in picker.content
-    assert html.fromstring(picker.content.decode()).xpath('//span[@data-mode-label]/text()') == [
+    assert html.fromstring(picker.content.decode()).xpath("//span[@data-mode-label]/text()") == [
         "⭐️ Sync via browser extension",
         "Browsers on your device",
         "Copy an existing Chrome profile",
@@ -165,7 +165,7 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
     ]
     assert require(source.source_name).encode() in picker.content
     setup = admin_client.get(change_url, {"setup": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
-    assert b'<span data-mode-label>Blank Persona</span>' in setup.content
+    assert b"<span data-mode-label>Blank Persona</span>" in setup.content
     assert b"Start with a blank Persona" in setup.content
     assert setup.content.index(b"Auto-sync") < setup.content.index(b'id="plugin-settings"')
     assert require(source.source_name).encode() in setup.content
@@ -246,6 +246,7 @@ def test_persona_admin_add_post_runs_shared_importer(admin_client, admin_user):
         )
         assert response.status_code == 302
         persona.refresh_from_db()
+        assert persona.config is not None
         assert persona.config["PERMISSIONS"] == permissions
         assert profile.read_bytes() == original
 
