@@ -186,7 +186,11 @@ runs:
           [[ "$index_html" == *ArchiveBox* ]]
           [[ "$admin_js" == *window.django* ]]
 
-          "$DOCKER_BINARY" compose run --rm archivebox add 'http://www-nginx/#test_docker'
+          # The server and one-off CLI share Supervisor's socket but have
+          # separate PID namespaces and private /tmp directories.
+          "$DOCKER_BINARY" compose run --rm -e WGET_TIMEOUT=37 archivebox add 'http://www-nginx/#test_docker'
+          "$DOCKER_BINARY" compose run --rm archivebox manage shell -c \
+            'from archivebox.core.models import ArchiveResult; assert ArchiveResult.objects.get(snapshot__url="http://www-nginx/#test_docker", plugin="wget").process.timeout == 37'
           # Docker DNS resolves nginx to a private address. Check persistence
           # separately from public visibility, with a public capture as control.
           "$DOCKER_BINARY" compose run --rm archivebox add 'https://www.djangoproject.com/start/#test_docker'
