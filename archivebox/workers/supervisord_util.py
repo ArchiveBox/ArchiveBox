@@ -6,9 +6,10 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -271,6 +272,35 @@ def enable_allauth() -> None:
         supervisor.signalProcess("worker_uvicorn", "SIGTERM" if os.environ.get("WEB_CONCURRENCY") == "1" else "SIGHUP")
 
 
+@contextmanager
+def _runner_environment(supervisor, worker):
+    import psutil
+
+    from archivebox.config.common import _archivebox_config_input_names, _LEGACY_CONFIG_ALIASES
+    from archivebox.config.configset import RUNTIME_REPORTING_CONFIG_KEYS
+    from archivebox.plugins.discovery import plugins
+
+    # Supervisor may belong to a server or an earlier add. Preserve raw aliases,
+    # explicit empties and removals without promoting saved settings to env vars.
+    # Supervisor owns the worker's executable search path and runtime directory.
+    inherited = psutil.Process(supervisor.getPID()).environ()
+    keys = _archivebox_config_input_names() | plugins.input_names | _LEGACY_CONFIG_ALIASES.keys() | {"PUBLIC_SNAPSHOTS"}
+    keys -= RUNTIME_REPORTING_CONFIG_KEYS | {"PATH", "TMP_DIR"}
+    inputs = {key for key in inherited.keys() | os.environ.keys() if key.upper() in keys}
+    changes = {key: os.environ.get(key) for key in inputs if inherited.get(key) != os.environ.get(key)}
+    if not changes:
+        yield
+        return
+
+    # Program files are readable in the worker admin. Only a reference to the
+    # private file belongs there. Close it before launch and clean up failed starts.
+    with tempfile.NamedTemporaryFile(mode="w", prefix="archivebox-runner-", delete_on_close=False) as stream:
+        json.dump(changes, stream)
+        stream.close()
+        worker["environment"] += f",ARCHIVEBOX_RUNNER_ENV={json.dumps(stream.name)}"
+        yield
+
+
 def run_runner_worker(
     args: list[str],
     *,
@@ -312,18 +342,19 @@ def run_runner_worker(
             on_abort=on_abort,
         )
 
-    return supervisord().run_worker(
-        supervisor,
-        worker,
-        services=services,
-        keep_running=keep_running,
-        takeover_in_progress=takeover_in_progress,
-        abort_marker="ARCHIVEBOX_CRAWL_ABORTED",
-        prompt_prefix="ARCHIVEBOX_HOOK_INTERRUPTED ",
-        interrupt_prompt=interrupt_prompt if interactive_interrupts else None,
-        force_exit_message=b"\n[!] Forcing aborted crawl to exit now.\n",
-        interrupt_message="[*] Forwarding Ctrl+C to the active crawl hook...",
-    )
+    with _runner_environment(supervisor, worker):
+        return supervisord().run_worker(
+            supervisor,
+            worker,
+            services=services,
+            keep_running=keep_running,
+            takeover_in_progress=takeover_in_progress,
+            abort_marker="ARCHIVEBOX_CRAWL_ABORTED",
+            prompt_prefix="ARCHIVEBOX_HOOK_INTERRUPTED ",
+            interrupt_prompt=interrupt_prompt if interactive_interrupts else None,
+            force_exit_message=b"\n[!] Forcing aborted crawl to exit now.\n",
+            interrupt_message="[*] Forwarding Ctrl+C to the active crawl hook...",
+        )
 
 
 def format_runtime_components(components: list[str] | tuple[str, ...]) -> str:
