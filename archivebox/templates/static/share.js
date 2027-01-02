@@ -19,7 +19,7 @@ function setupSnapshotPermissionsQuickEdit() {
         if (state.resolve) {
             menu.close()
             menu.remove()
-            state.resolve(state.action)
+            state.resolve(state.decision)
             return
         }
         menu.remove()
@@ -110,7 +110,7 @@ function setupSnapshotPermissionsQuickEdit() {
             if (fields && !data.review) state.saved = true
             if (fields && data.icon) updateBadge(wrapper, data)
             if (active !== state) return
-            if (data.review) return review(menu, data.review)
+            if (data.review) return review(menu, data)
             if (data.owner && fields?.has('owner')) return closeMenu(true)
             const edits = !fields && menu.matches(':popover-open') && changes(state)
             review(menu)
@@ -204,27 +204,29 @@ function setupSnapshotPermissionsQuickEdit() {
         pager.querySelector('[data-page="1"]').disabled = start + size >= profiles.length
         menu.querySelector('.share-profiles').scrollTop = 0
     }
-    // A recurring share is edited in a separate dialog. Keep its draft
-    // inert until this same Persona review has been confirmed or dismissed.
-    window.reviewCaptureShare = html => new Promise(resolve => {
+    function createMenu(template) {
+        const menu = template.content.firstElementChild.cloneNode(true)
+        menu.addEventListener('error', event => {
+            if (event.target.matches('.share-domains img')) event.target.hidden = true
+        }, true)
+        return menu
+    }
+    // A modal draft needs a second top-layer dialog so the draft stays inert.
+    // The review, paging, consent and decision are identical to the inline sheet.
+    window.reviewCaptureShare = data => new Promise(resolve => {
         while (active) closeMenu()
-        const menu = document.createElement('dialog')
-        menu.className = 'snapshot-permissions-menu'
-        menu.setAttribute('aria-label', 'Review sharing')
-        menu.innerHTML = '<span class="abx-share-body"><span data-share-review></span></span>'
+        const menu = createMenu(document.querySelector('template[data-share-dialog]'))
         menu.addEventListener('cancel', event => {
             event.preventDefault()
             closeMenu()
         })
-        menu.addEventListener('error', event => {
-            if (event.target.matches('.share-domains img')) event.target.hidden = true
-        }, true)
         document.querySelector('#content').append(menu)
         active = {menu, resolve}
         menu.showModal()
-        review(menu, html)
+        review(menu, data)
     })
-    function review(menu, html = '') {
+    function review(menu, {review: html = '', confirmation} = {}) {
+        active.confirmation = confirmation
         const panel = menu.querySelector('[data-share-review]')
         panel.innerHTML = html
         panel.hidden = !html
@@ -283,16 +285,16 @@ function setupSnapshotPermissionsQuickEdit() {
     function save(action = 'save') {
         const state = active
         if (state.pending) return
-        // A standalone review supplies its own draft and POST endpoint.
-        // Return the same action as the inline share sheet, including anonymize.
+        const decision = {share_action: action}
+        if (action !== 'save') decision.confirmation = state.confirmation
         if (state.resolve) {
-            state.action = action
+            state.decision = decision
             return closeMenu()
         }
         const {menu, bulk} = state
         const fields = new URLSearchParams(bulk)
         for (const [key, value] of changes(state)) fields.append(key, value)
-        fields.set('share_action', action)
+        for (const [key, value] of Object.entries(decision)) fields.set(key, value)
         const email = menu.querySelector('input[type=email]')
         if (email?.required) {
             if (!email.reportValidity()) return
@@ -382,11 +384,8 @@ function setupSnapshotPermissionsQuickEdit() {
             sidebar && document.querySelector('template[data-sidebar-share-menu]') ||
             toggle.closest('#changelist')?.querySelector('template[data-snapshot-permissions-menu]')
         if (!template) return
-        const menu = template.content.firstElementChild.cloneNode(true)
+        const menu = createMenu(template)
         const state = active = {toggle, wrapper, menu, anchor: link, previous}
-        menu.addEventListener('error', event => {
-            if (event.target.matches('.share-domains img')) event.target.hidden = true
-        }, true)
         if (transfer) {
             document.querySelector('#content').append(menu)
             state.bulk = new URLSearchParams(new FormData(wrapper))

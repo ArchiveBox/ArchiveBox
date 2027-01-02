@@ -33,7 +33,7 @@
         {% endif %}
         <span class="abx-share-save" hidden><button type="button" data-share-close>Cancel</button><button type="button" data-share-save>Save</button></span>
         </span>
-        <span data-share-review hidden></span>
+        {% partialdef review_panel inline %}<span data-share-review hidden></span>{% endpartialdef %}
         <span role="status"></span></span>
       </span>
 
@@ -90,6 +90,11 @@
 
 {% load core_tags %}
 {% partialdef snapshot_count %}<a class="share-snapshots" href="{{ snapshots_url }}" target="_blank" rel="noopener">{{ count|intcomma }} {% if logged_in %}logged-in {% endif %}snapshot{{ count|pluralize }}</a>{% endpartialdef %}
+{% partialdef review_dialog %}
+  <dialog class="snapshot-permissions-menu" aria-label="Review sharing">
+    <span class="abx-share-body">{% partial review_panel %}</span>
+  </dialog>
+{% endpartialdef %}
 {% partialdef review %}
   <span class="abx-share-heading">
     <button type="button" data-share-back aria-label="Back"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
@@ -108,15 +113,10 @@
   </span>
   <span class="share-warning">
     <svg viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM12 8v4m0 4h.01"/></svg>
-    {% if destination %}
     <span>{% if logins %}<strong>Logged-in captures can expose credentials</strong>People with these captures may be able to use the logins below to access accounts or delete data.
     {% elif private %}<strong>Includes private snapshots</strong>Sharing gives the recipient access to private {% if files %}captures{% else %}URLs, titles and tags{% endif %}.
     {% elif unknown %}<strong>Unknown Persona</strong>These captures may contain logins.
     {% else %}<strong>Includes unlisted snapshots</strong>Anyone with these links may be able to view the captures.{% endif %}</span>
-    {% else %}
-    <span><strong>Only share with people you trust completely</strong>
-    Because logged-in captures record the credentials used, viewers can impersonate you or delete your data on the sites below.</span>
-    {% endif %}
   </span>
   <span class="share-totals"><strong>{% if destination and not files %}Sites{% else %}Personas used for these captures{% endif %}</strong><span>{% with count=total snapshots_url=total_url %}{% partial snapshot_count %}{% endwith %}</span></span>
   <span class="share-profiles">
@@ -146,7 +146,7 @@
   {% endif %}
   <span class="abx-share-actions">
     <span>
-      <label><input type="checkbox" data-share-consent>{% if destination %}I approve sharing these {% if logins %}logins and captures{% elif files %}captures{% else %}URLs and tags{% endif %}.{% else %}I understand that sharing will expose my credentials.{% endif %}</label>
+      <label><input type="checkbox" data-share-consent>I approve sharing these {% if logins %}logins and captures{% elif files %}captures{% else %}URLs and tags{% endif %}.</label>
       <button type="button" data-share-confirm disabled>Share anyway</button>
     </span>
     {% if can_add %}<small>or</small>{% endif %}

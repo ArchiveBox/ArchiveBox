@@ -138,7 +138,10 @@ def test_share_review_keeps_previous_owners_inherited_access(admin_client, admin
     assert "maya" in audience and "New owner" in audience
     snapshot.refresh_from_db()
     assert snapshot.owner_id is None
-    response = admin_client.post(url, {**draft, "share_action": "confirmed"}, **HOST)
+    assert "review" in admin_client.post(url, {**draft, "share_action": "confirmed"}, **HOST).json()
+    snapshot.refresh_from_db()
+    assert snapshot.owner_id is None
+    response = admin_client.post(url, {**draft, "share_action": "confirmed", "confirmation": response.json()["confirmation"]}, **HOST)
     assert response.json()["owner"] == str(owner.pk)
     snapshot.refresh_from_db()
     assert snapshot.owner == owner
@@ -159,9 +162,11 @@ def test_bulk_share_review_follows_crawl_overrides(admin_client, admin_user):
     response = admin_client.post(url, {**draft, "share_action": "save"}, **HOST)
     review = response.json()["review"]
     assert "1 snapshot" in review and "loc.gov" in review and "nasa.gov" not in review
+    for attempt in (draft, {**draft, "share_action": "confirmed"}):
+        assert "review" in admin_client.post(url, attempt, **HOST).json()
     original.refresh_from_db()
     assert original.permissions == "private"
-    response = admin_client.post(url, {**draft, "share_action": "confirmed"}, **HOST)
+    response = admin_client.post(url, {**draft, "share_action": "confirmed", "confirmation": response.json()["confirmation"]}, **HOST)
     assert response.json()["redirect"] == url
     original.refresh_from_db()
     override.refresh_from_db()
@@ -337,3 +342,57 @@ def test_capture_share_anonymous_visibility(admin_user, admin_client):
         records = admin_client.get(link.get("href"), **HOST).context["cl"].result_list
         assert len(records) == int(link.text.split()[0])
     assert approved_captures(matches, scope).count() == 3
+
+
+@pytest.mark.parametrize("new_persona", [False, True])
+def test_folder_confirmation_tracks_exposed_personas(admin_client, admin_user, new_persona):
+    from django.test import Client
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.models import Crawl
+    from archivebox.personas.models import Persona
+    from archivebox.tests.conftest import WEB_TEST_HOST
+
+    folder = Folder.objects.create(name="Research", permissions="private", created_by=admin_user)
+    child = Folder.objects.create(name="Collections", parent=folder, permissions="private", created_by=admin_user)
+    guest = user_manager().create_user(username="reader")
+    viewer = Client(HTTP_HOST=WEB_TEST_HOST)
+    viewer.force_login(guest)
+    path = f"/admin/core/folder/{folder.pk}/set-permissions/"
+    draft = {f"access_{guest.pk}": "read"}
+    url = "https://www.loc.gov/"
+    crawl = Crawl.objects.create(urls=url, created_by=admin_user, folder=child)
+    set_persona_cookies(crawl, "www.loc.gov", "catalog.loc.gov")
+    original = Snapshot.objects.create(crawl=crawl, folder=child, url=url, config={"PERMISSIONS": "private"})
+
+    for fields in [draft, {"recipient": guest.pk, "access": "read"}, {**draft, "share_action": "confirmed"}]:
+        assert "review" in admin_client.post(path, fields, **HOST).json()
+        assert not folder.shared_with.exists()
+    first = admin_client.post(path, {**draft, "share_action": "save"}, **HOST).json()
+    confirmed = {**draft, "share_action": "confirmed", "confirmation": first["confirmation"]}
+    other = user_manager().create_user(username="researcher")
+    assert "review" in admin_client.post(path, {**confirmed, f"access_{other.pk}": "read"}, **HOST).json()
+    assert not folder.shared_with.exists()
+
+    # A crawl finishes between viewing the warning and pressing Share anyway.
+    # Changing the number of captures alone must not reset the decision.
+    if new_persona:
+        persona = Persona.objects.create(name="Library", created_by=admin_user)
+        crawl = Crawl.objects.create(urls=url, created_by=admin_user, folder=child, persona=persona)
+        set_persona_cookies(crawl, "catalog.loc.gov")
+    added = Snapshot.objects.create(crawl=crawl, folder=child, url="https://catalog.loc.gov/", config={"PERMISSIONS": "private"})
+    response = admin_client.post(path, confirmed, **HOST).json()
+    auth = "/admin/core/snapshot/auth/"
+    if new_persona:
+        assert "Library" in response["review"]
+        assert not folder.shared_with.exists()
+        for row in (original, added):
+            assert viewer.get(auth, {"snapshot": row.pk}).status_code == 404
+        confirmed["confirmation"] = response["confirmation"]
+        response = admin_client.post(path, confirmed, **HOST).json()
+    assert "review" not in response and list(folder.shared_with.all()) == [guest]
+    for row in (original, added):
+        assert viewer.get(auth, {"snapshot": row.pk}).status_code == 302
+    admin_client.post(path, {f"access_{guest.pk}": "remove"}, **HOST)
+    assert not folder.shared_with.exists()
+    assert "review" in admin_client.post(path, confirmed, **HOST).json()
+    assert not folder.shared_with.exists()

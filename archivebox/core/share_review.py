@@ -60,11 +60,19 @@ def record_persona_cookies(snapshot):
     snapshot.config = config
 
 
-def rearchive_as_anonymous(request, snapshots):
+def rearchive_as_anonymous(request, snapshots, scope):
     from archivebox.cli.archivebox_add import add
 
     if not can_add_crawl(request):
         raise PermissionDenied
+    if scope:
+        # A recurring search can include millions of already safe matches.
+        # Only recapture sites needing review. A one-time selection is explicit.
+        affected = Q(pk__in=[])
+        for visibility, pk, hosts in scope:
+            if hosts:
+                affected |= Q(permissions=visibility, crawl__persona_id=pk or None, reversed_domain__in=hosts)
+        snapshots = snapshots.filter(affected)
     # Only submit the original URLs. Do not carry over authentication,
     # folder membership, visibility overrides or the pending grants.
     urls = list(snapshots.order_by().values_list("url", flat=True).distinct().iterator())
@@ -88,25 +96,48 @@ def rearchive_as_anonymous(request, snapshots):
     return {"redirect": reverse("admin:crawls_crawl_change", args=[crawl.pk])}
 
 
-def review_share(request, snapshots, visibility, audience=()):
-    action = request.POST.get("share_action")
-    if action in (None, "confirmed"):
-        return None
-    if action not in {"save", "anonymize"}:
-        return JsonResponse({"error": "Invalid sharing action."}, status=400)
-    if action == "anonymize":
-        try:
-            return JsonResponse(rearchive_as_anonymous(request, snapshots))
-        except ValueError as exc:
-            return JsonResponse({"error": str(exc)}, status=400)
-
+def confirm_share(request, snapshots, *, visibility=None, audience=(), destination="", files=True, signer=None, previous=None):
+    """Review one draft, returning a durable grant only for a recurring share."""
+    action = request.POST.get("share_action", "save")
+    if action not in {"save", "confirmed", "anonymize"}:
+        raise ValueError("Invalid sharing action.")
     if visibility == "private" and all(role == "Owner" for _, _, role in audience):
-        return None
+        if action == "anonymize":
+            raise ValueError("No captures to re-archive.")
+        return "", None
+    scope, html = capture_share(request, snapshots, destination, visibility=visibility, audience=audience, files=files)
+    approval = signer.sign_object(scope, compress=True) if signer else ""
+    if not html or (approval and approval == previous and action != "anonymize"):
+        if action == "anonymize":
+            raise ValueError("This selection has changed. Review it again.")
+        return approval, None
+
+    # A crawl can finish while the warning is open. Only newly exposed Personas
+    # need another review. Keep snapshot IDs, counts and hosts out of this check.
+    # The saved grant still restricts unattended exports to reviewed login domains.
+    personas = {pk for _, pk, hosts in scope if hosts}
+    target = signer.signature("review") if signer else (visibility, audience)
+    context = (request.user.pk, request.path, target)
+    cache = caches["search_results"]
+    key = "share-confirm:" + request.POST.get("confirmation", "")[:64]
+    reviewed, allowed = cache.get(key, (None, set())) if action != "save" else (None, set())
+    # Only one request may consume a review. The browser gets an opaque key,
+    # never private Persona IDs or authority to choose what was approved.
+    if reviewed != context or not personas <= allowed or not cache.delete(key):
+        token = secrets.token_hex(24)
+        cache.set("share-confirm:" + token, (context, personas), 3600)
+        return "", {"review": html, "confirmation": token}
+    if action == "anonymize":
+        return "", rearchive_as_anonymous(request, snapshots, scope if signer else ())
+    return approval, None
+
+
+def review_share(request, snapshots, visibility, audience=()):
     try:
-        _, html = capture_share(request, snapshots, visibility=visibility, audience=audience)
+        _, result = confirm_share(request, snapshots, visibility=visibility, audience=audience)
     except ValueError as exc:
-        return JsonResponse({"error": str(exc)}, status=503)
-    return JsonResponse({"review": html}) if html else None
+        return JsonResponse({"error": str(exc)}, status=400)
+    return JsonResponse(result) if result else None
 
 
 def share_url(request, snapshots):
@@ -182,7 +213,7 @@ def capture_share(request, snapshots, destination="", *, visibility=None, audien
         missing = files and not persona
         unknown |= missing
         private = bool(destination) and access == "private"
-        if destination:
+        if destination or affected:
             scope.append([access, str(pk or ""), sorted(hosts if missing else affected)])
         # Keep one profile per Persona and visibility. When only some sites
         # have cookies, label those sites alone as dangerous.
