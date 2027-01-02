@@ -40,22 +40,18 @@
     </div>
     <div class="persona-import-content">
         <div class="persona-import-diagram" aria-hidden="true">
+            <span class="plugin-choice-icon" data-source-icon></span>
             <small>Any browser profile</small>
-            <span>
-                <span class="plugin-choice-icon" data-source-icon></span>
-                <b data-source-label></b>
-            </span>
+            <b data-source-label></b>
             <svg viewBox="0 0 76 20"><path d="M1 10h72m-6-6 6 6-6 6"/></svg>
             <span data-mode="extension" class="persona-sync">
                 <svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6m-5 5a8 8 0 0 0 14 4l3-3m0 6v-6h-6"/></svg>
                 Auto-sync
             </span>
             <svg data-mode="extension" viewBox="0 0 76 20"><path d="M1 10h72m-6-6 6 6-6 6"/></svg>
+            <span class="plugin-choice-icon">{% with mode="none" %}{% partial icon %}{% endwith %}</span>
             <small>Your archiving persona</small>
-            <span>
-                <span class="plugin-choice-icon">{% with mode="none" %}{% partial icon %}{% endwith %}</span>
-                <b data-persona-name>{{ persona.name|default:"your Persona" }}</b>
-            </span>
+            <b data-persona-name>{{ persona.name|default:"your Persona" }}</b>
         </div>
         <div data-mode="extension">{% include 'admin/personas/persona/extension_setup.html' %}</div>
         <div data-mode="none" class="persona-import-empty">
