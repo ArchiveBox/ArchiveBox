@@ -159,7 +159,8 @@ def test_burned_domains_preview_is_bounded_and_deduplicated(admin_user, admin_cl
     for host in [*hosts, "www.nasa.gov:8443"]:
         row = Snapshot.objects.create(crawl=crawl, url=f"https://{host}/", config={"PERMISSIONS": "private"})
         record_persona_cookies(row)
-    row.shared_with.add(user_manager().create_user(username="reader"))
+    shared = Snapshot.objects.get(crawl=crawl, url="https://www.nasa.gov:8443/")
+    shared.shared_with.add(user_manager().create_user(username="reader"))
     set_persona_cookies(crawl, "www.nasa.gov", "www.usgs.gov")
     with CaptureQueriesContext(connection) as queries:
         page = admin_client.get(reverse("admin:personas_persona_change", args=[crawl.persona_id]), **HOST)
