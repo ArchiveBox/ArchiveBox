@@ -426,8 +426,8 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
         # CrawlSetup) never have a result, and binary setup has no ConfigSet.
         executions = Process.objects.filter(process_type__in=(Process.TypeChoices.HOOK, Process.TypeChoices.BINARY))
         ids = set(executions.filter(archiveresult__snapshot__crawl=self).values_list("pk", flat=True))
-        # Neither pwd nor config_set_id is indexed. Bound both lookups to
-        # processes created since submission, even for a newly queued crawl.
+        # The config_set index cannot cover the alternative pwd matches.
+        # Bound the combined lookup to processes created since submission.
         owned = Q(config_set_id__in=self.config_sets())
         for directory in self.output_dir_candidates:
             # Match the UUID component on other collection mounts too.
