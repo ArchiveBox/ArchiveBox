@@ -177,7 +177,11 @@ def upload_claim(capture, *, all_machines=False, migrating=False):
     # Check the selected revision under the same short lock as uploaders.
     if migrating:
         eligible = type(capture).objects.filter(
-            pk=pk, crawl_id=capture.crawl_id, fs_version=capture.fs_version, status=capture.status, retry_at=capture.retry_at
+            pk=pk,
+            crawl_id=capture.crawl_id,
+            fs_version=capture.fs_version,
+            status=capture.status,
+            retry_at=capture.retry_at,
         )
     else:
         eligible = capture.settled_capture()

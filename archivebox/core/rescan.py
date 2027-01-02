@@ -1327,7 +1327,12 @@ def reconcile_plugin(task, ids, process_id=None):
         raise ValueError("Invalid plugin update job")
     env = {**plugin_command_env(config), "DATA_DIR": str(CONSTANTS.DATA_DIR)}
     _, errors = process_snapshots(
-        scan_candidates(), ids, job["plugin"], task[0], env, report=lambda counts: job_queue.report(process_id, counts)
+        scan_candidates(),
+        ids,
+        job["plugin"],
+        task[0],
+        env,
+        report=lambda counts: job_queue.report(process_id, counts),
     )
     if errors:
         raise ValueError(f"{errors} snapshot(s) could not be updated")
