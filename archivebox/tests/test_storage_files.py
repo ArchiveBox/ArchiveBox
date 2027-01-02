@@ -2429,7 +2429,7 @@ def test_periodic_upload_only_loads_local_captures(crawl):
 @pytest.mark.parametrize("kind", ["crawl", "snapshot"])
 def test_index_conflict_does_not_repeat_on_each_snapshot_seal(kind, request, settings, tmp_path, caplog):
     from archivebox.storage.backends import archive_storage
-    from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile
+    from archivebox.storage.workers import checkpoint_path, prepare_rerun, read_checkpoint, reconcile
 
     capture = request.getfixturevalue(kind)
     bucket = tmp_path / "bucket"
@@ -2438,6 +2438,10 @@ def test_index_conflict_does_not_repeat_on_each_snapshot_seal(kind, request, set
         "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
     }
     storage = archive_storage()
+    if kind == "crawl":
+        # A failed upload drops its checkpoint entry but keeps the Crawl's
+        # rerun marker. The next pass must still replace the old index.
+        prepare_rerun(capture)
     assert capture.seal()
     local = capture.output_dir / "index.jsonl"
     local.parent.mkdir(parents=True, exist_ok=True)
@@ -2469,6 +2473,7 @@ def test_index_conflict_does_not_repeat_on_each_snapshot_seal(kind, request, set
     reconcile(storage, verified, retry=retry)
     assert read_checkpoint(checkpoint)["index.jsonl"][-1] == hashlib.sha256(changed.encode()).hexdigest()
     assert remote.read_text() == changed
+    assert not checkpoint.with_suffix(".rerun").exists()
 
 
 def test_published_manifest_replaces_only_the_index(snapshot, settings, tmp_path, caplog):

@@ -420,7 +420,9 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
         # A settled local file is authoritative even after a restart or an
         # index rebuild. A targeted rerun can also leave failed, partial output
         # on disk, so only publish its completed results over existing files.
-        if started and not replacement:
+        # Only Snapshot reruns have per-result ownership. A Crawl marker
+        # can outlive the checkpoint entry for any failed transfer.
+        if reruns and not replacement:
             return False
         # Only replace regular files on filesystem stores. Devices, streams
         # and links must never be unlinked by an ordinary upload.
@@ -433,8 +435,6 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
         # still owns this path. For symlinks the manifest describes the body,
         # while lstat describes the symlink itself, including its own ctime.
         result = reruns.get(name)
-        if started and isinstance(capture, Crawl) and name.removeprefix(prefix) in completed:
-            result = (None, None, started, capture.modified_at.timestamp())
         if not result or (result[1] is not None and result[1] != size):
             return None
         if result[0] is not None and owners.get(name.removeprefix(prefix), (None,))[0] != result[0]:
@@ -725,7 +725,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 target,
                 existing,
                 native=bool(source_name and size is not None),
-                replacement=not started or bool(replacement),
+                replacement=not reruns or bool(replacement),
                 suffix=ArchiveS3Storage.link_suffix,
                 small=True,
             )
