@@ -48,19 +48,15 @@ def init(force: bool = False, quick: bool = False, install: bool = False) -> Non
         # TODO: properly detect and print the existing version in current index as well
         print(f"[green][*] Verifying and updating existing ArchiveBox collection to v{VERSION}...[/green]")
         print("[green]----------------------------------------------------------------------[/green]")
+    elif force:
+        print("[red][!] Initializing with --force. Existing files may be overwritten.[/red]")
     else:
-        if force:
-            print("[red][!] This folder appears to already have files in it, but no index.sqlite3 is present.[/red]")
-            print("[red]    Because --force was passed, ArchiveBox will initialize anyway (which may overwrite existing files).[/red]")
-        else:
-            print(
-                "[red][X] This folder appears to already have files in it, but no index.sqlite3 present.[/red]\n\n"
-                "    You must run init in a completely empty directory, or an existing data folder.\n\n"
-                "    [violet]Hint:[/violet] To import an existing data folder make sure to cd into the folder first, \n"
-                "    then run and run 'archivebox init' to pick up where you left off.\n\n"
-                "    (Always make sure your data folder is backed up first before updating ArchiveBox)",
-            )
-            raise SystemExit(2)
+        print(
+            "[red][X] This folder contains unrecognized files.[/red]\n\n"
+            "    Run 'archivebox init' in an empty folder or an existing data folder.\n"
+            "    To initialize here anyway, back up the files and run 'archivebox init -f'.",
+        )
+        raise SystemExit(2)
 
     if existing_index:
         print("\n[green][*] Verifying archive folder structure...[/green]")
