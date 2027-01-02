@@ -415,7 +415,7 @@ def test_update_reconciles_existing_snapshots(initialized_archive):
 
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
-    assert "Checked 0 snapshots." in output
+    assert "Checked 1 snapshot." in output
     assert "Updated DB rows:" not in output
 
     with use_archivebox_db(initialized_archive):

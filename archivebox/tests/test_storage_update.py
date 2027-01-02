@@ -2583,3 +2583,30 @@ def test_repeated_owner_transfer_keeps_remote_history(snapshot, bucket, django_u
         assert len(history.splitlines()) == number
         assert (remote / "moves.jsonl").read_bytes() == history
         assert (remote / "index.jsonl").read_bytes() == (local / "index.jsonl").read_bytes()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_update_repairs_remote_manifest_without_restoring_files(snapshot, bucket):
+    from archivebox.cli.archivebox_update import process_all_db_snapshots
+
+    assert snapshot.seal()
+    root = snapshot.output_dir
+    remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
+    remote.mkdir(parents=True)
+    snapshot.write_index_jsonl(output_dir=remote)
+    payload = remote / Path(__file__).name
+    payload.write_bytes(Path(__file__).read_bytes())
+    before = (remote / "index.jsonl").read_bytes()
+    File.objects.filter(snapshot=snapshot).delete()
+    selected = type(snapshot).objects.filter(pk=snapshot.pk)
+    assert process_all_db_snapshots(snapshots=selected, reconcile=True)["deferred"] == 1
+    assert not File.objects.filter(snapshot=snapshot).exists()
+    snapshot.crawl.status = "sealed"
+    snapshot.crawl.retry_at = None
+    snapshot.crawl.save(update_fields=["status", "retry_at"])
+    for _ in range(2):
+        stats = process_all_db_snapshots(snapshots=selected, reconcile=True)
+        assert stats["errors"] == stats["deferred"] == 0
+        assert File.objects.filter(snapshot=snapshot, path=payload.relative_to(bucket).as_posix()).count() == 1
+        assert not (root / payload.name).exists()
+        assert (remote / "index.jsonl").read_bytes() == before

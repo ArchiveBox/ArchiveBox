@@ -25,7 +25,7 @@ def normalize(version: str) -> str:
     return "0.7.0" if re.fullmatch(TIMESTAMP_VERSION, version) else version
 
 
-def run_snapshot_update(snapshot: Snapshot, *, maintenance=None) -> bool:
+def run_snapshot_update(snapshot: Snapshot, *, maintenance=None, reconcile=None) -> bool:
     from archivebox.core.models import Snapshot
     from archivebox.crawls.locks import crawl_lifecycle_lock
     from django_abx_model_workers.scheduler import dispatch
@@ -41,7 +41,11 @@ def run_snapshot_update(snapshot: Snapshot, *, maintenance=None) -> bool:
         # retry_at would wake captures or erase an existing deadline.
         if row.status == Snapshot.StatusChoices.STARTED:
             return False
-        return migrate_snapshot(row) and not row.fs_migration_needed
+        if not migrate_snapshot(row) or row.fs_migration_needed:
+            return False
+        if reconcile and row.status == Snapshot.StatusChoices.SEALED and row.retry_at is None:
+            reconcile(row)
+        return True
 
     return dispatch(snapshot, lock=crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False), reload=True, process=process)
 
