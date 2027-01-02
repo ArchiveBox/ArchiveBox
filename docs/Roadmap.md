@@ -72,7 +72,7 @@
  - auto-tagging links based on important/frequent keywords in extracted text (like pocket)
  - automatic article summary paragraphs from extracted text with nlp summarization library
  - ✅ full-text search of extracted text with ~~elasticsearch/elasticlunr/ag~~ sonic and ripgrep
- - ✅ download closed-caption subtitles from Youtube and other video sites (TODO: submit the subtitle files to the full-text search index)
+ - ✅ download closed-caption subtitles from Youtube and other video sites (DONE: submit the subtitle files to the full-text search index)
  - try pulling dead sites from archive.org and other sources if original is down (https://github.com/hartator/wayback-machine-downloader)
  - And more in the [issues list](https://github.com/ArchiveBox/ArchiveBox/issues/)...
 
