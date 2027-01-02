@@ -72,7 +72,7 @@ def test_installed_storage_app_owns_admin_route(admin_client):
     assert admin_client.get("/admin/storage/", HTTP_HOST=ADMIN_TEST_HOST).status_code == 200
 
 
-# Collect Django TestCase classes from the installed plugins. The host CI
+# Collect Django TestCase and pytest test classes from installed plugins. Host CI
 # supplies its database and auth fixtures, while each plugin keeps its own
 # permission checks alongside the adapters it ships.
 def _collect_host_cases():
@@ -85,7 +85,9 @@ def _collect_host_cases():
         plugin = path.parents[1].name
         module = import_module(f"abx_plugins.plugins.{plugin}.archivebox.host_cases")
         for name, case in vars(module).items():
-            if isclass(case) and case.__module__ == module.__name__ and issubclass(case, SimpleTestCase):
+            if not isclass(case) or case.__module__ != module.__name__:
+                continue
+            if issubclass(case, SimpleTestCase) or name.startswith("Test"):
                 globals()[f"Test_{plugin}_{name}"] = case
 
 

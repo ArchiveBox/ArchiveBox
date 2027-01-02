@@ -226,8 +226,13 @@ def test_share_review_matches_only_cookie_hosts_before_grouping(admin_client, ad
     danger = fromstring(review).xpath('//*[contains(@class, "share-persona")][.//strong[@class="danger"]]')
     assert len(danger) == 1
     content = danger[0].text_content()
-    assert "2 snapshots" in content and "google.co.uk" in content and "loc.gov" in content
+    assert "2 logged-in snapshots" in content and "google.co.uk" in content and "loc.gov" in content
     assert "nasa.gov" not in content and "notgoogle.co.uk" not in content
+    links = fromstring(review).xpath('//a[@class="share-snapshots"]')
+    assert len(links) == 2 and all(link.get("target") == "_blank" for link in links)
+    full, affected = (admin_client.get(link.get("href"), **HOST) for link in links)
+    assert full.context["cl"].result_count == 5
+    assert {row.url for row in affected.context["cl"].result_list} == {"https://catalog.loc.gov/", "https://news.google.co.uk/"}
     folder.refresh_from_db()
     assert folder.permissions == "private"
     (persona.path / "cookies.txt").write_text("")
@@ -258,3 +263,77 @@ def test_single_share_review_uses_current_persona_domains(admin_client, admin_us
     assert "review" not in admin_client.post(url, draft, **HOST).json()
     snapshot.refresh_from_db()
     assert snapshot.permissions == "unlisted"
+
+
+def test_capture_share_requires_fresh_approval_for_each_login_and_persona(admin_user, admin_client):
+    from archivebox.core.models import Snapshot
+    from archivebox.core.share_review import approved_captures, capture_share
+    from archivebox.crawls.models import Crawl
+    from archivebox.personas.models import Persona
+
+    persona = Persona.objects.create(name="Library", created_by=admin_user)
+    persona.ensure_dirs()
+    crawl = Crawl.objects.create(urls="https://www.loc.gov/", created_by=admin_user, persona=persona)
+    public = Snapshot.objects.create(crawl=crawl, url="https://www.loc.gov/", config={"PERMISSIONS": "public"})
+    matches = Snapshot.objects.filter(crawl=crawl)
+    request = admin_client.get("/admin/", **HOST).wsgi_request
+    scope, html = capture_share(request, matches, "Kiwix")
+    assert not html
+    assert list(approved_captures(matches, scope)) == [public]
+    (persona.path / "cookies.txt").write_text("#HttpOnly_.loc.gov\tTRUE\t/\tTRUE\t0\treader\tprivate-value\n")
+    assert not approved_captures(matches, scope).exists()
+    scope, html = capture_share(request, matches, "Kiwix")
+    assert "data-anonymize" in html
+    assert "Dangerous to share" in html and "www.loc.gov" in html and "private-value" not in html
+    Snapshot.objects.create(crawl=crawl, url="https://catalog.loc.gov/", config={"PERMISSIONS": "public"})
+    assert list(approved_captures(matches, scope)) == [public]
+    other, _ = Persona.objects.get_or_create(name="Anonymous", defaults={"created_by": admin_user})
+    anon = Crawl.objects.create(urls="https://www.nasa.gov/", created_by=admin_user, persona=other)
+    Snapshot.objects.create(crawl=anon, url=anon.urls, config={"PERMISSIONS": "public"})
+    _, mixed = capture_share(request, Snapshot.objects.filter(crawl__in=[anon, crawl]), "ArchiveBox")
+    assert "2 logged-in snapshots" in mixed
+    assert "Anonymous" in mixed and "Safe to share" in mixed and "Dangerous to share" in mixed and "data-anonymize" in mixed
+    from archivebox.core.share_review import record_persona_cookies
+
+    record_persona_cookies(public)
+    (persona.path / "cookies.txt").write_text("")
+    public.refresh_from_db()
+    assert public.config["_PERSONA_COOKIES"] is True
+    _, after_logout = capture_share(request, matches, "ArchiveBox")
+    assert "1 logged-in snapshot" in after_logout and "www.loc.gov" in after_logout
+    assert not approved_captures(matches, [[public.permissions, str(persona.pk), []]]).filter(pk=public.pk).exists()
+    crawl.persona = Persona.objects.create(name="Research", created_by=admin_user)
+    crawl.save()
+    assert not approved_captures(matches, scope).exists()
+
+
+def test_capture_share_anonymous_visibility(admin_user, admin_client):
+    from archivebox.core.models import Snapshot
+    from archivebox.core.share_review import approved_captures, capture_share
+    from archivebox.crawls.models import Crawl
+    from archivebox.personas.models import Persona
+
+    persona, _ = Persona.objects.get_or_create(name="Anonymous", defaults={"created_by": admin_user})
+    crawl = Crawl.objects.create(urls="https://www.loc.gov/", created_by=admin_user, persona=persona)
+    matches = Snapshot.objects.filter(crawl=crawl)
+    public = Snapshot.objects.create(crawl=crawl, url="https://www.loc.gov/", config={"PERMISSIONS": "public"})
+    request = admin_client.get("/admin/", **HOST).wsgi_request
+    scope, html = capture_share(request, matches, "ArchiveBox")
+    assert not html
+    Snapshot.objects.create(crawl=crawl, url="https://catalog.loc.gov/", config={"PERMISSIONS": "unlisted"})
+    assert list(approved_captures(matches, scope)) == [public]
+    scope, html = capture_share(request, matches, "ArchiveBox")
+    assert "Unlisted" in html and "credentials" not in html
+    Snapshot.objects.create(crawl=crawl, url="https://www.nasa.gov/", config={"PERMISSIONS": "private"})
+    assert approved_captures(matches, scope).count() == 2
+    scope, html = capture_share(request, matches, "ArchiveBox")
+    assert "logged-in" not in html
+    assert "Private" in html and "Dangerous to share" in html and "data-anonymize" not in html
+    from lxml.html import fromstring
+
+    danger = fromstring(html).xpath('//*[contains(@class, "share-persona")][.//strong[@class="danger"]]')
+    assert len(danger) == 1 and "www.nasa.gov" in danger[0].text_content() and "Safe to share" not in danger[0].text_content()
+    for link in fromstring(html).xpath('//a[@class="share-snapshots"]'):
+        records = admin_client.get(link.get("href"), **HOST).context["cl"].result_list
+        assert len(records) == int(link.text.split()[0])
+    assert approved_captures(matches, scope).count() == 3

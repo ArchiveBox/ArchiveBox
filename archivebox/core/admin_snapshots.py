@@ -1343,6 +1343,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
                 site_scopes=request.GET.getlist("site_scope"),
                 domain_search=request.GET.get("domain_search"),
                 provenance=provenance,
+                user=request.user,
             )
         except (ValueError, ValidationError):
             qs = qs.none()

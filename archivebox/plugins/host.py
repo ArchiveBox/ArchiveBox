@@ -283,6 +283,35 @@ class ArchiveBoxHost:
 
         return [sys.executable, "-m", "archivebox", "plugin", plugin, command]
 
+    def share_url(self, request, snapshots):
+        from archivebox.core.share_review import share_url
+
+        require_superuser(request)
+        return share_url(request, snapshots)
+
+    def capture_share(self, request, snapshots, destination, *, files):
+        from archivebox.core.share_review import capture_share
+
+        require_superuser(request)
+        return capture_share(request, snapshots, destination, files=files)
+
+    def rearchive_as_anonymous(self, request, snapshots, scope):
+        from archivebox.core.share_review import rearchive_as_anonymous
+
+        require_superuser(request)
+        # Mixed selections may contain millions of safe captures. Only
+        # re-fetch the sites that caused the login warning in this review.
+        affected = Q(pk__in=[])
+        for visibility, pk, hosts in scope:
+            if hosts:
+                affected |= Q(permissions=visibility, crawl__persona_id=pk or None, reversed_domain__in=hosts)
+        return rearchive_as_anonymous(request, snapshots.filter(affected))
+
+    def approved_captures(self, snapshots, scope, *, files):
+        from archivebox.core.share_review import approved_captures
+
+        return approved_captures(snapshots, scope, files=files)
+
     def can_view_snapshots(self, request):
         from archivebox.core.permissions import can_view_snapshots
 

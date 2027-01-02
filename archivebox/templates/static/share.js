@@ -16,6 +16,12 @@ function setupSnapshotPermissionsQuickEdit() {
         const state = active
         const {wrapper, menu, toggle, previous, pending} = state
         active = previous
+        if (state.resolve) {
+            menu.close()
+            menu.remove()
+            state.resolve(state.action)
+            return
+        }
         menu.remove()
         if (previous) {
             previous.menu.inert = false
@@ -198,11 +204,32 @@ function setupSnapshotPermissionsQuickEdit() {
         pager.querySelector('[data-page="1"]').disabled = start + size >= profiles.length
         menu.querySelector('.share-profiles').scrollTop = 0
     }
+    // A recurring share is edited in a separate dialog. Keep its draft
+    // inert until this same Persona review has been confirmed or dismissed.
+    window.reviewCaptureShare = html => new Promise(resolve => {
+        while (active) closeMenu()
+        const menu = document.createElement('dialog')
+        menu.className = 'snapshot-permissions-menu'
+        menu.setAttribute('aria-label', 'Review sharing')
+        menu.innerHTML = '<span class="abx-share-body"><span data-share-review></span></span>'
+        menu.addEventListener('cancel', event => {
+            event.preventDefault()
+            closeMenu()
+        })
+        menu.addEventListener('error', event => {
+            if (event.target.matches('.share-domains img')) event.target.hidden = true
+        }, true)
+        document.querySelector('#content').append(menu)
+        active = {menu, resolve}
+        menu.showModal()
+        review(menu, html)
+    })
     function review(menu, html = '') {
         const panel = menu.querySelector('[data-share-review]')
         panel.innerHTML = html
         panel.hidden = !html
-        menu.querySelector('[data-share-edit]').hidden = !!html
+        const edit = menu.querySelector('[data-share-edit]')
+        if (edit) edit.hidden = !!html
         menu.classList.toggle('reviewing', !!html)
         menu.querySelector('.abx-share-body').scrollTop = 0
         if (html) {
@@ -256,6 +283,12 @@ function setupSnapshotPermissionsQuickEdit() {
     function save(action = 'save') {
         const state = active
         if (state.pending) return
+        // A standalone review supplies its own draft and POST endpoint.
+        // Return the same action as the inline share sheet, including anonymize.
+        if (state.resolve) {
+            state.action = action
+            return closeMenu()
+        }
         const {menu, bulk} = state
         const fields = new URLSearchParams(bulk)
         for (const [key, value] of changes(state)) fields.append(key, value)
@@ -521,12 +554,14 @@ function setupSnapshotPermissionsQuickEdit() {
             return draft(menu)
         }
         if (event.target.closest('[data-share-back]')) {
-            if (active.wrapper.hasAttribute('data-share-transfer')) return closeMenu(true)
+            if (active.resolve || active.wrapper.hasAttribute('data-share-transfer')) return closeMenu(true)
             review(menu)
             // The Back button was removed. Keep keyboard navigation inside the draft.
             return menu.querySelector('input[type=email]:required, [data-share-save]').focus()
         }
-        if (event.target.closest('[data-share-confirm]') && menu.querySelector('[data-share-consent]').checked) return save('confirmed')
+        if (event.target.closest('[data-share-confirm]') && menu.querySelector('[data-share-consent]').checked) {
+            return save('confirmed')
+        }
         if (event.target.closest('[data-anonymize]')) return save('anonymize')
         if (event.target.closest('[data-share-save], [data-send-email]')) return save()
         const more = event.target.closest('[data-more-domains]')

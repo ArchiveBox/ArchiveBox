@@ -19,7 +19,7 @@ from archivebox.plugins.host import plugin_command_env
 from archivebox.search.backends import get_available_backends, get_backend, iter_backend_content_ids
 from archivebox.search.config import get_search_mode, get_search_mode_backend, get_search_mode_base
 
-SNAPSHOT_PROVENANCE_SCOPES = ("persona", "importer", "crawl_schedule", "crawl", "crawl_date")
+SNAPSHOT_PROVENANCE_SCOPES = ("share", "persona", "importer", "crawl_schedule", "crawl", "crawl_date")
 
 
 def require_snapshot_provenance_permissions(provenance, *, user, request=None):
@@ -85,6 +85,7 @@ def apply_snapshot_filters(
     folder_id=None,
     folders_by_id=None,
     provenance=None,
+    user=None,
     status=None,
     archive_state=None,
     size=None,
@@ -116,6 +117,17 @@ def apply_snapshot_filters(
             raise ValueError("Folder does not exist.")
         queryset = queryset.in_folder(folder_id, folders=folders_by_id.values() if folders_by_id is not None else None)
     if provenance:
+        if share := provenance.get("share"):
+            from django.core.cache import caches
+
+            # Never broaden an expired review link or carry a selection
+            # across accounts, even for another staff user.
+            if not user or not user.is_active or not user.is_staff:
+                raise PermissionDenied
+            selection = caches["search_results"].get(f"share:{user.pk}:{share}")
+            if selection is None:
+                return queryset.none()
+            queryset = queryset.filter(pk__in=selection)
         if crawl_id := provenance.get("crawl"):
             queryset = queryset.filter(crawl_id=crawl_id)
         crawl_filters = {
