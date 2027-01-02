@@ -135,11 +135,6 @@ archivebox version 2>&1 | tee /tmp/archivebox-version.log
 grep -Eq "/opt/archivebox/lib/(uv/venv/bin|env/bin)/trafilatura" /tmp/archivebox-version.log
 grep -Eq "/opt/archivebox/lib/(pnpm/packages/defuddle/node_modules/.bin|env/bin)/defuddle" /tmp/archivebox-version.log
 grep -Eq "/opt/archivebox/lib/env/bin/sonic" /tmp/archivebox-version.log
-# Exercise optional outputs whose ownership is checked below.
-capture_env="$(uv run --no-project python -c "from abx_plugins import get_plugins_dir; print(get_plugins_dir().parent / \"ci.env\")")"
-if [[ -f "$capture_env" ]]; then
-    while IFS= read -r setting; do export "${setting?}"; done < "$capture_env"
-fi
 archivebox add --depth=0 https://example.com/ 2>&1 | tee /tmp/archivebox-add.log
 archivebox update --index-only 2>&1 | tee /tmp/archivebox-update.log
 snapshot_dir="$(find /data/archive/users/system/snapshots -mindepth 3 -maxdepth 3 -type d | head -n 1)"

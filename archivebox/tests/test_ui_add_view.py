@@ -513,6 +513,37 @@ def test_add_view_previews_feed_items(client, admin_user, cached_abxpkg_lib_dir)
     assert not Crawl.objects.exists()
 
 
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("parser", ["auto", "netscape", "disabled"])
+def test_add_view_respects_parser_overrides(client, admin_user, httpserver, parser):
+    client.force_login(admin_user)
+    httpserver.expect_request("/bookmark").respond_with_data("<title>Bookmark</title>", content_type="text/html")
+    bookmark = httpserver.url_for("/bookmark")
+    source = f"""<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+<DT><A HREF="{bookmark}" ADD_DATE="1700000000">Bookmark</A>
+<DD>See also {httpserver.url_for("/note")}
+</DL><p>
+"""
+    # A capture selection masks every parser flag in the runtime config.
+    # Automatic detection must still preserve the two explicit exclusions.
+    config = {"PARSE_HTML_URLS_ENABLED": False, "PARSE_TXT_URLS_ENABLED": False} if parser == "auto" else {"PARSER": parser}
+    if parser == "disabled":
+        from archivebox.plugins.discovery import get_plugin_catalog
+
+        config = {plugin.enabled_key: False for plugin in get_plugin_catalog().values() if plugin.config.x_accepts_internal_input}
+    expected = [] if parser == "disabled" else [bookmark]
+    data = {**ADD_FORM_DEFAULTS, "url": source, "main_plugins": ["wget"], "config": json.dumps(config)}
+    preview = client.post(reverse("add"), {**data, "preview": "1"}, HTTP_HOST=ADMIN_HOST)
+    assert preview.json()["urls"] == expected
+    response = client.post(reverse("add"), data, HTTP_HOST=ADMIN_HOST)
+    assert response.status_code == 302, response.context["form"].errors
+    crawl = Crawl.objects.get()
+    assert crawl.config["PLUGINS"] == "wget"
+    run_crawl(str(crawl.pk), show_progress=False)
+    assert list(crawl.snapshot_set.values_list("url", flat=True)) == expected
+
+
 def test_add_view_preserves_escaped_json_urls(client, admin_user):
     client.force_login(admin_user)
     url = "https://www.brendangregg.com/blog//2026-12-29/performance-prompts.html"

@@ -298,7 +298,7 @@ def test_unconfigured_superuser_banner_uses_browser_assisted_setup_wizard():
         "Persona: Logins & configurations used during archiving",
     ]
     assert all(row.findtext("summary/small") for row in rows)
-    assert "pages that require a login" in rows[-1].findtext("summary/small")
+    assert rows[-1].findtext("summary/small") == "Browser sync and crawl limits"
     for key in ("BASE_URL", "SERVER_SECURITY_MODE", "PUBLIC_ADD_VIEW", "PERMISSIONS"):
         assert f'data-setting="{key}"' in html
     assert "data-auth" in html

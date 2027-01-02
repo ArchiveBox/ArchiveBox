@@ -1,3 +1,4 @@
+<!-- This guide includes verbatim copies of shared rules from https://github.com/ArchiveBox/monorepo/blob/main/AGENTS.md -->
 # ArchiveBox Agent Guide
 
 ArchiveBox is the full self-hosted web archiving app. Keep this repo on the `dev` branch.

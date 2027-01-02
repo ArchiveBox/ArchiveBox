@@ -158,6 +158,37 @@ def test_init_creates_database_with_archivebox_permissions_despite_permissive_um
     assert oct((tmp_path / "index.sqlite3").stat().st_mode)[-3:] == get_config().OUTPUT_PERMISSIONS
 
 
+def test_init_allows_git_docker_and_python_files(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".gitignore").write_text(".venv/\n")
+    (tmp_path / ".dockerignore").write_text(".git/\n")
+    (tmp_path / ".python-version").write_text("3.13\n")
+
+    result = run_archivebox_cmd(["init"])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "index.sqlite3").is_file()
+    assert (tmp_path / ".python-version").read_text() == "3.13\n"
+    assert (tmp_path / ".dockerignore").read_text() == ".git/\n"
+
+
+def test_init_requires_force_for_unrecognized_files(tmp_path):
+    # Ignoring all hidden files would allow accidental initialization in a home directory.
+    profile = tmp_path / ".profile"
+    profile.write_text('export PATH="$HOME/bin:$PATH"\n')
+
+    refused = run_archivebox_cmd(["init"])
+    assert refused.returncode == 2, refused.stdout + refused.stderr
+    assert "archivebox init -f" in refused.stdout
+    assert not (tmp_path / "index.sqlite3").exists()
+
+    forced = run_archivebox_cmd(["init", "-f"])
+    assert forced.returncode == 0, forced.stdout + forced.stderr
+    assert "Existing files may be overwritten" in forced.stdout
+    assert (tmp_path / "index.sqlite3").is_file()
+    assert profile.read_text() == 'export PATH="$HOME/bin:$PATH"\n'
+
+
 def test_init_is_idempotent(tmp_path):
     """Test that running init multiple times is safe (idempotent)."""
 

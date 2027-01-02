@@ -215,6 +215,7 @@ class ConstantsDict:
 
     PIP_RELATED_NAMES: frozenset[str] = frozenset(
         (
+            ".python-version",
             ".venv",
             "venv",
             "virtualenv",
@@ -285,6 +286,7 @@ class ConstantsDict:
             ".collection_id",
             ".archivebox_id",
             "Dockerfile",
+            ".dockerignore",
         ),
     )
 

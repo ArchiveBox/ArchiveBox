@@ -1,5 +1,10 @@
 {% if public or opts.app_label == "core" and opts.model_name == "snapshot" and not embedded_changelist %}
-{% load static %}
+{% load static core_tags %}
+{% if not public %}
+<template id="snapshot-search-actions">
+  {% with search_stream_pending=True %}{% plugin_ui "snapshot_search_actions" %}{% endwith %}
+</template>
+{% endif %}
 <script src="{% static 'django_abx_search/search_stream.js' %}"></script>
 <script>
   (function() {
@@ -8,6 +13,10 @@
     const externalProviders = {
       {% for name, operator in cl.external_providers.items %}'{{ name|escapejs }}': '{{ operator|escapejs }}',{% endfor %}
     };
+    // The first fragment replaces the whole changelist. Keep the permitted
+    // actions for subsequent searches, including searches started while typing.
+    const searchActions = document.getElementById('snapshot-search-actions')?.content;
+    const hasExternalOperator = query => Object.values(externalProviders).some(key => key && query.toLowerCase().includes(key + ':'));
 
     // The provider streams transient rows. Reorder only this table, keeping
     // the stream open and preserving arrival order within each source.
@@ -30,7 +39,26 @@
     });
 
     const options = {
-      fetchSearch: window.archiveboxFetchSearch,
+      fetchSearch(listUrl, controller) {
+        const params = listUrl.searchParams;
+        const footer = document.querySelector('#changelist-form > .search-empty-state ~ .changelist-footer');
+        // A resize while the table is gone must not measure its detached rows.
+        if (footer) window.archiveboxLibraryLayout?.initializeTags(null);
+        if (footer && searchActions?.childElementCount && !params.has('external') && !hasExternalOperator(params.get('q'))) {
+          // The stream removes the previous paginator before each request.
+          // Only search links need the live query. Leave setup links alone.
+          const actions = document.createElement('div');
+          actions.className = 'paginator queryset-pagination';
+          actions.append(searchActions.cloneNode(true));
+          for (const link of actions.querySelectorAll('a[href^="?"]')) {
+            const url = new URL(link.getAttribute('href'), listUrl);
+            for (const key of ['q', 'search_mode']) url.searchParams.set(key, params.get(key));
+            link.href = url;
+          }
+          footer.append(actions);
+        }
+        return window.archiveboxFetchSearch(listUrl, controller);
+      },
       pageSize: {{ cl.list_per_page }},
       labels: {matching: 'Matching snapshots', checked: 'Snapshots checked'},
       loading: 'Searching matching snapshots...',
@@ -57,7 +85,7 @@
         listUrl.searchParams.delete('external');
         // Only an explicit submission may contact an external service.
         // The server's search parser resolves the operator and its value.
-        if (automatic && Object.values(externalProviders).some(key => key && query.toLowerCase().includes(key + ':'))) return false;
+        if (automatic && hasExternalOperator(query)) return false;
       }
     };
     {% if request.GET.q and not cl.search_stream_complete or cl.external_provider %}
