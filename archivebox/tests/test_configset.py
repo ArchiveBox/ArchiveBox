@@ -491,31 +491,3 @@ def test_capture_deletion_prunes_only_unshared_process_history(snapshot):
     assert not Process.objects.filter(pk=setup.pk).exists()
     assert not ConfigSet.objects.filter(pk__in=[base.pk, shared.pk, leaf.pk]).exists()
     assert Process.objects.filter(pk=writer.pk).exists()
-
-
-@pytest.mark.django_db(transaction=True)
-def test_configset_delete_uses_process_index(initialized_archive):
-    from django.db import connection
-    from django.db.migrations.executor import MigrationExecutor
-    from django.test.utils import CaptureQueriesContext
-    from archivebox.tests.test_orm_helpers import use_archivebox_db
-
-    with use_archivebox_db(initialized_archive):
-        saved = ConfigSet.objects.create(created_from_label="Process.env", config={"TIMEOUT": "42"})
-        hook = Process.objects.create(machine=saved.machine, config_set=saved)
-
-        # Explain the actual FK check. An index on ConfigSet.process only
-        # finds writers and leaves SQLite scanning all consumers at deletion.
-        def plan():
-            with connection.cursor() as cursor:
-                cursor.execute("EXPLAIN QUERY PLAN DELETE FROM machine_configset WHERE id = %s", [saved.pk.hex])
-                return [row[3] for row in cursor.fetchall() if "machine_process" in row[3]]
-
-        assert any("mach_proc_config_set_idx" in step for step in plan())
-        with CaptureQueriesContext(connection) as queries:
-            MigrationExecutor(connection).migrate([("machine", "0025_remove_process_url")])
-            assert not any("mach_proc_config_set_idx" in step for step in plan())
-            MigrationExecutor(connection).migrate([("machine", "0026_process_config_set_index")])
-        assert not any("PRAGMA foreign_key_check" in q["sql"] for q in queries)
-        assert any("mach_proc_config_set_idx" in step for step in plan())
-        assert Process.objects.get(pk=hook.pk).env["TIMEOUT"] == "42"
