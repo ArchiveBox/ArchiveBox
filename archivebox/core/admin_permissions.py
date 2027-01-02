@@ -161,8 +161,6 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         ]
 
     def set_permissions_view(self, request, object_id):
-        # Crawls use the same visibility picker, but retain their own propagation and ownership rules.
-        crawl = self.opts.model_name == "crawl"
         methods = ["GET", "POST"]
         if request.method not in methods:
             return HttpResponseNotAllowed(methods)
@@ -171,12 +169,8 @@ class PermissionsAdminMixin(ScopedAdminMixin):
             raise PermissionDenied
         if request.method == "GET":
             return self.sharing_controls(request, record)
-        if "share_action" in request.POST:
-            return self.save_share(request, record)
-        if not crawl and "permissions" not in request.POST:
-            return self.edit_sharing(request, record)
-
-        return self.set_visibility(request, record)
+        # Direct requests and the popup must review the same effective audience.
+        return self.save_share(request, record)
 
     def set_bulk_visibility(self, request, queryset, update):
         from archivebox.core.share_review import crawl_snapshots, review_share
@@ -189,12 +183,11 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         crawl = self.opts.model_name == "crawl"
         if not request.user.is_superuser:
             queryset = queryset.filter(created_by=request.user) if crawl else queryset.filter(personal_snapshots(request.user))
-        if "share_action" in request.POST:
-            # Strip admin annotations and ordering before grouping. In particular
-            # tag joins must not count the same selected snapshot more than once.
-            snapshots = crawl_snapshots(queryset) if crawl else Snapshot.objects.filter(pk__in=queryset.order_by().values("pk"))
-            if review := review_share(request, scoped_records(request.user, snapshots), permissions):
-                return review
+        # Strip admin annotations and ordering before grouping. In particular
+        # tag joins must not count the same selected snapshot more than once.
+        snapshots = crawl_snapshots(queryset) if crawl else Snapshot.objects.filter(pk__in=queryset.order_by().values("pk"))
+        if review := review_share(request, scoped_records(request.user, snapshots), permissions):
+            return review
         updated = update(queryset, permissions)
         messages.success(request, f"Set permissions to {permissions} on {updated} {self.opts.model_name}(s).")
         if "share_action" in request.POST:
@@ -381,6 +374,13 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         crawl = self.opts.model_name == "crawl"
         visibility = post.get("permissions", record.permissions)
         grants = {int(k[7:]): v for k, v in post.items() if k.startswith("access_") and k[7:].isdecimal() and len(k) <= 25}
+        if "recipient" in post:
+            uid = post["recipient"]
+            if not uid.isdecimal() or len(uid) > 18:
+                return HttpResponseBadRequest("Invalid user")
+            if int(uid) == self.sharing_owner_id(record):
+                return HttpResponseBadRequest("Invalid access")
+            grants[int(uid)] = post.get("access")
         if visibility not in dict(self.permission_choices) or (crawl and (grants or "owner" in post or "email" in post)):
             return HttpResponseBadRequest("Invalid sharing settings")
         if "owner" in post and (not post["owner"].isdecimal() or len(post["owner"]) > 18 or "email" in post):
@@ -451,27 +451,6 @@ class PermissionsAdminMixin(ScopedAdminMixin):
         if "email" in post:
             return self.email_share(request, record)
         return self.sharing_controls(request, record)
-
-    def edit_sharing(self, request, record):
-        if "email" in request.POST:
-            return self.email_share(request, record)
-        if "cancel_invitation" in request.POST:
-            try:
-                pk = forms.IntegerField(min_value=1, max_value=2**63 - 1).clean(request.POST["cancel_invitation"])
-            except forms.ValidationError:
-                return HttpResponseBadRequest("Invalid invitation")
-            self.invitations(record).filter(pk=pk).delete()
-            return self.sharing_controls(request, record, cancelled=True)
-        target = request.POST.get("owner", request.POST.get("recipient", ""))
-        if not target.isdecimal() or len(target) > 18:
-            return HttpResponseBadRequest("Invalid user")
-        pk = int(target)
-        if "recipient" in request.POST:
-            access = request.POST.get("access")
-            if error := self.set_recipients(request, record, {pk: access}):
-                return error
-            return self.sharing_controls(request, record, access=access)
-        return self.set_owner(request, record, pk)
 
     def set_owner(self, request, record, pk):
         if not get_user_model().objects.filter(pk=pk, is_active=True, is_staff=True).exists():

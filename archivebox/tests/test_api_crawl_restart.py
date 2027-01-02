@@ -150,7 +150,11 @@ def test_sealed_crawl_only_restarts_explicitly(submission):
 )
 def test_invalid_patch_cannot_delete_snapshots(submission, edit):
     crawl, captured, pending, patch = submission
+    from archivebox.personas.models import Persona
+
+    before = set(Persona.objects.values_list("pk", flat=True))
     patch({"delete_existing_snapshots": True, "persona": "Work", **edit}, status=400)
+    assert set(Persona.objects.values_list("pk", flat=True)) == before
     assert crawl.status == "queued" and crawl.snapshot_set.count() == 2
 
 
@@ -500,3 +504,45 @@ def test_existing_snapshot_metadata_is_optional(submission, propagate):
     if propagate:
         patch({"tags_str": ""})
         assert not crawl.tags_str and not crawl.snapshot_set.filter(tags__isnull=False).exists()
+
+
+@pytest.mark.parametrize(
+    "edit,status",
+    [
+        ({"config": {"CRAWL_MAX_URLS": -1}}, 400),
+        ({"config": {"SNAPSHOT_MAX_SIZE": "-1"}}, 400),
+        ({"config": {"CRAWL_TIMEOUT": "invalid"}}, 400),
+        ({"config": {"PLUGINS": "not_a_plugin"}}, 400),
+        ({"label": URL * 2}, 422),
+        ({"max_depth": True}, 422),
+    ],
+)
+def test_invalid_crawl_submission_leaves_no_work(client, api_headers, edit, status):
+    from archivebox.machine.models import ConfigSet
+
+    before = Crawl.objects.count(), ConfigSet.objects.count()
+    response = client.post("/api/v1/crawls/crawls", data={"urls": [URL], "tags": ["art"], **edit}, content_type="application/json", **api_headers)
+    assert response.status_code == status, response.content
+    assert (Crawl.objects.count(), ConfigSet.objects.count()) == before
+
+
+def test_crawl_edit_then_delete(client, api_headers):
+    from archivebox.machine.models import ConfigSet
+
+    response = client.post("/api/v1/crawls/crawls", data={"urls": [URL], "config": {"CRAWL_MAX_URLS": 1}}, content_type="application/json", **api_headers)
+    assert response.status_code == 200, response.content
+    crawl = Crawl.objects.get(pk=response.json()["id"])
+    path = f"/api/v1/crawls/crawl/{crawl.pk}"
+    for action in ("pause", "resume", "pause", "cancel"):
+        response = client.patch(path, data={"action": action, "notes": action}, content_type="application/json", **api_headers)
+        assert response.status_code == 200, response.content
+        crawl.refresh_from_db()
+        assert crawl.notes == action
+    ids = set(crawl.config_sets().values_list("pk", flat=True))
+    assert ids
+    deleted = client.delete(path, **api_headers)
+    assert deleted.status_code == 200 and deleted.json()["deleted_snapshots"] == 0
+    assert not ConfigSet.objects.filter(pk__in=ids).exists()
+    assert not Crawl.objects.filter(pk=crawl.pk).exists()
+    assert client.patch(path, data={"action": "resume"}, content_type="application/json", **api_headers).status_code == 404
+    assert client.delete(path, **api_headers).status_code == 404

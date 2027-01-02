@@ -16,6 +16,12 @@ function setupSnapshotPermissionsQuickEdit() {
         const state = active
         const {wrapper, menu, toggle, previous, pending} = state
         active = previous
+        if (state.resolve) {
+            menu.close()
+            menu.remove()
+            state.resolve(state.decision)
+            return
+        }
         menu.remove()
         if (previous) {
             previous.menu.inert = false
@@ -107,7 +113,7 @@ function setupSnapshotPermissionsQuickEdit() {
             if (fields && !data.review) state.saved = true
             if (fields && data.icon) updateBadge(wrapper, data)
             if (active !== state) return
-            if (data.review) return review(menu, data.review)
+            if (data.review) return review(menu, data)
             if (data.owner && fields?.has('owner')) return closeMenu(true)
             const edits = !fields && menu.matches(':popover-open') && changes(state)
             review(menu)
@@ -201,11 +207,34 @@ function setupSnapshotPermissionsQuickEdit() {
         pager.querySelector('[data-page="1"]').disabled = start + size >= profiles.length
         menu.querySelector('.share-profiles').scrollTop = 0
     }
-    function review(menu, html = '') {
+    function createMenu(template) {
+        const menu = template.content.firstElementChild.cloneNode(true)
+        menu.addEventListener('error', event => {
+            if (event.target.matches('.share-domains img')) event.target.hidden = true
+        }, true)
+        return menu
+    }
+    // A modal draft needs a second top-layer dialog so the draft stays inert.
+    // The review, paging, consent and decision are identical to the inline sheet.
+    window.reviewCaptureShare = data => new Promise(resolve => {
+        while (active) closeMenu()
+        const menu = createMenu(document.querySelector('template[data-share-dialog]'))
+        menu.addEventListener('cancel', event => {
+            event.preventDefault()
+            closeMenu()
+        })
+        document.querySelector('#content').append(menu)
+        active = {menu, resolve}
+        menu.showModal()
+        review(menu, data)
+    })
+    function review(menu, {review: html = '', confirmation} = {}) {
+        active.confirmation = confirmation
         const panel = menu.querySelector('[data-share-review]')
         panel.innerHTML = html
         panel.hidden = !html
-        menu.querySelector('[data-share-edit]').hidden = !!html
+        const edit = menu.querySelector('[data-share-edit]')
+        if (edit) edit.hidden = !!html
         menu.classList.toggle('reviewing', !!html)
         menu.querySelector('.abx-share-body').scrollTop = 0
         if (html) {
@@ -259,10 +288,16 @@ function setupSnapshotPermissionsQuickEdit() {
     function save(action = 'save') {
         const state = active
         if (state.pending) return
+        const decision = {share_action: action}
+        if (action !== 'save') decision.confirmation = state.confirmation
+        if (state.resolve) {
+            state.decision = decision
+            return closeMenu()
+        }
         const {menu, bulk} = state
         const fields = new URLSearchParams(bulk)
         for (const [key, value] of changes(state)) fields.append(key, value)
-        fields.set('share_action', action)
+        for (const [key, value] of Object.entries(decision)) fields.set(key, value)
         const email = menu.querySelector('input[type=email]')
         if (email?.required) {
             if (!email.reportValidity()) return
@@ -352,11 +387,8 @@ function setupSnapshotPermissionsQuickEdit() {
             sidebar && document.querySelector('template[data-sidebar-share-menu]') ||
             toggle.closest('#changelist')?.querySelector('template[data-snapshot-permissions-menu]')
         if (!template) return
-        const menu = template.content.firstElementChild.cloneNode(true)
+        const menu = createMenu(template)
         const state = active = {toggle, wrapper, menu, anchor: link, previous}
-        menu.addEventListener('error', event => {
-            if (event.target.matches('.share-domains img')) event.target.hidden = true
-        }, true)
         if (transfer) {
             document.querySelector('#content').append(menu)
             state.bulk = new URLSearchParams(new FormData(wrapper))
@@ -525,12 +557,14 @@ function setupSnapshotPermissionsQuickEdit() {
             return draft(menu)
         }
         if (event.target.closest('[data-share-back]')) {
-            if (active.wrapper.hasAttribute('data-share-transfer')) return closeMenu(true)
+            if (active.resolve || active.wrapper.hasAttribute('data-share-transfer')) return closeMenu(true)
             review(menu)
             // The Back button was removed. Keep keyboard navigation inside the draft.
             return menu.querySelector('input[type=email]:required, [data-share-save]').focus()
         }
-        if (event.target.closest('[data-share-confirm]') && menu.querySelector('[data-share-consent]').checked) return save('confirmed')
+        if (event.target.closest('[data-share-confirm]') && menu.querySelector('[data-share-consent]').checked) {
+            return save('confirmed')
+        }
         if (event.target.closest('[data-anonymize]')) return save('anonymize')
         if (event.target.closest('[data-share-save], [data-send-email]')) return save()
         const more = event.target.closest('[data-more-domains]')

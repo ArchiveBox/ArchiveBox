@@ -337,11 +337,12 @@ class ArchivingConfig(BaseConfigSet):
 
     TIMEOUT: int = Field(default=10 * 60)
     CRAWL_MAX_URLS: int = Field(
+        ge=0,
         default=1_000,
         description="Limit the number of URLs each crawl attempts to archive, including submitted URLs and links discovered while crawling.",
     )
-    CRAWL_MAX_SIZE: int = Field(default=10_000_000_000, description="Maximum total capture size in bytes (0 = unlimited).")
-    CRAWL_TIMEOUT: int = Field(default=30 * 24 * 60 * 60, description="Maximum total crawl runtime in seconds (0 = unlimited).")
+    CRAWL_MAX_SIZE: int = Field(ge=0, default=10_000_000_000, description="Maximum total capture size in bytes (0 = unlimited).")
+    CRAWL_TIMEOUT: int = Field(ge=0, default=30 * 24 * 60 * 60, description="Maximum total crawl runtime in seconds (0 = unlimited).")
     CRAWL_AFFINITY: str = Field(
         default="",
         description="Limit crawl claims to machines matching a Django field search.",
@@ -351,7 +352,7 @@ class ArchivingConfig(BaseConfigSet):
         ge=0,
         description="Automatic concurrency based on available resources (0), or an explicit per-crawl ceiling.",
     )
-    SNAPSHOT_MAX_SIZE: int = Field(default=750 * 1024 * 1024, description="Maximum size per snapshot in bytes (0 = unlimited).")
+    SNAPSHOT_MAX_SIZE: int = Field(ge=0, default=750 * 1024 * 1024, description="Maximum size per snapshot in bytes (0 = unlimited).")
 
     RESOLUTION: str = Field(default="1440,2000")
     CHECK_SSL_VALIDITY: bool = Field(default=True, json_schema_extra={"x-advanced": True})

@@ -361,12 +361,14 @@ class SnapshotPayload:
 
     def prepare(self) -> SnapshotPayload:
         from django.db import close_old_connections
+        from archivebox.core.share_review import record_persona_cookies
 
         # A queued snapshot may have become private since admission. Only
         # persisted permissions may authorize disclosure at execution time.
         close_old_connections()
         try:
-            self.snapshot.refresh_from_db(fields=["permissions"])
+            self.snapshot.refresh_from_db(fields=["permissions", "config"])
+            record_persona_cookies(self.snapshot)
             self.config = self.runtime_config(create_outputs=True)
             return self
         finally:

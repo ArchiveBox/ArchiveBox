@@ -251,6 +251,7 @@ def get_export_queryset(query, *, user=None, public_only=True, config=None, requ
             folder_id=params.get("folder"),
             folders_by_id=folders_by_id,
             provenance=params if not public_only else None,
+            user=user,
             status=params.get("snapshot_status") if params.get("snapshot_status") in Snapshot.StatusChoices.values else None,
             archive_state=params.get("archive_state"),
             size=params.get("size"),

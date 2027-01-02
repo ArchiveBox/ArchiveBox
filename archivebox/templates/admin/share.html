@@ -33,7 +33,7 @@
         {% endif %}
         <span class="abx-share-save" hidden><button type="button" data-share-close>Cancel</button><button type="button" data-share-save>Save</button></span>
         </span>
-        <span data-share-review hidden></span>
+        {% partialdef review_panel inline %}<span data-share-review hidden></span>{% endpartialdef %}
         <span role="status"></span></span>
       </span>
 
@@ -89,25 +89,36 @@
 {% endpartialdef %}
 
 {% load core_tags %}
+{% partialdef snapshot_count %}<a class="share-snapshots" href="{{ snapshots_url }}" target="_blank" rel="noopener">{{ count|intcomma }} {% if logged_in %}logged-in {% endif %}snapshot{{ count|pluralize }}</a>{% endpartialdef %}
+{% partialdef review_dialog %}
+  <dialog class="snapshot-permissions-menu" aria-label="Review sharing">
+    <span class="abx-share-body">{% partial review_panel %}</span>
+  </dialog>
+{% endpartialdef %}
 {% partialdef review %}
   <span class="abx-share-heading">
     <button type="button" data-share-back aria-label="Back"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
-    Share with these users?
+    {% if destination %}{{ destination }}{% else %}Share with these users?{% endif %}
     {% if audience|length > 4 %}<small>{{ audience|length|intcomma }} users</small>{% endif %}
     <button type="button" aria-label="Close" data-share-close><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
   </span>
   <span class="share-audience">
-    {% if visibility != "private" %}
+    {% if destination %}
+      {% if private %}<span>Private <span>{% with count=private snapshots_url=private_url %}{% partial snapshot_count %}{% endwith %}</span></span>{% endif %}
+      {% if unlisted %}<span>Unlisted <span>{% with count=unlisted snapshots_url=unlisted_url %}{% partial snapshot_count %}{% endwith %}</span></span>{% endif %}
+    {% elif visibility != "private" %}
       <span>{{ visibility|permission_icon }}{{ visibility|capfirst }} <small>{% if visibility == "public" %}Anyone who can access your server{% else %}Anyone with the link{% endif %}</small><span>Viewer</span></span>
     {% endif %}
     {% for id, name, role in audience %}<span>{% if role == "Owner" or role == "New owner" %}{% with crown=True %}{% partial person %}{% endwith %}{% else %}{% partial person %}{% endif %}{{ name }}<span>{{ role }}</span></span>{% endfor %}
   </span>
   <span class="share-warning">
     <svg viewBox="0 0 24 24"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM12 8v4m0 4h.01"/></svg>
-    <span><strong>Only share with people you trust completely</strong>
-    Because logged-in captures record the credentials used, viewers can impersonate you or delete your data on the sites below.</span>
+    <span>{% if logins %}<strong>Logged-in captures can expose credentials</strong>People with these captures may be able to use the logins below to access accounts or delete data.
+    {% elif private %}<strong>Includes private snapshots</strong>Sharing gives the recipient access to private {% if files %}captures{% else %}URLs, titles and tags{% endif %}.
+    {% elif unknown %}<strong>Unknown Persona</strong>These captures may contain logins.
+    {% else %}<strong>Includes unlisted snapshots</strong>Anyone with these links may be able to view the captures.{% endif %}</span>
   </span>
-  <span class="share-totals"><strong>Personas used for these captures</strong><span>{{ total|intcomma }} snapshot{{ total|pluralize }}</span></span>
+  <span class="share-totals"><strong>{% if destination and not files %}Sites{% else %}Personas used for these captures{% endif %}</strong><span>{% with count=total snapshots_url=total_url %}{% partial snapshot_count %}{% endwith %}</span></span>
   <span class="share-profiles">
   {% for profile in profiles %}
     <span class="share-persona"{% if forloop.counter > 4 %} hidden{% endif %}>
@@ -119,8 +130,9 @@
       <span class="share-profile">
         {% partial person %}
         {% if profile.url %}<a href="{{ profile.url }}" target="_blank" rel="noopener">{{ profile.name }} ↗</a>{% else %}{{ profile.name }}{% endif %}
-        <small>· {{ profile.count|intcomma }} snapshot{{ profile.count|pluralize }}</small>
+        <small>· {% with count=profile.count snapshots_url=profile.snapshots_url logged_in=profile.logged_in %}{% partial snapshot_count %}{% endwith %}</small>
         {% if profile.dangerous %}<strong class="danger"><svg viewBox="0 0 24 24"><path d="M12 3 2 21h20ZM12 10v4m0 3h.01"/></svg>Dangerous to share</strong>
+        {% elif profile.unlisted %}<strong class="caution">Unlisted</strong>
         {% else %}<strong><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/></svg>Safe to share</strong>{% endif %}
       </span>
     </span>
@@ -134,10 +146,10 @@
   {% endif %}
   <span class="abx-share-actions">
     <span>
-      <label><input type="checkbox" data-share-consent>I understand that sharing will expose my credentials.</label>
+      <label><input type="checkbox" data-share-consent>I approve sharing these {% if logins %}logins and captures{% elif files %}captures{% else %}URLs and tags{% endif %}.</label>
       <button type="button" data-share-confirm disabled>Share anyway</button>
     </span>
-    <small>or</small>
+    {% if can_add %}<small>or</small>{% endif %}
     <span>
       {% if can_add %}<button type="button" data-anonymize><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>Re-Archive this content as an Anonymous user</button>{% endif %}
       <button type="button" data-share-close>Cancel share</button>

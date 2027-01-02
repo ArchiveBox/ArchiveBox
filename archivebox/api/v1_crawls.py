@@ -116,10 +116,10 @@ class CrawlPatchResponseSchema(CrawlSchema):
 class CrawlCreateSchema(Schema):
     folder_id: UUID | None = None
     urls: list[str]
-    max_depth: int = 0
+    max_depth: StrictInt = 0
     tags: list[str] | None = None
     tags_str: str = ""
-    label: str = ""
+    label: str = Field(default="", max_length=64)
     notes: str = ""
     config: dict = {}
 
@@ -140,6 +140,16 @@ def normalize_tag_list(tags: list[str] | None = None, tags_str: str = "") -> lis
 @router.get("/crawls", response=list[CrawlSchema], url_name="get_crawls")
 def get_crawls(request: HttpRequest):
     return Crawl.objects.select_related("folder", "persona", "created_by").distinct()
+
+
+def validate_crawl_plugins(config: dict) -> None:
+    from archivebox.plugins.discovery import get_plugin_catalog
+    from django_abx_plugins.selection import parse_plugin_selection
+
+    # Selection normally ignores missing plugins at execution time. Reject a
+    # typo at submission so the caller can correct it before queuing work.
+    if "PLUGINS" in config and set(parse_plugin_selection(config["PLUGINS"]) or []).difference(get_plugin_catalog()):
+        raise HttpError(400, "Unknown capture plugin")
 
 
 @router.post("/crawls", response=CrawlSchema, url_name="create_crawl")
@@ -164,18 +174,26 @@ def create_crawl(request: HttpRequest, data: CrawlCreateSchema):
     config = dict(data.config or {})
     config.setdefault("PARSER", "url_list")
     config.setdefault("PERMISSIONS", str(get_config().PERMISSIONS))
-    crawl = Crawl.objects.create(
-        urls="\n".join(urls),
-        max_depth=data.max_depth,
-        tags_str=",".join(tags),
-        folder_id=data.folder_id,
-        label=data.label or http_add_label(request.headers.get("Origin", ""), "API"),
-        notes=data.notes,
-        config=config,
-        status=Crawl.StatusChoices.QUEUED,
-        retry_at=timezone.now(),
-        created_by=request.user if isinstance(request.user, User) else None,
-    )
+    validate_crawl_plugins(config)
+    try:
+        tags_str = ",".join(Crawl.parse_tag_names(tags))
+        cast(models.CharField, Crawl._meta.get_field("tags_str")).run_validators(tags_str)
+        crawl = Crawl.objects.create(
+            urls="\n".join(urls),
+            max_depth=data.max_depth,
+            tags_str=tags_str,
+            folder_id=data.folder_id,
+            label=data.label or http_add_label(request.headers.get("Origin", ""), "API"),
+            notes=data.notes,
+            config=config,
+            status=Crawl.StatusChoices.QUEUED,
+            retry_at=timezone.now(),
+            created_by=request.user if isinstance(request.user, User) else None,
+        )
+    except ValidationError as error:
+        raise HttpError(400, " ".join(error.messages)) from error
+    except ValueError as error:
+        raise HttpError(400, "Invalid crawl configuration") from error
     return crawl
 
 
@@ -258,8 +276,7 @@ def crawl_file_nested_2(request: HttpRequest, crawl_id: str, folder: str, subfol
 
 def _crawl_updates(crawl: Crawl, data: CrawlUpdateSchema) -> tuple[dict, dict | None, bool, bool]:
     """Validate the complete request before stopping work or removing files."""
-    from archivebox.plugins.discovery import get_plugin_catalog, plugins
-    from django_abx_plugins.selection import parse_plugin_selection
+    from archivebox.plugins.discovery import plugins
     from archivebox.config.common import (
         ArchiveBoxConfig,
         SENSITIVE_CONFIG_VALUE_REDACTED,
@@ -312,10 +329,7 @@ def _crawl_updates(crawl: Crawl, data: CrawlUpdateSchema) -> tuple[dict, dict | 
     # the new persona even if the previous list was empty too.
     if not persona_changed:
         supplied = ConfigSet.overrides(supplied, current)
-    if "PLUGINS" in supplied:
-        names = parse_plugin_selection(supplied["PLUGINS"]) or []
-        if set(names).difference(get_plugin_catalog()):
-            raise HttpError(400, "Unknown capture plugin")
+    validate_crawl_plugins(supplied)
     flags = plugins.explicit_enabled_keys(supplied)
     # Metadata and worker routing don't invalidate captured bytes. In
     # particular, editing retention must never silently delete snapshots.
@@ -362,10 +376,6 @@ def _crawl_updates(crawl: Crawl, data: CrawlUpdateSchema) -> tuple[dict, dict | 
     except ValueError as error:
         raise HttpError(400, "Invalid crawl configuration") from error
 
-    for limit in {"CRAWL_MAX_URLS", "CRAWL_TIMEOUT", "CRAWL_MAX_SIZE", "SNAPSHOT_MAX_SIZE"} & supplied.keys():
-        if config.get(limit, 0) < 0:
-            raise HttpError(400, f"{limit} cannot be negative")
-
     changed = {key for key in config.keys() | current.keys() if config.get(key) != current.get(key)}
     if changed:
         updates["config"] = config
@@ -401,7 +411,13 @@ def patch_crawl(request: HttpRequest, crawl_id: str, data: CrawlUpdateSchema):
     from archivebox.crawls.locks import crawl_lifecycle_lock
 
     crawl = get_crawl_by_ref(crawl_id)
-    updates, overrides, delete, capture_edit = _crawl_updates(crawl, data)
+    # Resolving a new persona can insert a row. A rejected config in the same
+    # request must roll it back without locking the database for routine edits.
+    with (
+        sqlite_immediate_transaction_mode("default") if data.persona else nullcontext(),
+        transaction.atomic() if data.persona else nullcontext(),
+    ):
+        updates, overrides, delete, capture_edit = _crawl_updates(crawl, data)
     config = ConfigSet.overrides(updates["config"], crawl.config or {}) if "config" in updates else {}
     action = data.action or {"paused": "pause", "sealed": "cancel", "started": "resume", "queued": "resume"}.get(data.status or "")
     # Retained captures keep their leases. Publish the new settings and the

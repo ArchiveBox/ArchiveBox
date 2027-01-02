@@ -2721,7 +2721,25 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
 
 /* Social filters hide unprefixed share-body, share-heading and share-email classes. */
 /* The native popover escapes sticky rows. Scroll its body so the sidebar caret can project outside. */
-#content .snapshot-permissions-menu[popover] {
+#content .snapshot-permissions-menu:is([popover],dialog) {
+    &:is(dialog) {
+        inset: 0; margin: auto;
+        &:not(:has([data-anonymize])) {
+            .abx-share-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+            .abx-share-actions > span { display: contents; }
+            .abx-share-actions label { grid-column: 1 / -1; padding: 0; }
+            .abx-share-actions [data-share-confirm] { order: 1; }
+        }
+        &:has(.caution):not(:has(.danger)) {
+            [data-share-confirm] { background: #92460b; }
+            [data-share-confirm]:disabled { background: #fff5e7; color: #92460b; }
+            [data-share-consent] { accent-color: #92460b; }
+        }
+    }
+    &::backdrop { background: #0e1e3866; }
+    .share-profile strong.caution { background: #fff5e7; color: #92460b; }
+    &:has(.caution):not(:has(.danger)) .share-warning { background: #fff5e7; color: #783901; border-color: #efcf9e; }
+    &:has(.caution):not(:has(.danger)) .share-warning :is(strong,svg) { color: #92460b; }
     position: fixed;
     inset: auto;
     width: min(346px, 100vw - 12px);
@@ -2906,6 +2924,11 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
     .share-domains button[aria-expanded=true] { order: -1; }
     .share-domains button[aria-expanded=true]::after { transform: rotate(225deg); margin-bottom: -2px; }
     .share-profile a:hover { text-decoration: underline; }
+    a.share-snapshots { color: light-dark(#365782, var(--blue)); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+    a.share-snapshots:hover { color: light-dark(#862447, #ef91a6); }
+    @media (max-width: 540px) {
+        .share-profile small:has(.share-snapshots) { display: inline; }
+    }
     .share-profile strong { margin-left: auto; gap: 4px; padding: 4px 7px; background: light-dark(#e4f6ec, #203e34); color: light-dark(#086345, #81d7aa); border-radius: 6px; font-weight: 600; white-space: nowrap; }
     .share-profile strong.danger { background: light-dark(#fff0ef, #48282e); color: light-dark(#b11b25, #ff9996); }
     .share-profile strong svg { width: 13px; height: 13px; }

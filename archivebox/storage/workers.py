@@ -220,6 +220,8 @@ def upload_capture(capture, storage, since=0, *, candidates=None, automatic=Fals
 
 
 def _upload_capture(capture, storage, since, candidates, stack, automatic, retry_since, progress):
+    from django.core.files.storage import FileSystemStorage
+
     from abx_dl.output_files import guess_mimetype
     from archivebox.core.models import ArchiveResult, Snapshot
     from archivebox.crawls.models import Crawl
@@ -339,10 +341,14 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                     # the complete set of manifests loaded on a first pass.
                     info = owners.get(relative, (None, {}))[1]
                     mime = output_mimetype(relative, info or {"mimetype": known[name][1]})
+                    # Peer caches can still contain the previous bytes even
+                    # when an ordinary upload keeps the same size and owner.
+                    previous = completed.get(relative)
+                    if replacement is not None or size != known[name][0] or (previous and previous[-1] != digest):
+                        replaced.append(name)
                     if replacement is not None or known[name] != (size, mime):
                         fields = {"size": size, "mimetype": mime}
                         if replacement is not None:
-                            replaced.append(name)
                             fields["archiveresult_id"] = replacement[0]
                             fields["process_id"] = file_process_id(processes, relative, replacement[0])
                         catalog.filter(snapshot=capture, path=name).update(**fields)
@@ -368,7 +374,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 raise UploadBusy(str(capture.pk))
             name, signature, replacement, source_name = manifest
             try:
-                digest = upload_file(storage, name, signature, existing, bool(replacement), source_name)
+                digest = upload_file(storage, name, signature, existing, replace_file(name, replacement), source_name)
                 if known is not None and name in known:
                     catalog.filter(snapshot=capture, path=name).update(size=signature[2])
                     replaced.append(name)
@@ -410,14 +416,25 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
             return process not in other_processes
         return process in permitted or (peer_index and relative == CONSTANTS.JSONL_INDEX_FILENAME)
 
+    def replace_file(name, replacement):
+        # A settled local file is authoritative even after a restart or an
+        # index rebuild. A targeted rerun can also leave failed, partial output
+        # on disk, so only publish its completed results over existing files.
+        # Only Snapshot reruns have per-result ownership. A Crawl marker
+        # can outlive the checkpoint entry for any failed transfer.
+        if reruns and not replacement:
+            return False
+        # Only replace regular files on filesystem stores. Devices, streams
+        # and links must never be unlinked by an ordinary upload.
+        remote = storage.remote
+        return not isinstance(remote, FileSystemStorage) or Path(remote.path(name)).is_file(follow_symlinks=False)
+
     def replacement_for(name, signature, size):
-        # A scan, restore or ordinary edit cannot authorize an overwrite.
+        # Only reruns can change the producer recorded in the catalog.
         # Match the local change to the capture interval and the result that
         # still owns this path. For symlinks the manifest describes the body,
         # while lstat describes the symlink itself, including its own ctime.
         result = reruns.get(name)
-        if started and isinstance(capture, Crawl) and name.removeprefix(prefix) in completed:
-            result = (None, None, started, capture.modified_at.timestamp())
         if not result or (result[1] is not None and result[1] != size):
             return None
         if result[0] is not None and owners.get(name.removeprefix(prefix), (None,))[0] != result[0]:
@@ -581,26 +598,25 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 if not batch:
                     continue
         report_storage_work(capture, progress)
-        # Reuse the prefix inventory across batches, including the empty
-        # inventory for a first upload.
+        # Reuse the prefix inventory across batches.
         if existing is None and hasattr(storage.remote, "existing_outputs"):
             # A short first batch exhausted the walk. With one late file
             # we only need its key and any stored link, even on a retry.
             listing = prefix
             if not new and not overwrite and not aliases and len(batch) == 1 and isinstance(storage.remote, ArchiveS3Storage):
                 listing = storage.remote.listing_prefix(prefix, batch[0][0])
-            existing = storage.remote.existing_outputs(listing, new=new)
-            # A new UUID needs no alias probe, but the worker can die
-            # between a PUT and its first checkpoint. Without conditional
-            # creates, check that prefix once before sending any bytes.
-            if new and not storage.remote.if_none_match:
-                existing = storage.remote.existing_outputs(listing)
+            if new:
+                # Seed the UUID root without looking for historical aliases.
+                storage.remote.existing_outputs(listing, new=True)
+            # A worker can die after PUT but before its first checkpoint.
+            # Even a new UUID needs the existing ETags for conditional replacement.
+            existing = storage.remote.existing_outputs(listing)
         for name, signature, source_name in batch:
             replacement = replacement_for(name, signature, signature[2])
             # Publish a new manifest last. Otherwise a catalog scan could
             # register a partial upload after a crash, or a follower could
             # index a partial capture while the body is still queued.
-            if name == index and known is not None and (name not in known or replacement):
+            if name == index:
                 manifest = name, signature, replacement, source_name
                 continue
             relative = source_name.removeprefix(prefix)
@@ -611,7 +627,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 name,
                 signature,
                 existing,
-                bool(replacement),
+                replace_file(name, replacement),
                 source_name,
                 upload_hashes.get(relative),
                 small=signature[2] <= getattr(storage.remote, "small_upload_bytes", -1),
@@ -709,7 +725,7 @@ def _upload_capture(capture, storage, since, candidates, stack, automatic, retry
                 target,
                 existing,
                 native=bool(source_name and size is not None),
-                replacement=bool(replacement),
+                replacement=not reruns or bool(replacement),
                 suffix=ArchiveS3Storage.link_suffix,
                 small=True,
             )

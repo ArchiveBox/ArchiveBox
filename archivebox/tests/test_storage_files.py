@@ -497,14 +497,15 @@ def test_upload_is_explicit_and_local_reads_take_precedence(snapshot, settings, 
     path.write_bytes(b"other")
     with entry.path.open("rb") as stream:
         assert stream.read() == b"other"
-    with pytest.raises(FileExistsError):
-        upload("snapshot", snapshot.pk)
-    assert remote.read_bytes() == b"title"
+    # Equal sizes cannot establish that the stored copy is current.
+    upload("snapshot", snapshot.pk)
+    assert remote.read_bytes() == path.read_bytes() == b"other"
+    assert list(remote.parent.glob("title*.txt")) == [remote]
     path.unlink()
     assert storage.exists(name) and storage.size(name) == 5
     assert "title.txt" in storage.listdir(str(Path(name).parent))[1]
     with File.objects.get(pk=entry.pk).path.open("rb") as stream:
-        assert stream.read() == b"title"
+        assert stream.read() == b"other"
     assert not path.exists()
     remote.unlink()
     path.write_bytes(b"updated title")
@@ -639,16 +640,14 @@ def test_large_upload_checkpoint_writes_scale_with_outputs(snapshot, settings, t
         assert saved[f"responses/{path.name}"][-1] == digest == hashlib.sha256(path.read_bytes()).hexdigest()
 
     # A killed worker can leave more objects in the bucket than in the
-    # checkpoint. Resume by comparing those objects, never overwriting them.
+    # checkpoint. Resume by replacing the different object at its exact key.
     assert first is not None
     checkpoint.write_bytes(first)
     pending = next(name for name in saved if name.startswith("responses/") and name not in json.loads(first))
     conflict = remote / Path(pending).name
     conflict.write_bytes(b"changed")
-    with pytest.raises(FileExistsError):
-        upload("snapshot", snapshot.pk)
-    assert conflict.read_bytes() == b"changed"
-    del saved[pending]
+    upload("snapshot", snapshot.pk)
+    assert conflict.read_bytes() == body
     assert read_checkpoint(checkpoint) == saved
 
 
@@ -1042,7 +1041,10 @@ def test_restart_skips_completed_files_after_partial_failure(snapshot, settings,
     remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
     remote.mkdir(parents=True)
     (root / "one").write_bytes(b"new")
-    (remote / "one").write_bytes(b"old")
+    # Use a destination symlink to force a real transfer failure. Regular
+    # files at the requested key now get replaced on the first pass.
+    (remote / "previous").write_bytes(b"old")
+    (remote / "one").symlink_to("previous")
     (root / "two").write_bytes(b"two")
     snapshot.write_index_jsonl()
     assert snapshot.seal()
@@ -1198,14 +1200,16 @@ def test_delayed_upload_uses_the_last_capture_process(snapshot, settings, tmp_pa
     entry = File.objects.get(snapshot=snapshot, path=name)
     assert entry.process_id == result.process_id
     assert entry.size == pages[1].stat().st_size
-    # A later scan of an old copy must never count as a new capture.
+    # A later upload also replaces the content, but is not a new capture.
     path.unlink()
     if symlink:
         path.symlink_to(pages[0].name)
     else:
         path.write_bytes(pages[0].read_bytes())
     reconcile(storage, {})
-    assert remote.read_bytes() == pages[1].read_bytes()
+    assert remote.read_bytes() == path.read_bytes() == pages[0].read_bytes()
+    if symlink:
+        assert os.readlink(remote) == pages[0].name
     assert File.objects.get(pk=entry.pk).process_id == result.process_id
 
 
@@ -1251,14 +1255,13 @@ def test_reconcile_heals_previous_upload_after_target_eviction(snapshot, setting
     hidden.write_bytes(original)
     (root / ".empty").touch()
     remote = bucket / root.relative_to(CONSTANTS.ARCHIVE_DIR)
-    # A previous capture can own a different copy of an unrelated file.
-    # A conflict must preserve those bytes without stranding all symlinks.
+    # Replacing a previous copy must not strand unrelated symlinks.
     (root / "notes.txt").write_text(snapshot.url)
     (remote / "notes.txt").write_text(snapshot.url + "\n")
     before = (remote / "notes.txt").read_bytes()
     assert before != (root / "notes.txt").read_bytes()
     reconcile(storage, {})
-    assert (remote / "notes.txt").read_bytes() == before
+    assert (remote / "notes.txt").read_bytes() == (root / "notes.txt").read_bytes()
     assert (remote / ".empty").read_bytes() == b""
     assert (remote / hidden.relative_to(root)).read_bytes() == original
     assert (remote / alias.relative_to(root)).read_bytes() == original
@@ -1742,7 +1745,9 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
     assert snapshot.seal()
     remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
     remote.parent.mkdir(parents=True)
-    remote.write_text(snapshot.url.upper())
+    # A destination link stays blocked until its owner removes it.
+    remote.with_suffix(".saved").write_text(snapshot.url.upper())
+    remote.symlink_to(remote.with_suffix(".saved").name)
     storage = storages["archive"]
     verified, retry = {}, set()
     since = reconcile(storage, verified, retry=retry)
@@ -1791,6 +1796,8 @@ def test_worker_retries_without_another_seal(snapshot, settings, tmp_path):
 
     # Losing verification for a changed file must be persisted even if
     # there are no successful uploads in this pass.
+    published.rename(published.with_suffix(".saved"))
+    published.symlink_to(published.with_suffix(".saved").name)
     other.write_text("Updated version")
     since = reconcile(storage, verified, since=since, retry=retry)
     assert "title/description.txt" not in read_checkpoint(checkpoint)
@@ -2422,7 +2429,7 @@ def test_periodic_upload_only_loads_local_captures(crawl):
 @pytest.mark.parametrize("kind", ["crawl", "snapshot"])
 def test_index_conflict_does_not_repeat_on_each_snapshot_seal(kind, request, settings, tmp_path, caplog):
     from archivebox.storage.backends import archive_storage
-    from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile
+    from archivebox.storage.workers import checkpoint_path, prepare_rerun, read_checkpoint, reconcile
 
     capture = request.getfixturevalue(kind)
     bucket = tmp_path / "bucket"
@@ -2431,6 +2438,10 @@ def test_index_conflict_does_not_repeat_on_each_snapshot_seal(kind, request, set
         "archive_remote": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": bucket}},
     }
     storage = archive_storage()
+    if kind == "crawl":
+        # A failed upload drops its checkpoint entry but keeps the Crawl's
+        # rerun marker. The next pass must still replace the old index.
+        prepare_rerun(capture)
     assert capture.seal()
     local = capture.output_dir / "index.jsonl"
     local.parent.mkdir(parents=True, exist_ok=True)
@@ -2438,7 +2449,8 @@ def test_index_conflict_does_not_repeat_on_each_snapshot_seal(kind, request, set
     remote = bucket / local.relative_to(CONSTANTS.ARCHIVE_DIR)
     remote.parent.mkdir(parents=True)
     published = json.dumps({"id": str(capture.pk), "status": "sealed"})
-    remote.write_text(published)
+    remote.with_suffix(".saved").write_text(published)
+    remote.symlink_to(remote.with_suffix(".saved").name)
     checkpoint = checkpoint_path(storage, capture)
     verified, retry = {}, set()
     since = reconcile(storage, verified, retry=retry)
@@ -2454,13 +2466,17 @@ def test_index_conflict_does_not_repeat_on_each_snapshot_seal(kind, request, set
     assert remote.read_text() == published and local.read_text() != published
 
     # A full pass must still reconcile a repaired copy without a new seal.
-    local.write_text(published)
+    remote.unlink()
+    remote.with_suffix(".saved").rename(remote)
+    changed = published + "\n"
+    local.write_text(changed)
     reconcile(storage, verified, retry=retry)
-    assert read_checkpoint(checkpoint)["index.jsonl"][-1] == hashlib.sha256(published.encode()).hexdigest()
-    assert remote.read_text() == published
+    assert read_checkpoint(checkpoint)["index.jsonl"][-1] == hashlib.sha256(changed.encode()).hexdigest()
+    assert remote.read_text() == changed
+    assert not checkpoint.with_suffix(".rerun").exists()
 
 
-def test_published_manifest_conflict_rechecks_only_the_index(snapshot, settings, tmp_path, caplog):
+def test_published_manifest_replaces_only_the_index(snapshot, settings, tmp_path, caplog):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
     from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile, upload_capture
@@ -2489,19 +2505,19 @@ def test_published_manifest_conflict_rechecks_only_the_index(snapshot, settings,
     local.write_bytes(changed)
     with CaptureQueriesContext(connection) as queries:
         reconcile(storage, {})
-    assert "FileExistsError" in caplog.text
+    assert "Upload failed" not in caplog.text
     from archivebox.machine.models import Process
     from archivebox.workers.filesystem_background_jobs import UPLOAD_WORKER_TYPE
 
-    assert Process.objects.filter(worker_type=UPLOAD_WORKER_TYPE, status="exited", exit_code=1).exists()
-    assert "index.jsonl" not in read_checkpoint(checkpoint)
-    assert local.read_bytes() == changed and (bucket / name).read_bytes() == published
-    assert File.objects.get(snapshot=snapshot, path=str(name)).size == len(published)
+    assert Process.objects.filter(worker_type=UPLOAD_WORKER_TYPE, status="exited", exit_code=0).exists()
+    assert read_checkpoint(checkpoint)["index.jsonl"][-1] == hashlib.sha256(changed).hexdigest()
+    assert local.read_bytes() == changed == (bucket / name).read_bytes()
+    assert File.objects.get(snapshot=snapshot, path=str(name)).size == len(changed)
     assert not any('"core_archiveresult"."output_files"' in query["sql"] for query in queries)
-    with pytest.raises(FileExistsError):
-        upload_capture(snapshot, storage)
+    assert upload_capture(snapshot, storage)
     local.write_bytes(published)
     reconcile(storage, {})
+    assert (bucket / name).read_bytes() == published
     assert read_checkpoint(checkpoint)["index.jsonl"][-1] == hashlib.sha256(published).hexdigest()
 
 
@@ -2553,7 +2569,8 @@ def test_restart_publishes_interrupted_snapshots_before_rechecking_completed_one
         local.write_text(partial.url)
         remote = tmp_path / "bucket" / local.relative_to(CONSTANTS.ARCHIVE_DIR)
         remote.parent.mkdir(parents=True)
-        remote.write_text(complete.url)
+        remote.with_suffix(".saved").write_text(complete.url)
+        remote.symlink_to(remote.with_suffix(".saved").name)
         with pytest.raises(FileExistsError):
             upload_capture(partial, storage)
         remote.unlink()

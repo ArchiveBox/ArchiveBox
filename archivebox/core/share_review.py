@@ -1,10 +1,13 @@
 """Review only the captures affected by a pending Share action."""
 
+import re
+import secrets
 import sqlite3
 from collections import Counter, defaultdict
 from functools import lru_cache
 from typing import Any
 
+from django.core.cache import caches
 from django.core.exceptions import PermissionDenied
 from django.db import OperationalError
 from django.db.models import Count, F, Q
@@ -12,7 +15,7 @@ from django.http import JsonResponse
 from django.template.loader import render_to_string
 from django.urls import reverse
 
-from archivebox.core.domain_grouping import domain_key_parts, group_domain_key
+from archivebox.core.domain_grouping import domain_key, domain_key_parts, group_domain_key
 from archivebox.core.models import Snapshot
 from archivebox.core.permissions import can_add_crawl, scoped_records
 from archivebox.core.routes_util import domain_favicon_url
@@ -38,102 +41,281 @@ def matches_cookie_domain(host, domains):
     return False
 
 
-def review_share(request, snapshots, visibility, audience=()):
-    action = request.POST.get("share_action")
-    if action in (None, "confirmed"):
-        return None
-    if action not in {"save", "anonymize"}:
-        return JsonResponse({"error": "Invalid sharing action."}, status=400)
-    if action == "anonymize":
-        from archivebox.cli.archivebox_add import add
+def record_persona_cookies(snapshot):
+    """Remember a cookie match before capture, without storing login data."""
+    persona = snapshot.crawl.persona
+    if not persona or persona.name.casefold() == "anonymous" or "_PERSONA_COOKIES" in snapshot.config:
+        return
+    # A later logout cannot remove credentials already present in saved
+    # files. Keep this flag across partial retries that retain old outputs.
+    try:
+        if not matches_cookie_domain(domain_key_parts(snapshot.reversed_domain)[0], cookie_domains(persona)):
+            return
+    except (OSError, ValueError, sqlite3.Error):
+        # Treat unreadable cookie storage as potentially authenticated.
+        pass
+    config = {**snapshot.config, "_PERSONA_COOKIES": True}
+    if not snapshot.safe_update({"config": config}, extra_filter={"config": snapshot.config}, refresh=False):
+        raise ValueError("Snapshot settings changed before capture.")
+    snapshot.config = config
 
-        if not can_add_crawl(request):
-            raise PermissionDenied
-        # Only submit the original URLs. Do not carry over authentication,
-        # folder membership, visibility overrides or the pending grants.
-        urls = list(snapshots.order_by().values_list("url", flat=True).distinct().iterator())
-        if not urls:
-            return JsonResponse({"error": "No snapshots to re-archive."}, status=400)
-        try:
-            crawl, _ = add(
-                urls=urls,
-                # Depth is zero. Admit exactly the selected seeds even when the
-                # ordinary Add form defaults to fewer URLs than this selection.
-                max_urls=len(urls),
-                persona="Anonymous",
-                tag="anonymized",
-                label="Re-Archive as Anonymous",
-                created_by_id=request.user.pk,
-                bg=True,
-                config={"ONLY_NEW": False},
-            )
-        except ValueError:
-            return JsonResponse({"error": "Could not re-archive this selection. Check the URLs and crawl settings."}, status=400)
-        return JsonResponse({"redirect": reverse("admin:crawls_crawl_change", args=[crawl.pk])})
 
+def rearchive_as_anonymous(request, snapshots, scope):
+    from archivebox.cli.archivebox_add import add
+
+    if not can_add_crawl(request):
+        raise PermissionDenied
+    if scope:
+        # A recurring search can include millions of already safe matches.
+        # Only recapture sites needing review. A one-time selection is explicit.
+        affected = Q(pk__in=[])
+        for visibility, pk, hosts in scope:
+            if hosts:
+                affected |= Q(permissions=visibility, crawl__persona_id=pk or None, reversed_domain__in=hosts)
+        snapshots = snapshots.filter(affected)
+    # Only submit the original URLs. Do not carry over authentication,
+    # folder membership, visibility overrides or the pending grants.
+    urls = list(snapshots.order_by().values_list("url", flat=True).distinct().iterator())
+    if not urls:
+        raise ValueError("No snapshots to re-archive.")
+    try:
+        crawl, _ = add(
+            urls=urls,
+            # Depth is zero. Admit exactly the selected seeds even when the
+            # ordinary Add form defaults to fewer URLs than this selection.
+            max_urls=len(urls),
+            persona="Anonymous",
+            tag="anonymized",
+            label="Re-Archive as Anonymous",
+            created_by_id=request.user.pk,
+            bg=True,
+            config={"ONLY_NEW": False},
+        )
+    except ValueError as exc:
+        raise ValueError("Could not re-archive this selection. Check the URLs and crawl settings.") from exc
+    return {"redirect": reverse("admin:crawls_crawl_change", args=[crawl.pk])}
+
+
+def confirm_share(request, snapshots, *, visibility=None, audience=(), destination="", files=True, signer=None, previous=None):
+    """Review one draft, returning a durable grant only for a recurring share."""
+    action = request.POST.get("share_action", "save")
+    if action not in {"save", "confirmed", "anonymize"}:
+        raise ValueError("Invalid sharing action.")
     if visibility == "private" and all(role == "Owner" for _, _, role in audience):
-        return None
-    # Use the same cookie domains for single and bulk shares so a selection
-    # never changes the decision or requires reading snapshot files from B2.
+        if action == "anonymize":
+            raise ValueError("No captures to re-archive.")
+        return "", None
+    scope, html = capture_share(request, snapshots, destination, visibility=visibility, audience=audience, files=files)
+    approval = signer.sign_object(scope, compress=True) if signer else ""
+    if not html or (approval and approval == previous and action != "anonymize"):
+        if action == "anonymize":
+            raise ValueError("This selection has changed. Review it again.")
+        return approval, None
+
+    # A crawl can finish while the warning is open. Only newly exposed Personas
+    # need another review. Keep snapshot IDs, counts and hosts out of this check.
+    # The saved grant still restricts unattended exports to reviewed login domains.
+    personas = {pk for _, pk, hosts in scope if hosts}
+    target = signer.signature("review") if signer else (visibility, audience)
+    context = (request.user.pk, request.path, target)
+    cache = caches["search_results"]
+    key = "share-confirm:" + request.POST.get("confirmation", "")[:64]
+    reviewed, allowed = cache.get(key, (None, set())) if action != "save" else (None, set())
+    # Only one request may consume a review. The browser gets an opaque key,
+    # never private Persona IDs or authority to choose what was approved.
+    if reviewed != context or not personas <= allowed or not cache.delete(key):
+        token = secrets.token_hex(24)
+        cache.set("share-confirm:" + token, (context, personas), 3600)
+        return "", {"review": html, "confirmation": token}
+    if action == "anonymize":
+        return "", rearchive_as_anonymous(request, snapshots, scope if signer else ())
+    return approval, None
+
+
+def review_share(request, snapshots, visibility, audience=()):
+    try:
+        _, result = confirm_share(request, snapshots, visibility=visibility, audience=audience)
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return JsonResponse(result) if result else None
+
+
+def share_url(request, snapshots):
+    # A review may cover millions of rows, or a bulk selection that cannot
+    # be expressed by a search string. Cache only Django's unevaluated ID
+    # query. The Library intersects it with the viewer's live permissions.
+    key = secrets.token_hex(16)
+    caches["search_results"].set(f"share:{request.user.pk}:{key}", snapshots.order_by().values("pk").query, 3600)
+    return reverse("admin:core_snapshot_changelist") + "?share=" + key
+
+
+def capture_share(request, snapshots, destination="", *, visibility=None, audience=(), files=True):
+    """Build the same Persona review for a one-time share or a recurring selection."""
+    # A one-time share has a target visibility. A recurring share follows the
+    # current permissions of each match, including changes after approval.
     groups = defaultdict(Counter)
-    group = lru_cache(maxsize=8192)(group_domain_key)
-    rows = snapshots.order_by().values("crawl__persona_id", "reversed_domain").annotate(total=Count("pk"))
+    counts = Counter()
+    recorded = defaultdict(Counter)
+    fields = ["crawl__persona_id", "reversed_domain"]
+    if destination:
+        fields.append("permissions")
+    rows = (
+        snapshots.order_by()
+        .values(*fields)
+        .annotate(total=Count("pk"), with_cookies=Count("pk", filter=Q(config__has_key="_PERSONA_COOKIES")))
+    )
     try:
         with preview_query_budget(rows.db, milliseconds=2000):
             for row in rows.iterator():
-                groups[row["crawl__persona_id"]][row["reversed_domain"] or ""] += row["total"]
+                access = row.get("permissions", visibility)
+                counts[access] += row["total"]
+                group_key = (access, row["crawl__persona_id"] if files else None)
+                key = row["reversed_domain"] or ""
+                groups[group_key][key] += row["total"]
+                if files and row["with_cookies"]:
+                    recorded[group_key][key] += row["with_cookies"]
     except OperationalError as error:
         if not preview_timed_out(error):
             raise
-        return JsonResponse({"error": "Could not review these captures. Try a smaller selection."}, status=503)
+        raise ValueError("Could not review these captures. Try a smaller selection.") from error
 
-    if not groups:
-        return None
-    personas = Persona.objects.only("name", "created_by", "config").in_bulk(pk for pk in groups if pk)
+    personas = Persona.objects.only("name", "created_by", "config").in_bulk({pk for _, pk in groups if pk})
     visible = set()
     if request.user.has_perm("personas.view_persona") or request.user.has_perm("personas.change_persona"):
         visible = set(scoped_records(request.user, Persona.objects.filter(pk__in=personas)).values_list("pk", flat=True))
     profiles: list[dict[str, Any]] = []
-    total = sum(sum(hosts.values()) for hosts in groups.values())
-    for pk, hosts in groups.items():
+    scope = []
+    logins = unknown = False
+    group = lru_cache(maxsize=8192)(group_domain_key)
+    cookies_for = lru_cache(maxsize=None)(cookie_domains)
+    for (access, pk), hosts in groups.items():
         persona = personas.get(pk)
         anonymous = bool(persona and persona.name.casefold() == "anonymous")
-        exposed = visibility != "private" or any(uid != persona.created_by_id if persona else role != "Owner" for uid, _, role in audience)
+        exposed = (
+            destination
+            or visibility != "private"
+            or any(uid != persona.created_by_id if persona else role != "Owner" for uid, _, role in audience)
+        )
         try:
-            cookies = cookie_domains(persona) if persona and exposed and not anonymous else set()
-        except (OSError, ValueError, sqlite3.Error):
-            return JsonResponse({"error": "Could not review these captures. Try again."}, status=503)
-        # Keep one row per persona. Group only matching hosts in the warning
-        # so sibling hosts cannot give the same domain two different labels.
-        affected = {key: n for key, n in hosts.items() if matches_cookie_domain(domain_key_parts(key)[0], cookies)} if cookies else {}
+            cookies = cookies_for(persona) if persona and exposed and not anonymous else set()
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            raise ValueError("Could not review these captures. Try again.") from exc
+
+        # Match exact hosts before grouping. A parent cookie can cover several
+        # services, but approval for one must never authorize its siblings.
+        current = {key for key in hosts if matches_cookie_domain(domain_key_parts(key)[0], cookies)} if cookies else set()
+        # A signed-out Persona may have visited this host both before and
+        # after login. Only flagged rows belong in its historical count.
+        affected = recorded[access, pk].copy() if exposed else Counter()
+        for key in current:
+            affected[key] = hosts[key]
+        logins |= bool(affected)
+        missing = files and not persona
+        unknown |= missing
+        private = bool(destination) and access == "private"
+        if destination or affected:
+            scope.append([access, str(pk or ""), sorted(hosts if missing else affected)])
+        # Keep one profile per Persona and visibility. When only some sites
+        # have cookies, label those sites alone as dangerous.
         domains = Counter()
         for key, count in (affected or hosts).items():
-            domains[group(key)[0]] += count
+            host = domain_key_parts(key)[0] if destination else group(key)[0]
+            domains[host] += count
+        if destination and (affected or missing) and len(domains) > 100:
+            raise ValueError("Choose a smaller selection to review all sites.")
+        subset = snapshots
+        if files:
+            subset = subset.filter(crawl__persona_id=pk)
+        if destination:
+            subset = subset.filter(permissions=access)
+        if affected:
+            subset = subset.filter(Q(reversed_domain__in=current) | Q(config__has_key="_PERSONA_COOKIES"))
+        name = persona.name if persona and (pk in visible or anonymous) else "Private persona" if persona else "Unknown persona"
         profiles.append(
             dict(
-                name=persona.name if persona and (pk in visible or anonymous) else "Private persona" if persona else "Unknown persona",
+                name=name if files else "URLs and tags",
                 url=reverse("admin:personas_persona_change", args=[pk]) if pk in visible else "",
                 anonymous=anonymous,
-                dangerous=bool(affected),
+                logged_in=bool(affected),
+                dangerous=bool(affected or private or (destination and missing)),
+                unlisted=bool(destination) and access == "unlisted",
                 count=sum(domains.values()),
                 domains=domains,
+                subset=subset,
             ),
         )
-    if not any(p["dangerous"] for p in profiles):
-        return None
+
+    scope.sort()
+    if not logins and not (destination and (unknown or counts["private"] or counts["unlisted"])):
+        return scope, ""
     profiles.sort(key=lambda p: (not p["anonymous"], not p["dangerous"], -p["count"]))
     favicon = lru_cache(maxsize=1024)(domain_favicon_url)
     for profile in profiles:
         # Limit HTML and favicon lookups even for a collection spanning millions of hosts.
+        profile["snapshots_url"] = share_url(request, profile.pop("subset"))
         domains = profile["domains"]
         profile["domains"] = [(host, favicon(f"https://{host}")) for host, _ in domains.most_common(100) if host]
         profile["more"] = max(0, len(domains) - 4)
         profile["remaining"] = max(0, len(domains) - 100)
-    context = dict(
-        visibility=visibility,
-        audience=audience,
-        profiles=profiles,
-        total=total,
-        can_add=can_add_crawl(request),
+    html = render_to_string(
+        "admin/share.html#review",
+        dict(
+            profiles=profiles,
+            total=sum(counts.values()),
+            total_url=share_url(request, snapshots),
+            private_url=share_url(request, snapshots.filter(permissions="private")) if destination and counts["private"] else "",
+            unlisted_url=share_url(request, snapshots.filter(permissions="unlisted")) if destination and counts["unlisted"] else "",
+            destination=destination,
+            audience=audience,
+            visibility=visibility,
+            logins=logins,
+            unknown=unknown,
+            private=counts["private"],
+            unlisted=counts["unlisted"],
+            files=files,
+            can_add=can_add_crawl(request) and (logins or unknown),
+        ),
     )
-    return JsonResponse({"review": render_to_string("admin/share.html#review", context)})
+    return scope, html
+
+
+def approved_captures(snapshots, scope, *, files=True):
+    """Reapply consent to current rows, including cookies added after the review."""
+    allowed = Q(pk__in=[]) if files else Q(permissions="public")
+    personas = Persona.objects.only("name", "config").in_bulk({pk for _, pk, _ in scope if pk})
+    by_id = {str(pk): persona for pk, persona in personas.items()}
+    for visibility, pk, hosts in scope:
+        selection = Q(permissions=visibility)
+        if files:
+            if not pk:
+                # Imported recordings with no known Persona cannot imply
+                # permission for other sites with missing provenance.
+                selection &= Q(crawl__persona__isnull=True, reversed_domain__in=hosts)
+            else:
+                persona = by_id.get(pk)
+                if not persona:
+                    continue
+                selection &= Q(crawl__persona_id=pk)
+                blocked = Q(config__has_key="_PERSONA_COOKIES")
+                if persona.name.casefold() != "anonymous":
+                    # Filter in SQL so a new row cannot arrive between a
+                    # preflight scan and opening the actual publication cursor.
+                    patterns = []
+                    try:
+                        cookies = cookie_domains(persona)
+                    except (OSError, ValueError, sqlite3.Error):
+                        # An unreadable profile must not let an unattended
+                        # publication send newly authenticated captures.
+                        continue
+                    for cookie in cookies:
+                        key = re.escape(domain_key(cookie.lstrip(".")))
+                        suffix = r"(?:[.]|$)" if cookie.startswith(".") else "$"
+                        patterns.append(key + suffix)
+                    if patterns:
+                        # One OR per cookie can exhaust SQLite's expression depth
+                        # on an ordinary long-lived browser profile.
+                        pattern = r"^(?:[0-9]+:)?(?:" + "|".join(patterns) + ")"
+                        blocked |= Q(reversed_domain__regex=pattern)
+                selection &= ~blocked | Q(reversed_domain__in=hosts)
+        allowed |= selection
+    return snapshots.filter(allowed)

@@ -283,6 +283,23 @@ class ArchiveBoxHost:
 
         return [sys.executable, "-m", "archivebox", "plugin", plugin, command]
 
+    def share_url(self, request, snapshots):
+        from archivebox.core.share_review import share_url
+
+        require_superuser(request)
+        return share_url(request, snapshots)
+
+    def confirm_share(self, request, snapshots, destination, *, files, signer, previous):
+        from archivebox.core.share_review import confirm_share
+
+        require_superuser(request)
+        return confirm_share(request, snapshots, destination=destination, files=files, signer=signer, previous=previous)
+
+    def approved_captures(self, snapshots, scope, *, files):
+        from archivebox.core.share_review import approved_captures
+
+        return approved_captures(snapshots, scope, files=files)
+
     def can_view_snapshots(self, request):
         from archivebox.core.permissions import can_view_snapshots
 

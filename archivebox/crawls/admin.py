@@ -894,16 +894,15 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         if request.method != "POST":
             return HttpResponseNotAllowed(["GET", "POST"])
         owner = get_object_or_404(get_user_model(), username=request.POST.get("username", "").strip(), is_active=True)
-        if "share_action" in request.POST:
-            from archivebox.core.share_review import review_share
+        from archivebox.core.share_review import review_share
 
-            if review := review_share(
-                request,
-                crawl.snapshot_set.all(),
-                crawl.permissions,
-                [(owner.pk, owner.get_username(), "New owner")],
-            ):
-                return review
+        if review := review_share(
+            request,
+            crawl.snapshot_set.all(),
+            crawl.permissions,
+            [(owner.pk, owner.get_username(), "New owner")],
+        ):
+            return review
         try:
             process = enqueue_crawl_owner_transfer(crawl, owner.pk)
         except ValidationError as error:
