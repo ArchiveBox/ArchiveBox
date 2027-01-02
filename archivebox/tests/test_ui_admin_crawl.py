@@ -498,7 +498,7 @@ def test_crawl_admin_seal_action_uses_stop_icon(admin_client, crawl):
     button = re.search(r'<button[^>]*name="seal_selected_crawls".*?</button>', response.content.decode(), re.S)
     assert button is not None
     assert 'aria-label="Stop"' in button[0]
-    assert '<polygon' in button[0] and '<rect' in button[0]
+    assert "<polygon" in button[0] and "<rect" in button[0]
 
 
 def test_crawl_admin_pause_action_updates_only_crawl_scheduler_row(client, admin_user, crawl):
@@ -994,7 +994,14 @@ def test_crawl_admin_prioritizes_running_before_pagination(admin_client, admin_u
         first = admin_client.get(url, {"q": "priority-test", "o": "3"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert first.status_code == 200
     first_list = first.context["cl"]
-    assert list(first_list.list_display[:6]) == ["action_checkbox", "created_at_display", "owner", "crawl_label", "permissions_badge", "num_total_snapshots"]
+    assert list(first_list.list_display[:6]) == [
+        "action_checkbox",
+        "created_at_display",
+        "owner",
+        "crawl_label",
+        "permissions_badge",
+        "num_total_snapshots",
+    ]
     content = first.content.decode()
     assert "column-short_id" not in content
     assert 'class="snapshot-created-at__time"' in content

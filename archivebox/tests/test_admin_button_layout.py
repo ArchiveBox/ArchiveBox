@@ -177,7 +177,13 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
             else:
                 expect(toggle).to_be_hidden()
             expect(buttons.first).to_be_visible()
-            assert [label.strip().rstrip(" ▾") for label in buttons.all_inner_texts()] == ["Start", "Pause", "Stop", "Delete", "Permissions"]
+            assert [label.strip().rstrip(" ▾") for label in buttons.all_inner_texts()] == [
+                "Start",
+                "Pause",
+                "Stop",
+                "Delete",
+                "Permissions",
+            ]
             for control in buttons.all():
                 box = require(control.bounding_box())
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1

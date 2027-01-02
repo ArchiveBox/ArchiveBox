@@ -116,7 +116,11 @@ class CustomUserAdmin(UserAdmin):
                 links.append((user, url))
             elif InvitationView.can_invite(user):
                 password_users.append(user)
-        return TemplateResponse(request, "registration/invitation.html", {"links": links, "password_users": password_users, "inviting": True})
+        return TemplateResponse(
+            request,
+            "registration/invitation.html",
+            {"links": links, "password_users": password_users, "inviting": True},
+        )
 
     delete_confirmation_template = "admin/auth/user/queue_deletion_confirmation.html"
     delete_selected_confirmation_template = "admin/auth/user/queue_bulk_deletion_confirmation.html"
