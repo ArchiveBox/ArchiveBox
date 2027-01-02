@@ -200,6 +200,22 @@ body.change-list #content .object-tools li {
     margin-left: 0;
 }
 
+/* Let search absorb spare width and wrap the tools as a group when the
+   filter panel, selection count or longer labels leave too little room. */
+body.change-list #toolbar .changelist-toolbar-row:has(> .object-tools) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+}
+body.change-list #toolbar .changelist-toolbar-row:has(> .object-tools) #changelist-search {
+    flex: 1 1 min(160px, 55%);
+}
+body.change-list #content #toolbar .object-tools {
+    margin: 0 0 0 auto;
+    padding: 0;
+    max-width: 100%;
+}
+
 #content .object-tools a:link,
 #content .object-tools a:visited,
 #content .object-tools form button {
@@ -315,7 +331,7 @@ body.change-list:not(.model-snapshot) #changelist #toolbar #changelist-search > 
 
 body.change-list:not(.model-snapshot) #changelist #toolbar #searchbar {
     flex: 1 1 220px;
-    min-width: 180px;
+    min-width: min(180px, 100%);
     width: auto;
 }
 

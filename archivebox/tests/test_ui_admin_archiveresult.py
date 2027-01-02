@@ -293,10 +293,23 @@ class TestArchiveResultAdminListView:
             page.locator('[name="username"]').fill(admin_user.username)
             page.locator('[name="password"]').fill("testpassword")
             page.get_by_role("button", name="Log in", exact=True).click()
-            for width in (1600, 800, 390):
+            for width in (1600, 800, 390, 320):
                 page.set_viewport_size({"width": width, "height": 1000})
                 page.locator("#result_list").wait_for()
                 page.evaluate("document.fonts.ready")
+                # Live Progress can move the whole toolbar between two browser calls.
+                search, filters, add = page.get_by_role("link", name="Add Archive Result", exact=True).evaluate(
+                    """add => [document.querySelector('#searchbar'), document.querySelector('.filter-pane-toggle'), add]
+                        .map(el => el.getBoundingClientRect().toJSON())""",
+                )
+                assert search["width"] and filters["width"] and add["width"]
+                assert search["x"] + search["width"] <= filters["x"]
+                if width >= 800:
+                    assert abs(search["y"] + search["height"] / 2 - add["y"] - add["height"] / 2) < 2
+                    assert filters["x"] + filters["width"] <= add["x"]
+                else:
+                    assert add["y"] >= search["y"] + search["height"]
+                assert add["x"] >= 0 and add["x"] + add["width"] <= width
                 page.locator("td.field-plugin_with_icon").first.scroll_into_view_if_needed()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 for plugin in plugins:
