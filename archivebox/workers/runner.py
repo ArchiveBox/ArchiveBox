@@ -80,17 +80,39 @@ from django_abx_model_workers.claims import after_lifecycle_locks, claim_lost
 from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
 
 
-def parse_crawl_input(source: str, output_dir: Path, config, *, parser_name="auto", derived_config=None, limit=0):
+def parse_crawl_input(
+    source: str, output_dir: Path, config, *, parser_name="auto", derived_config=None, persona=None, plugins=None, overrides=None, limit=0
+):
     from abx_dl.orchestrator import parse_input
 
     # In auto mode each enabled input hook decides what it can read.
     # An explicit PARSER selects input independently of capture PLUGINS.
     catalog = get_plugin_catalog()
     runtime_config = normalize_runtime_config(config)
+    input_hooks = {name: plugin.enabled_key for name, plugin in catalog.items() if plugin.config.x_accepts_internal_input}
+    # A capture selector hides unlisted parsers. A submitted False is an
+    # actual exclusion, even when the last selected parser was switched off.
+    disabled = {name for name, key in input_hooks.items() if (overrides or {}).get(key) is False}
     if parser_name not in {"auto", "url_list"}:
         parser = {"json": "jsonl", "atom": "rss", "wallabag_atom": "rss", "csv": "txt", "tsv": "txt"}.get(parser_name, parser_name)
-        catalog = catalog.select([parser if parser.startswith("parse_") else f"parse_{parser}_urls"])
+        catalog = catalog.select([parser if parser.startswith("parse_") else f"parse_{parser}_urls"], disabled_names=disabled)
         enable_requested_plugins(runtime_config, catalog)
+    else:
+        # A custom input hook can be selected without declaring an enable flag.
+        selected = input_hooks.keys() & set(parse_plugin_selection(plugins) or ())
+        if selected:
+            catalog = catalog.select(selected, disabled_names=disabled)
+        elif plugins and not any(runtime_config.get(key) for key in input_hooks.values()):
+            from archivebox.config.common import get_config
+            from archivebox.machine.models import Machine
+
+            # A saved selector also masks flags during Machine config loading.
+            # Resolve input defaults without it, leaving capture settings alone.
+            machine = Machine.current_readonly(fields=("config",)) or Machine()
+            machine.config = {**(machine.config or {}), "PLUGINS": ""}
+            own_config = get_config(machine=machine, persona=persona, overrides={"PLUGINS": ""}, include_env=False)
+            names = [name for name, key in input_hooks.items() if own_config.get(key)]
+            enable_requested_plugins(runtime_config, catalog.select(names, disabled_names=disabled))
 
     def input_env(env):
         # The crawl limit applies after filtering and deduplication. Only
@@ -732,6 +754,9 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
             runtime_config,
             parser_name=parser_name,
             derived_config=self.derived_config,
+            persona=self.profile.persona,
+            plugins=self.base_config.get("PLUGINS"),
+            overrides=self.task_set.config,
         )
         records = [snapshot.model_dump(mode="json") for snapshot in discovered]
         created = self.task_set.create_discovered_snapshots(None, records, depth=0)

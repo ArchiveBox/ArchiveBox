@@ -832,6 +832,7 @@
 
     let previewRequest;
     let previewInput;
+    let previewOptions;
     let originalPreviewFile;
     let previewResult;
     let previewQueued = false;
@@ -854,19 +855,30 @@
         // Preview work must stay bounded even for multi-megabyte
         // exports. The textarea is submitted unchanged to the CLI.
         const text = urlTextarea.value;
-        const inputChanged = previewInput !== text;
+        // Keep credentials and unrelated custom settings out of preview requests.
+        const options = new URLSearchParams();
+        if (personaSelect?.value) options.set('persona', personaSelect.value);
+        const config = JSON.parse(form.elements.namedItem('config')?.value || '{}');
+        const overrides = Object.entries(config).filter(([key]) => key === 'PARSER' || key.endsWith('_ENABLED'));
+        if (overrides.length) options.set('config', JSON.stringify(Object.fromEntries(overrides)));
+        for (const checkbox of form.querySelectorAll('.plugin-section-toggle:checked')) {
+            options.append(checkbox.name, checkbox.value);
+        }
+        const inputChanged = previewInput !== text || previewOptions !== options.toString();
         const file = inputChanged && originalPreviewFile?.text === text ? originalPreviewFile.file : null;
         originalPreviewFile = null;
         // A complete URL on the first line cannot be the JSON opener or a CSV header.
         const firstURLLine = /^[\ufeff \t\r\n]*https?:\/\/[^\s,"]+[ \t]*(?:\r?\n|$)/i.exec(text.slice(0, 8192));
-        const plainURL = firstURLLine && (text.length <= 8192 || firstURLLine[0].endsWith('\n'));
+        const plainURL = !config.PARSER && firstURLLine && (text.length <= 8192 || firstURLLine[0].endsWith('\n'));
         let parsed = null;
         if (text && !plainURL) {
             if (inputChanged) {
                 previewRequest?.abort();
                 previewRequest = new AbortController();
                 previewInput = text;
+                previewOptions = options.toString();
                 const body = new FormData();
+                for (const [key, value] of options) body.append(key, value);
                 if (file) body.set('url', file, 'input.txt');
                 else body.set('url', text);
                 body.set('preview', '1');
@@ -892,7 +904,9 @@
         }
         const previewText = text.slice(0, 50000);
         wholeDomain.disabled = Boolean(parsed?.format);
-        const previewMatches = parsed?.format
+        // An explicit parser can correctly return no links. A regex pass
+        // would put excluded URLs straight back into the displayed count.
+        const previewMatches = parsed && (parsed.format || !parsed.urls.length)
             ? parsed.urls.map(url => ({url}))
             : extractURLs(previewText, 101).filter(match => text.length <= 50000 || match.end < previewText.length);
         const truncated = text.length > 50000 || previewMatches.length > 100;
@@ -1071,7 +1085,9 @@
             event.target.matches('input[name="max_urls"]') ||
             event.target.matches('input[name="url_filters_same_domain_only"]') ||
             event.target.matches('input[name="url_filters_subpaths_only"]') ||
-            event.target.matches('input[name="url_filters_only_new"]')
+            event.target.matches('input[name="url_filters_only_new"]') ||
+            event.target.matches('.plugin-section-toggle') ||
+            event.target.closest('#id_config_container')
         ) {
             queueURLPreview();
         }

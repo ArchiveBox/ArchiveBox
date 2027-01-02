@@ -302,7 +302,9 @@ This option supersedes the removed `PUBLIC_SNAPSHOTS` boolean and is also driven
 **Possible Values:** [`""`]/`wget,favicon,screenshot`/`chrome,singlefile,dom`/...
 Comma-separated **whitelist** of plugins to load and run for this archiving run. When empty (the default), ArchiveBox uses the installed/enabled plugin set — i.e. every plugin whose `<PLUGIN>_ENABLED` config evaluates true.
 
-When set, only the listed plugins (plus any plugins they declare as [`required_plugins`](ArchiveBox-Plugin-Specification.md#-settings-and-dependencies) in their `config.json` — e.g. picking `singlefile` automatically pulls in `chrome`) participate in the run.
+When set, only the listed plugins (plus any plugins they declare as [`required_plugins`](ArchiveBox-Plugin-Specification.md#-settings-and-dependencies) in their `config.json` — e.g. picking `singlefile` automatically pulls in `chrome`) capture each page.
+
+For bookmark exports, feeds and other documents, `--parser` selects the input parser. With automatic detection, ArchiveBox uses the parsers selected in `PLUGINS`. If only capture plugins are selected, ArchiveBox reads the document with the enabled input parsers, including those without an enable switch. This leaves the page capture selection unchanged.
 
 `PLUGINS` is used internally to store explicit plugin selections. Use [`<PLUGIN>_ENABLED`](#plugin-configuration) for persistent configuration or `archivebox add --plugins` for individual captures.
 

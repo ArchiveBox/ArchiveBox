@@ -381,16 +381,21 @@ def build_crawl_config_snapshot(
         names = parse_plugin_selection(effective.PLUGINS)
         if names is None:
             names = [name for name in get_enabled_plugins(config=effective) if name not in SYSTEM_PLUGIN_NAMES]
+        catalog = get_plugin_catalog()
         disabled = set()
         inputs = dict(plugins.enabled_input_names)
         for key, name in flags.items():
             source = key if key in crawl_overrides else next(k for k in crawl_overrides if k in inputs[key])
             if not _BOOL_ADAPTER.validate_python(crawl_overrides[source]):
                 disabled.add(name)
+                # An omitted parser is available for automatic input detection.
+                # Preserve an explicit opt-out so the worker can tell them apart.
+                if catalog[name].config.x_accepts_internal_input:
+                    frozen[key] = False
             elif name not in names:
                 names.append(name)
         # An empty selector means inherit defaults, which would undo an opt-out.
-        selected = get_plugin_catalog().select(names, disabled_names=disabled)
+        selected = catalog.select(names, disabled_names=disabled)
         roots = [name for name in names if name in selected]
         if not roots:
             raise AllCapturePluginsDisabledError("Plugin overrides disabled every selected capture plugin.")
