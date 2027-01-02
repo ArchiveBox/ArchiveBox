@@ -48,14 +48,14 @@
           // The stream removes the previous paginator before each request.
           // Only search links need the live query. Leave setup links alone.
           const actions = document.createElement('div');
-          actions.className = 'paginator queryset-pagination';
+          actions.className = 'queryset-pagination';
           actions.append(searchActions.cloneNode(true));
           for (const link of actions.querySelectorAll('a[href^="?"]')) {
             const url = new URL(link.getAttribute('href'), listUrl);
             for (const key of ['q', 'search_mode']) url.searchParams.set(key, params.get(key));
             link.href = url;
           }
-          footer.append(actions);
+          footer.replaceChildren(actions);
         }
         return window.archiveboxFetchSearch(listUrl, controller);
       },

@@ -96,10 +96,16 @@ body.model-snapshot.change-list .snapshot-library > #content-main { display: fle
    so the changelist's overflow rule cannot clip them inside the viewport. */
 body.model-snapshot.change-list .snapshot-library #changelist { flex: 1 0 auto; align-items: stretch; }
 body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-container { display: flex; flex-direction: column; }
-body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-container > div {
+body.model-snapshot.change-list #content .snapshot-library > #content-main #changelist .changelist-form-container > div {
   flex: 1;
-  grid-template-areas: "toolbar counts" "status status" "results results" "footer footer" !important;
-  grid-template-rows: auto auto minmax(min-content, 1fr) auto;
+  /* Plugin views use the results and footer rows as a subgrid. Switching
+     to flex on selection would place playback controls over the results. */
+  @media (min-width: 768px) {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto auto !important;
+    grid-template-areas: "toolbar counts actions" "status status status" "results results results" "footer footer footer" !important;
+    grid-template-rows: auto auto minmax(min-content, 1fr) auto;
+  }
 }
 .snapshot-library #changelist .archivebox-search-stream-status { grid-area: status; }
 .snapshot-library #changelist-form > :is(.results, .cards) { grid-area: results; }
@@ -532,7 +538,9 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
     #folder-sidebar[data-mode=folders]:has(#folder-search:focus) { max-height: max(25dvh, calc(88px + 3 * var(--library-row-height))); }
     /* Keep the first crawl visible below its year, month and day. */
     #folder-sidebar[data-mode=crawls] { --library-row-height: 36px; max-height: max(25dvh, calc(88px + 4 * var(--library-row-height))); }
-    #folder-sidebar.is-collapsed { height: 0; border: 0; overflow: visible; }
+    /* The menu opens in the top layer. Clip the collapsed heading so its
+       invisible controls cannot shift as the search status arrives. */
+    #folder-sidebar.is-collapsed { height: 0; border: 0; overflow: clip; }
     #folder-sidebar.is-collapsed .folder-section-heading { height: 0; min-height: 0; padding: 0; visibility: hidden; }
     #library-mode-menu { visibility: visible; }
     @media (scripting: enabled) { #library-mode-menu:not([data-positioned]) { visibility: hidden; } }

@@ -89,7 +89,8 @@ def test_snapshot_object_sidebar_modes_in_browser(live_server, admin_user, brows
         )
         assert len(buttons) == 5
         assert len({(box["width"], box["height"], box["y"]) for box in buttons}) == 1
-        assert buttons[0]["height"] == 44
+        # The compact selection row tracks the height of the mobile search toolbar.
+        assert buttons[0]["height"] == 36
         assert buttons[0]["left"] == 0
         assert buttons[-1]["right"] == 640
         assert all(left["right"] == right["left"] for left, right in zip(buttons, buttons[1:]))

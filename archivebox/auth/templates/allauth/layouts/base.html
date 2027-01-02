@@ -6,12 +6,12 @@
 {% block extra_head %}{% endblock %}
 {% endblock %}
 {% block bodyclass %}{{ block.super }} login{% endblock %}
-{% block breadcrumbs %}
+{% block nav-breadcrumbs %}
 {% if user.is_authenticated %}
-<nav class="breadcrumbs" aria-label="{% trans 'Account' %}">
-  <a href="{% url 'Home' %}">{% trans 'Archive' %}</a> /
-  <a href="{% url 'account_email' %}">{% trans 'Email' %}</a> /
-  <a href="{% url 'account_change_password' %}">{% trans 'Password' %}</a> /
+<nav aria-label="{% trans 'Account' %}" style="display:flex;flex-wrap:wrap;justify-content:space-evenly;gap:6px;padding:8px">
+  <a href="{% url 'Home' %}">{% trans 'Archive' %}</a>
+  <a href="{% url 'account_email' %}">{% trans 'Email' %}</a>
+  <a href="{% url 'account_change_password' %}">{% trans 'Password' %}</a>
   <a href="{% url 'socialaccount_connections' %}">{% trans 'Connections' %}</a>
 </nav>
 {% endif %}

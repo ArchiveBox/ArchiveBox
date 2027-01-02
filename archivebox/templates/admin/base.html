@@ -8,7 +8,8 @@
         {% include "core/native_embed.html" %}
         {% block search_stream_head %}{% endblock %}
         {% plugin_page_head %}
-        <title>{% block title %}Home{% endblock %} | ArchiveBox</title>
+        {% page_title as heading %}{% block title %}Home{% endblock %}{% endpage_title %}
+        <title>{{ heading }} | ArchiveBox</title>
         <link rel="icon" href="{% static 'favicon.ico' %}">
         
         {% block blockbots %}
@@ -175,7 +176,7 @@
                 {% endif %}
 
                 {% block nav-breadcrumbs %}
-                    {% if has_permission and title %}{% include "django_abx_search/change_list/breadcrumbs.html" %}{% endif %}
+                    {% if has_permission %}{% include "django_abx_search/change_list/breadcrumbs.html" with title=title|default:heading %}{% endif %}
                 {% endblock %}
                 <script>
                     // The header and breadcrumbs are complete now. Prepare the
