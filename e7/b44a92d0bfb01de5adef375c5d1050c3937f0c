@@ -1,0 +1,51 @@
+archivebox/personas/admin.py
+  s_36eb0738ffa2cf::t_8ad345c4dfe91b 12,96,145,188-192,205-219,317,319-321,323,327-333
+archivebox/personas/forms.py
+  s_3d81ae440ac4c4::t_2c12440bca20cb 49-50,53-57,60-61,63,65-67,73,75-87,89,91-92,136,149,170-173,177
+archivebox/personas/importers.py
+  s_36eb0738ffa2cf::t_0418e1917d4eb8 86-94
+archivebox/templates/admin/personas/persona/browser_import.html
+  s_3d81ae440ac4c4::t_1cab4517cbb973 1-94
+archivebox/templates/admin/personas/persona/browser_state.html
+  s_36eb0738ffa2cf::t_93a442a4d2464c 32-37
+archivebox/templates/admin/personas/persona/change_form.html
+  s_3d81ae440ac4c4::t_dfe7ec894066d2 11-12,16,80,113-114,121
+archivebox/templates/admin/personas/persona/extension_setup.html
+  s_3d81ae440ac4c4::t_2c177994e29c93 2-24
+archivebox/templates/core/setup_wizard.html
+  s_3d81ae440ac4c4::t_4da04b3b734c0e 177,180
+archivebox/templates/static/personas/browser_import.css
+  s_3d81ae440ac4c4::t_61a7545e70f7e0 1-111
+archivebox/templates/static/personas/browser_import.js
+  s_3d81ae440ac4c4::t_6320d6eff85d48 1-80
+archivebox/templates/static/setup_wizard.js
+  s_3d81ae440ac4c4::t_46dc985f575b55 124-125,639,658-660
+archivebox/tests/test_ui_admin_persona.py
+  s_36eb0738ffa2cf::t_2352ccb014930c 123-124,136-138,156-163,220-237
+archivebox/tests/test_ui_persona_browser_state.py
+  s_3d81ae440ac4c4::t_ac660816cad98d 107,276-285
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e7b44a92d0bfb01de5adef375c5d1050c3937f0c",
+  "prompts": {},
+  "sessions": {
+    "s_36eb0738ffa2cf": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d365-7602-7a30-b31c-eb0db888451a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    },
+    "s_3d81ae440ac4c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d3ad-3a70-76d3-a0d7-e65e0e7f133b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
