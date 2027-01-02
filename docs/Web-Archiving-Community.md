@@ -12,7 +12,7 @@
 
 The internet archiving community is surprisingly far-reaching and almost universally friendly! It has some overlap with the scraping and OSINT worlds, but it's also kinda its own thing.
 
-Whether you want to learn which organizations are the big players in the web archiving space, want to find a specific open source tool for your web archiving need, or just want to see where archivists hang out online, this is my attempt at an index of the entire web archiving community. The alternatives and recent reading list were reviewed in October 2026; older resources are retained for historical context.
+Whether you want to learn which organizations are the big players in the web archiving space, want to find a specific open source tool for your web archiving need, or just want to see where archivists hang out online, this is my attempt at an index of the entire web archiving community. The alternatives were last reviewed in October 2026 and the ArchiveBox reading list was updated in January 2027. Older resources are retained for historical context.
 
 <img src="https://imgur.zervice.io/duS8Lm7.png" width="200px" align="right" style="float: right; margin: 5px"/>
 
@@ -393,15 +393,19 @@ For other languages, see [Articles in Other Languages](#articles-in-other-langua
 
 #### Recent English coverage (2022–2026)
 
+- **2026-10-20 (updated) · English:** [Install ArchiveBox with Docker Compose](https://computingforgeeks.com/install-use-archivebox-self-hosted-internet-archiving/) — Klinsmann Öteyo at ComputingForGeeks measures capture times on Debian 13 and checks which saved pages visitors can see without signing in.
+- **2026-10-09 · English:** [The Evidence Locker, Rebuilt: ArchiveBox 0.9 for OSINT](https://blog.osintph.info/the-evidence-locker-rebuilt-archivebox-0-9-for-osint/) — Sigmund at OSINTPH upgrades from 0.7.4 and shows how changedetection.io triggered successive captures of the Hacker News front page.
 - **2026-09-30 (updated) · English:** [How to Install ArchiveBox on Your Synology NAS](https://mariushosting.com/how-to-install-archivebox-on-your-synology-nas/) — Marius Hosting; illustrated Synology, Portainer and reverse-proxy setup.
 - **2026-09-24 · English:** [ArchiveBox 0.9 brings desktop & mobile apps, redesigned viewers, and PostgreSQL support](https://alternativeto.net/news/2026/9/archivebox-0-9-brings-desktop-and-mobile-apps-redesigned-viewers-and-postgresql-support/) — AlternativeTo; dedicated release coverage of native apps, the archiving engine, scheduling, Personas and plugins.
 - **2026-08-08 · English:** [I built my own Wayback Machine, and now I never lose web pages](https://www.makeuseof.com/i-built-my-own-wayback-machine-and-now-i-never-lose-web-pages/) — MakeUseOf; tests capture and offline access after removing the original page.
 - **2026-06-27 · English:** [Build Your Own Wayback: Self-Hosting ArchiveBox for OSINT Evidence - Why and how](https://blog.osintph.info/build-your-own-wayback-self-hosting-archivebox-for-osint-evidence-why-and-how-2/) — OSINTPH; practitioner deployment and changedetection.io integration.
+- **2026-06-14 · English:** [I saved my favorite parts of the Internet for $0—and it only took me 30 mins](https://www.howtogeek.com/i-saved-my-favorite-parts-of-the-internet-for-0-dollars-and-it-only-took-me-30-mins/) — Dibakar Ghosh at How-To Geek walks through Docker on Windows, choosing whether to archive linked pages and searching saved pages.
 - **2026-04-21 · English:** [Wayback Machine vs SingleFile vs ArchiveBox: Which Preservation Tool Fits Which Job?](https://osint.dev/articles/wayback-machine-vs-singlefile-vs-archivebox) — OSINT.dev; detailed preservation-workflow comparison covering historical lookup, local capture, self-hosted archive management, repeated collection, metadata and custody.
 - **2026-04-21 · English:** [Hunchly vs ArchiveBox: Evidence Packaging vs Archive Ownership](https://osint.dev/articles/hunchly-vs-archivebox-evidence-packaging-vs-archive-ownership) — OSINT.dev; detailed comparison of investigator case evidence and ongoing URL collections, including formats, recurring capture, local custody, backups and worked research scenarios.
 - **2026-03-02 · English:** [The internet is disappearing, so I repurposed an old laptop to save it](https://www.howtogeek.com/the-internet-is-disappearing-so-i-repurposed-an-old-laptop-to-save-it/) — Jordan Gloor / How-To Geek; repurposes a Linux laptop, installs ArchiveBox and demonstrates browser-extension capture.
 - **2025-12-02 · English:** [Best Tools to Archive Webpages and Websites in 2026](https://www.oscooshop.com/blogs/blogs/tools-to-archive-webpages-and-websites) — OSCOO; comparison with a dedicated ArchiveBox section on multi-format capture, organization and retrieval.
 - **2025-09-24 (last updated) · English:** [Archiving Facebook, Instagram & LinkedIn](https://www.dpconline.org/blog/archiving-facebook-instagram-linkedin) — Digital Preservation Coalition; experiments importing social-media exports and preserving linked content.
+- **2025-09-11 · English:** [Video: Archive the Internet Yourself! 🗂️ Self Host ArchiveBox & Save Any Website Forever](https://www.youtube.com/watch?v=6tW26AK5bjs) — Daniel D. at SoftsWeb compares the disk space used by two homepages and demonstrates [importing a list of URLs at 7:01](https://www.youtube.com/watch?v=6tW26AK5bjs&t=421s).
 - **2025-05-28 · English:** [How to set up your own article archiving service – and why I did (RIP, Pocket)](https://www.zdnet.com/article/how-to-set-up-your-own-article-archiving-service-and-why-i-did-rip-pocket/) — David Gewirtz / ZDNET; hands-on Docker/Portainer setup, browser-extension capture and inspecting the saved files.
 - **2025-04-07 · English:** [Cookies for Capture: Using ArchiveBox’s –cookie Option for Authenticated Web Content in OSINT](https://www.argeliuslabs.com/cookies-for-capture-using-archiveboxs-cookie-option-for-authenticated-web-content-in-osint/) — Argelius Labs; cookie export and authenticated-capture workflows. See current [authentication documentation](https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#import-browser-cookies-into-a-persona) for supported configuration.
 - **2025-02-08 · English:** [Archiving websites with ArchiveBox and wget](https://www.claudinec.net/posts/2025-02-08-web-archiving/) — Claudine Chionh; personal preservation workflow using ArchiveBox and wget.
@@ -453,11 +457,14 @@ For other languages, see [Articles in Other Languages](#articles-in-other-langua
 
 ### ArchiveBox Discussions in News & Social Media
 
-- **2024-02-14 · English:** [Web archiving with ArchiveBox](https://sanctum.geek.nz/presentations/web-archiving-with-archivebox.pdf) — Tom Ryder's 30-slide PLUG presentation and demonstration of ArchiveBox for personal daily archiving.
-
 <img src="https://cdn.dribbble.com/users/896843/screenshots/2560608/news_media_icons-07.png" width="380px" align="right" style="float: right; margin: 5px"/>
 
-- **2026-09-22:** [ArchiveBox v0.9 released with new native apps and 50 new plugins](https://news.ycombinator.com/item?id=49808008) — Hacker News discussion of the [official release announcement](https://docs.sweeting.me/s/archivebox-v0.9-announcement).
+- **2026-12-26:** [Deploy ArchiveBox with bare-metal install and run as non-root user?](https://github.com/ArchiveBox/ArchiveBox/discussions/2079) — YunoHost and ArchiveBox maintainers trace why a systemd service requested extra permissions during startup.
+- **2026-10-11:** [Is there any way to import the contents of another Archivebox install?](https://github.com/ArchiveBox/ArchiveBox/discussions/1915) — A user with a damaged SQLite database asks how to recover saved files. The discussion covers importing Snapshots into a fresh collection and rebuilding search.
+- **2026-09-22:** [ArchiveBox v0.9 released with new native apps and 50 new plugins](https://news.ycombinator.com/item?id=49808008) — In the Hacker News discussion of the [release announcement](https://docs.sweeting.me/s/archivebox-v0.9-announcement), a user reports broken links after upgrading from 0.7, then confirms the fix and reviews the more compact layout.
+- **2026-01-21:** [Is ArchiveBox still in active development? Should I consider an alternative?](https://www.reddit.com/r/selfhosted/comments/1qj769u/is_archivebox_still_in_active_development_should/) — Nick Sweeting answers questions on r/selfhosted about the 0.9 release and moving a 4 TB collection from Linux to macOS.
+- **2025-07-09:** [FINALLY: Recursive archiving of domains, with ArchiveBox 0.8.0+](https://www.reddit.com/r/selfhosted/comments/1lvy294/finally_recursive_archiving_of_domains_with/) — On r/selfhosted, eggys82 shares [two crawlers](https://github.com/egg82/archivers) that discover URLs across a domain and submit them to the ArchiveBox REST API.
+- **2024-02-14 · English:** [Web archiving with ArchiveBox](https://sanctum.geek.nz/presentations/web-archiving-with-archivebox.pdf) — Tom Ryder's 30-slide PLUG presentation and demonstration of ArchiveBox for personal daily archiving.
 
 - **Aggregators:**  
   **[ProductHunt](https://www.producthunt.com/posts/archivebox)**, **[AlternativeTo](https://alternativeto.net/software/archivebox/)**, **[SaaSHub](https://www.saashub.com/archivebox)**, [Logiciels](https://www.logiciels.pro/logiciel-saas/archivebox/), [SteemHunt](https://steemhunt.com/@adnan556644/archivebox-the-open-source-self-hosted-internet-archiving-solution), [Recurse Center: The Joy of Computing](https://joy.recurse.com/posts/224-archivebox), [GitHub Changelog](https://changelog.com/news/archivebox-opensource-selfhosted-web-archive-6D0d), [Dev.To Ultra List](https://dev.to/teamxenox/-ultra-list-one-list-to-rule-them-all-march-19-4p4f), [O'Reilly 4 Short Links](https://www.oreilly.com/ideas/four-short-links-15-april-2019), [JaxEnter](https://jaxenter.com/github-trending-march-2019-157470.html)
@@ -484,6 +491,7 @@ Original articles, guides, videos and discussions grouped by language. Dated ent
 - **2026-09-29 · Chinese:** [ArchiveBox：把网页存进自己硬盘的自托管存档工具](https://zendot.org/posts/archivebox-archivebox) — Zendot; overview of formats, deployment, and uses for a personal archive. English edition is the same work.
 - **2026-08-13 · Traditional Chinese / Cantonese:** [ArchiveBox：自架網頁存檔系統，永遠捕捉瀏覽記錄與書籤](https://www.techritual.com/2026/08/13/529168/) — Techritual; Hong Kong overview. Original Chinese edition; multilingual editions are the same work.
 - **2025-08-11 · Chinese:** [本地部署开源网页存档工具 ArchiveBox 并实现外部访问](https://help.luyouxia.com/archivebox.html) — Illustrated Ubuntu Docker deployment and administrator setup followed by remote-access configuration using 路由侠.
+- **2025-05-09 · Chinese:** [用NAS保留你互联网的记忆—ArchiveBox网址存档器](https://panda995.xyz/archives/348/) — 熊猫不是猫 installs ArchiveBox on a NAS and shows how to select formats and track progress while saving their own blog.
 - **2024-11-09 · Chinese:** [搭建自己的互联网档案馆：Archivebox](https://post.smzdm.com/p/admo7o5k/) — Illustrated DXP4800Plus NAS deployment with Docker Compose initialization and firsthand capture results for images, video and account-protected pages.
 - **2024-01-16 · Chinese:** [搭一个网站存档库 ArchiveBox](https://blog.vcvit.me/2024/01/16/archive-box/) — Short dedicated Unraid/NAS installation walkthrough with administrator commands and Chrome Exporter setup.
 - **2024-01-01 · Chinese:** [web.archive.org 自建开源替代品 ArchiveBox 试用](https://blog.lzc256.com/posts/archivebox-experience/) — Firsthand review of archive fidelity and disk usage, plus a concrete nginx subdirectory deployment configuration.
@@ -498,12 +506,14 @@ Original articles, guides, videos and discussions grouped by language. Dated ent
 
 ### French
 
+- **2025-06-01 · French:** [Video: Archive des favoris avec archivebox](https://www.youtube.com/watch?v=sVL9H2xS46k) — Yves Rougy installs ArchiveBox live, tests how cookie banners affect saved pages and compares the results with Linkwarden.
 - **2024-01-25 · French:** [Installer ArchiveBox avec Docker](https://belginux.com/installer-archivebox-avec-docker/) — belginux; illustrated Docker setup and first captures.
 - [Korben.info](https://korben.info/archivebox-un-clone-darchive-org-et-de-la-wayback-machine-a-auto-heberger.html)
 - [La Ferme Du Web](https://www.lafermeduweb.net/veille/archivebox-archivez-des-copies-de-sites-en-local-avec-tous-les-medias-lies)
 
 ### German
 
+- **2026-06-29 · German:** [Video: Einfaches Archivieren von Websites mit ArchiveBox!](https://www.youtube.com/watch?v=OriDQ4bb5dM) — Easy Tec demonstrates installing the Docker container on Unraid and opening the ArchiveBox web interface.
 - **2024-11-30 · German:** [Video: Dein eigenes Internetarchiv mit ArchiveBox](https://gnulinux.ch/dein-eigenes-internetarchiv-mit-archivebox) — GNU/Linux.ch; video and written guide to setup and URL/RSS archiving.
 - **2024-11-30 · German:** [ArchiveBox – digitale Langzeitarchivierung mit Docker und Traefik installieren](https://goneuland.de/archivebox-digitale-langzeitarchivierung-mit-docker-und-traefik-installieren/) — goNeuland; Docker Compose and Traefik deployment.
 - **2024-01-27 · German:** [ArchiveBox archiviert das Internet: Super Idee, leider sagen die Cookie-Banner nein...](https://u-labs.de/forum/internet-technik-136/archivebox-archiviert-das-internet-super-idee-leider-sagen-cookie-banner-nein-41320) — Substantial firsthand investigation of cookie-banner capture failures on five German news sites, Chromium extension timing, screenshot commands and Readability/workaround tradeoffs.
@@ -522,6 +532,7 @@ Original articles, guides, videos and discussions grouped by language. Dated ent
 
 - **2026-08-05 · Japanese:** [AIツールの調査結果をあとから証明できるか？CodexとOSSでつくるリサーチ証拠基盤](https://note.com/gtminami/n/n11b7ec48a970) — Proposed research-evidence architecture using ArchiveBox captures, snapshot metadata, asynchronous jobs and consistent backups.
 - **2026-07-07 · Japanese:** [ArchiveBox のバックアップ](https://note.com/hitoshiarakawa/n/n398ac71f04a5) — Hitoshi Arakawa; personal backup and synchronization workflow.
+- **2026-06-20 · Japanese:** [ArchiveBox にコマンドで URL 追加](https://note.com/hitoshiarakawa/n/ne15e7c0c59e8) — After some URLs stayed pending in the web interface, Hitoshi Arakawa wrote a shell script to add a batch of URLs from a text file with Docker Compose.
 - **2026-06-19 · Japanese:** [ArchiveBox を docker-compose でインストールする](https://note.com/hitoshiarakawa/n/ncb30c5a20b0d) — Hitoshi Arakawa; Docker Compose deployment on Proxmox/Ubuntu.
 - **2025-12-13 · Japanese:** [ConoHa で容量無制限のマイ魚拓サービスを作成する](https://qiita.com/CloudRemix/items/0620706e33844d07a139) — Detailed illustrated VPS and S3 object-storage deployment for a personal ArchiveBox service, including API credentials, bucket configuration and storage mounting.
 - **2024-01-14 · Japanese:** [ArchiveBoxをNginxリバースプロキシでhttpsにする](https://qiita.com/katori_m/items/1061e5b4a5798d809831) — Qiita; HTTPS setup with an Nginx reverse proxy.
@@ -540,6 +551,7 @@ Original articles, guides, videos and discussions grouped by language. Dated ent
 
 ### Russian
 
+- **2026-10-09 · Russian:** [Как поднять собственный Wayback Machine с помощью ArchiveBox](https://blog.themarfa.name/kak-podniat-sobstvennyi-wayback-machine-s-pomoshchiu-archivebox/) — Konstantin Dokuchaev shows the first-run settings, Crawl options and saved pages in screenshots. Also available in [English](https://en.blog.themarfa.name/how-to-setup-your-own-wayback-machine-with-archivebox/).
 - **2026-09-16 · Russian:** [10 полезных open-source проектов, которые стоит попробовать в 2026 году](https://slsrnko.ru/blog/10-poleznyh-open-source-proektov-kotorye-stoit-poprobovat-v-2026-godu/) — slsrnko.ru; includes ArchiveBox as a personal archive and knowledge-base component.
 - **2025-01-10 · Russian:** [Как поднять на виртуальном сервере собственную интернет-машину времени с помощью ArchiveBox](https://habr.com/ru/companies/thehosting/articles/872836/) — THE.Hosting; VPS setup and CLI/UI tutorial.
 - **2024-02-03 · Russian:** [Как архивировать Веб](https://causa-arcana.com/ru/blog/2024/02/03/web-archiving.html) — Firsthand web-preservation comparison with a substantial ArchiveBox evaluation: Docker deployment, static exports, measured archive size and limitations.
@@ -548,6 +560,7 @@ Original articles, guides, videos and discussions grouped by language. Dated ent
 
 ### Spanish
 
+- **2027-01-01 · Spanish:** [Montar ArchiveBox en Docker y archivar páginas web en casa](https://cristianpalau.com/archivebox-docker/) — Cristian Palau measures how plugin choices affect storage for Wikipedia, YouTube and GitHub captures and compares the visibility of pages added through the web interface and CLI.
 - **2026-09-09:** [Setting up a private ArchiveBox](https://x.com/edgaramist59014/status/2097593098045976921) — Spanish community post asking which websites to preserve locally.
 - "ArchiveBox, una solución para crear nuestro propio Archive.org en miniatura y personalizado" https://www.genbeta.com/herramientas/archivebox-solucion-para-crear-nuestro-propio-archive-org-miniatura-personalizado
 
