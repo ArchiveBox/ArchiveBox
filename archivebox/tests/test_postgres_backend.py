@@ -359,6 +359,17 @@ def test_postgres_schema_matches_models(pg_server, tmp_path):
     assert isinstance(result.stdout, str)
     assert result.returncode == 0, f"Init failed: {result.stderr}"
 
+    # A valid partial index covers the deferred FK lookup even on clusters
+    # too small for the planner to prefer it over a sequential scan.
+    assert pg_query(
+        pg_server,
+        dbname,
+        """
+        SELECT indisvalid, pg_get_indexdef(indexrelid, 1, true), pg_get_expr(indpred, indrelid)
+        FROM pg_index WHERE indrelid = 'machine_process'::regclass AND indexrelid = to_regclass('mach_proc_config_set_idx')
+        """,
+    ) == [(True, "config_set_id", "(config_set_id IS NOT NULL)")]
+
     parity_script = (
         "from django.apps import apps\n"
         "from django.db import connection\n"

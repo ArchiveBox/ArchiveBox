@@ -506,6 +506,9 @@ class Process(machine_models.Process, ModelWithDeleteAfter):
             models.Index(fields=["process_type", "worker_type", "pwd", "started_at"]),
             models.Index(fields=["machine", "process_type", "-modified_at"], name="mach_proc_recent_idx"),
             models.Index(fields=["machine", "status", "process_type"], name="mach_proc_running_idx"),
+            # Deleting a ConfigSet checks every possible consumer, even if
+            # ArchiveBox already removed its hooks. NULL cannot reference it.
+            models.Index(fields=["config_set"], condition=Q(config_set__isnull=False), name="mach_proc_config_set_idx"),
         ]
         constraints = [
             # Scope takeover to one machine and data directory so other nodes
