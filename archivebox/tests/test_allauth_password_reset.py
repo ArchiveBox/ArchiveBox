@@ -387,10 +387,16 @@ def test_private_email_invitation(live_server, browser_runtime, admin_user, sett
             elif folder and scenario != "revoke":
                 page.set_viewport_size({"width": 1280, "height": 900})
                 page.goto("/admin/core/snapshot/")
+                # The sidebar renders before the streamed Library results.
+                # Wait for the capture being shared before targeting its folder.
+                expect(page.locator(f'tr[data-snapshot-id="{snapshot.pk}"]')).to_be_visible()
                 sidebar = page.locator("#folder-sidebar")
                 sidebar.get_by_role("link", name=folder.name, exact=True).hover()
-                sidebar.get_by_role("button", name=f"Actions for {folder.name}", exact=True).click()
-                sidebar.get_by_role("menuitem", name="Share", exact=True).click()
+                actions = sidebar.get_by_role("button", name=f"Actions for {folder.name}", exact=True)
+                actions.click()
+                expect(actions).to_have_attribute("aria-expanded", "true")
+                menu = sidebar.get_by_role("menu", name=folder.name, exact=True)
+                menu.get_by_role("menuitem", name="Share", exact=True).click()
             else:
                 page.goto(f"/admin/core/{record._meta.model_name}/")
                 row = page.locator("tbody tr").filter(has_text=folder.name if folder else snapshot.title)
