@@ -85,7 +85,7 @@ TAG_SNAPSHOT_ACTIONS = frozenset(
 
 class TagAdmin(BaseModelAdmin):
     form = TagAdminForm
-    change_list_template = "admin/core/tag/native_change_list.html"
+    change_list_template = "admin/core/tag/change_list.html"
     change_form_template = "admin/core/tag/change_form.html"
     list_display = ("name", "num_snapshots", "created_at", "created_by")
     list_filter = ("created_at", "created_by")

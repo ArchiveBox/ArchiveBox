@@ -55,80 +55,35 @@ function setTimeOffset() {
     window.setCookie('GMT_OFFSET', window.GMT_OFFSET, 365)
 }
 
-// Controls are server-rendered; initialization only attaches their behavior.
-function fix_actions(container) {
-    if (!container.querySelector('.action-buttons') || container.dataset.actionsReady) return
-    container.dataset.actionsReady = '1'
-
-    function submitAction(action, control) {
-        const num_selected = (
-            document.querySelector('.action-selected-count')?.textContent.split('/')[0].trim()
-            || document.querySelector('.action-counter')?.textContent.split(' ')[0]
-            || '0'
-        )
-        let message
-        if (action === 'overwrite_snapshots') {
-            const scope = control.closest('[data-tagged-snapshot-actions]')
-                ? 'snapshots matching the selected tags' : num_selected + ' Snapshots'
-            message = 'Are you sure you want to re-archive (overwrite) ' + scope + '?\n\n' +
-                'This will delete all previously saved files from these Snapshots and re-archive them from scratch.\n\n'
-        } else if (action === 'delete_snapshots') {
-            message = 'Are you sure you want to permanently delete ' + num_selected + ' Snapshots?\n\n' +
-                'They will be removed from your index, and all their Snapshot content on disk will be permanently deleted.'
-        }
-        if (message && !window.confirm(message)) {
-            if (control.tagName === 'SELECT') control.value = ''
-            return
-        }
-        window.djangoAdminChangeList.submitAction(container, action)
-        document.querySelector('#logo').outerHTML = '<div class="loader"></div>'
+function submitAdminAction(container, action, control) {
+    const num_selected = (
+        document.querySelector('.action-selected-count')?.textContent.split('/')[0].trim()
+        || document.querySelector('.action-counter')?.textContent.split(' ')[0]
+        || '0'
+    )
+    let message
+    if (action === 'overwrite_snapshots') {
+        const scope = control.closest('[data-tagged-snapshot-actions]')
+            ? 'snapshots matching the selected tags' : num_selected + ' Snapshots'
+        message = 'Are you sure you want to re-archive (overwrite) ' + scope + '?\n\n' +
+            'This will delete all previously saved files from these Snapshots and re-archive them from scratch.\n\n'
+    } else if (action === 'delete_snapshots') {
+        message = 'Are you sure you want to permanently delete ' + num_selected + ' Snapshots?\n\n' +
+            'They will be removed from your index, and all their Snapshot content on disk will be permanently deleted.'
     }
-
-    container.querySelector('.action-tags-toggle')?.addEventListener('click', function() {
-        const expanded = this.getAttribute('aria-expanded') !== 'true'
-        this.setAttribute('aria-expanded', String(expanded))
-        if (expanded) container.querySelector('.actions-tags-with-buttons input:not([type="hidden"])')?.focus()
-    })
-    window.djangoAdminChangeList.bindActionButtons(container, submitAction)
-    if (window.jQuery && window.jQuery.fn.select2) {
-        window.jQuery('select[multiple]').select2();
+    if (message && !window.confirm(message)) {
+        if (control.tagName === 'SELECT') control.value = ''
+        return
     }
-    window.djangoAdminChangeList.updateActionControlVisibility()
+    window.djangoAdminChangeList.submitAction(container, action)
+    document.querySelector('#logo').outerHTML = '<div class="loader"></div>'
 }
-function setupSearchModeSelect() {
-    const storageKey = 'archivebox-admin-search-mode'
-    const params = new URLSearchParams(window.location.search)
-    document.querySelectorAll('.search-mode-select').forEach(function(select) {
-        if (select.dataset.searchModeReady) return
-        select.dataset.searchModeReady = '1'
-        const values = Array.from(select.options).map(option => option.value)
-        const stored = localStorage.getItem(storageKey)
-        if (!params.has('search_mode') && values.includes(stored)) {
-            select.value = stored
-            if ((params.get('q') || '').trim()) {
-                params.set('search_mode', stored)
-                params.delete('p')
-                window.location.replace(window.location.pathname + '?' + params.toString() + window.location.hash)
-                return
-            }
-        }
-        select.addEventListener('change', function() {
-            localStorage.setItem(storageKey, select.value)
-            const search = select.closest('#changelist-search')
-            if (search && search.dataset.embeddedSearch === '1') {
-                window.djangoAdminChangeList.submitEmbeddedChangelistSearch(search)
-                return
-            }
-            if (search && search.tagName === 'FORM' && document.activeElement === select) {
-                search.requestSubmit()
-            }
-        })
-    })
-}
+
 function setupChangelistFormHandlers() {
     const form = document.querySelector('#changelist-form')
     if (form && !form.dataset.archiveboxActionsReady) {
         form.dataset.archiveboxActionsReady = '1'
+        if ($?.fn.select2) $(form).find('select[multiple]').select2()
         form.addEventListener('change', function(event) {
             const input = event.target
             // Split tracks and papers share a single Django action input.
@@ -178,16 +133,9 @@ function selectSnapshotIfHotlinked() {
 window.archiveboxInitAdminChangelist = function() {
     if (window.archiveboxInitLibraryRows) window.archiveboxInitLibraryRows()
     window.archiveboxCloseFilesIconPile?.()
-    document.querySelectorAll('div.actions').forEach(fix_actions)
+    window.djangoAdminChangeList.initialize(submitAdminAction)
     if ($) fixInlineAddRow()
-    window.djangoAdminChangeList.updateActionControlVisibility()
-    window.djangoAdminChangeList.setupActionSummary()
-    // The native popover tracks open, Escape and outside clicks. A hardcoded
-    // aria-expanded from the shared template would override that state.
-    document.querySelectorAll('.action-count-toggle[popovertarget]').forEach(button => button.removeAttribute('aria-expanded'))
     window.archiveboxInitLibraryMenus?.(document)
-    setupSearchModeSelect()
-    window.djangoAdminChangeList.setupEmbeddedChangelistSearch()
     setupChangelistFormHandlers()
     selectSnapshotIfHotlinked()
 }

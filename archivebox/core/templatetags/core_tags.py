@@ -57,6 +57,12 @@ register = template.Library()
 register.filter(can_manage_sharing)
 
 
+@register.simple_block_tag
+def page_title(content: str) -> str:
+    """Reuse the title block in the navigation when a view supplies no title in its context."""
+    return content
+
+
 def ui_color_scheme(context):
     """Use the same preference in the application and generated viewer documents."""
     from archivebox.config.common import get_request_config

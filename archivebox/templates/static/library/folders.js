@@ -563,13 +563,6 @@ document.addEventListener('DOMContentLoaded', () => {
       } finally {tagName.disabled = false; addTag.disabled = false;}
     });
   }
-  const mobileViewport = sidebarLayout.viewport;
-  let sidebarDwellTimer = null;
-  function clearSidebarDwell() {
-    clearTimeout(sidebarDwellTimer);
-    sidebarDwellTimer = null;
-  }
-  mobileViewport.addEventListener('change', clearSidebarDwell);
   const params = new URLSearchParams(location.search);
   const domain = params.get('domain_label');
   if (sidebar.dataset.mode === 'domains' && domain && params.has('domain')) {
@@ -607,34 +600,10 @@ document.addEventListener('DOMContentLoaded', () => {
   function clearDrag() {
     dragging = false;
     folderDrag.clear();
-    clearSidebarDwell();
     document.body.classList.remove('dragging-snapshots');
     document.querySelectorAll('.snapshot-dragging,.drop-active,.drop-before,.drop-after').forEach(node => node.classList.remove('snapshot-dragging','drop-active','drop-before','drop-after'));
     badge?.remove();
   }
-  // Reveal the desktop sidebar without focusing a control or changing the drop.
-  function updateSidebarDwell(event) {
-    if (!dragging || !event.dataTransfer?.types.includes('application/x-archivebox-snapshots') ||
-        !sidebarLayout.desktopHidden || mobileViewport.matches || event.clientX < 0 || event.clientX > 18) {
-      clearSidebarDwell();
-      return;
-    }
-    if (sidebarDwellTimer !== null) return;
-    sidebarDwellTimer = setTimeout(() => {
-      sidebarDwellTimer = null;
-      if (!dragging || !sidebarLayout.desktopHidden || mobileViewport.matches) return;
-      sidebarLayout.showDesktopSidebar();
-    }, 1000);
-  }
-  document.addEventListener('dragenter', updateSidebarDwell);
-  document.addEventListener('dragover', updateSidebarDwell);
-  document.addEventListener('dragleave', event => {
-    if (!event.relatedTarget) clearSidebarDwell();
-  });
-  document.addEventListener('drop', clearSidebarDwell, true);
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') clearSidebarDwell();
-  });
   function initializeSnapshotDragging(root = form) {
     root?.querySelectorAll('input.action-select').forEach(checkbox => {
       const row = checkbox.closest('tr,.card');

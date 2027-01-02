@@ -297,6 +297,7 @@ def test_folder_and_importer_ui_downloads(live_server, admin_user, browser_runti
         rows = list(csv.DictReader(path.open()))
         assert rows[0]["folder_id"] == str(folder.pk) and rows[0]["name"] == "UI feed"
         assert require(page.goto(f"{origin}/admin/core/folder/")).status == 200
+        page.get_by_role("button", name="Add or export folders").click()
         with page.expect_download() as download:
             page.get_by_role("link", name="JSONL", exact=True).click()
         path = tmp_path / "folders.jsonl"

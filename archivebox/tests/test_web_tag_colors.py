@@ -56,6 +56,7 @@ def test_same_color_for_web_tag_badges(browser_runtime, live_server, admin_user,
             # requiring Enter or a separate tag creation request first.
             for action, count in (("remove_tags", 0), ("add_tags", 1)):
                 page.locator("input.action-select").check()
+                page.get_by_role("button", name="Edit tags", exact=True).click()
                 toolbar = page.locator(".actions-top .actions-tags")
                 toolbar.locator(".tag-inline-input").fill(name)
                 toolbar.locator(f'button[name="{action}"]').click()

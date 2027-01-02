@@ -374,6 +374,12 @@ def _build_script(body: str) -> str:
         admin.save()
         return admin
 
+    def thumbnail_links(document):
+        # Accessibility attributes can appear between class and href.
+        from lxml.html import fromstring
+
+        return fromstring(document).xpath('//a[@class="thumbnail-click-overlay"]/@href')
+
     def get_snapshot():
         snapshot = Snapshot.objects.order_by("-created_at").first()
         assert snapshot is not None, "Expected real_archive_with_example to seed a snapshot"
@@ -1051,7 +1057,7 @@ class TestUrlRouting:
             snapshot.write_html_details()
             static_html = Path(snapshot.output_dir, "index.html").read_text(encoding="utf-8")
             assert 'data-plugin-name="responses"' in static_html
-            assert 'class="thumbnail-click-overlay" href="./responses/' in static_html
+            assert any(url.startswith("./responses/") for url in thumbnail_links(static_html))
             snapshot_host = get_snapshot_host(str(snapshot.id))
 
             def cache_tokens(response):
@@ -2136,7 +2142,7 @@ class TestUrlRouting:
             assert "pointer-events: auto;" in static_html
             # Static exports keep the preview overlay so card clicks select a
             # local file in the main iframe instead of the inert card iframe.
-            assert 'class="thumbnail-click-overlay" href="./' in static_html, {
+            assert any(url.startswith("./") for url in thumbnail_links(static_html)), {
                 "snapshot_id": snapshot_id,
                 "results": [
                     {
@@ -2148,8 +2154,8 @@ class TestUrlRouting:
                     }
                     for row in ArchiveResult.objects.filter(snapshot=snapshot).order_by("start_ts")
                 ],
-                "static_overlays": re.findall(r'class="thumbnail-click-overlay" href="([^"]*)"', static_html)[:12],
-                "live_overlays": re.findall(r'class="thumbnail-click-overlay" href="([^"]*)"', live_html)[:12],
+                "static_overlays": thumbnail_links(static_html)[:12],
+                "live_overlays": thumbnail_links(live_html)[:12],
                 "index_mtime": Path(snapshot.output_dir, "index.html").stat().st_mtime,
             }
             assert "window.location.hash = getPreviewTypeFromPath(link)" not in static_html

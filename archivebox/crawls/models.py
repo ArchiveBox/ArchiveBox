@@ -1011,18 +1011,18 @@ class Crawl(ModelWithDeleteAfter, ModelWithOutputDir, ModelWithConfig, ModelWith
             if stripped.startswith("#"):
                 yield (raw_line.rstrip(), "")
                 continue
-            try:
-                entry = json.loads(stripped)
-                # Crawl.urls accepts plain lines and JSONL URL records. Other
-                # valid JSON values, e.g. a quoted string from hostile input,
-                # are not records and must stay inert text instead of raising
-                # during later Snapshot.save() bookkeeping.
-                if isinstance(entry, dict):
-                    yield (raw_line.rstrip(), str(entry.get("url", "") or "").strip())
+            # Only objects can supply a URL. Avoid suspending the generator
+            # inside an exception handler for every plain URL, which can keep
+            # the whole crawl alive while resolving a snapshot's output path.
+            if stripped.startswith("{"):
+                try:
+                    entry = json.loads(stripped)
+                except json.JSONDecodeError:
+                    pass
                 else:
-                    yield (raw_line.rstrip(), stripped)
-            except json.JSONDecodeError:
-                yield (raw_line.rstrip(), stripped)
+                    yield (raw_line.rstrip(), str(entry.get("url", "") or "").strip())
+                    continue
+            yield (raw_line.rstrip(), stripped)
 
     def count_urls_for_limit(self, *, limit: int | None = None) -> int:
         """

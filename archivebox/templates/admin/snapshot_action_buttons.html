@@ -20,7 +20,7 @@
     <svg class="admin-action-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z" fill="currentColor"/></svg>{{ label }}
   </button>
 {% elif value == 'seal_selected_crawls' %}
-  {% with icon_template="django_admin_change_form/action_icon.html" icon="check" %}{{ block.super }}{% endwith %}
+  {% with icon_template="django_admin_change_form/action_icon.html" icon="stop" %}{{ block.super }}{% endwith %}
 {% elif tagged_list and value == 'delete_selected' %}
   {% with icon_template="django_admin_change_form/action_icon.html" icon="delete_tag" button_label=label %}{{ block.super }}{% endwith %}
 {% elif value != 'add_tags' and value != 'remove_tags' %}

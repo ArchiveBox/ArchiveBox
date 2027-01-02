@@ -105,13 +105,22 @@ class CustomUserAdmin(UserAdmin):
         from archivebox.auth.views import InvitationView
 
         links = []
+        # Keep disabling passwords a separate, audited decision in Django's
+        # password form. Selecting a group must never lock anyone out.
+        password_users = []
         for user in queryset:
             if InvitationView.eligible(user):
                 uid = urlsafe_base64_encode(str(user.pk).encode())
                 token = InvitationView.token_generator.make_token(user)
                 url = request.build_absolute_uri(reverse("invitation", args=[uid, token]))
                 links.append((user, url))
-        return TemplateResponse(request, "registration/invitation.html", {"links": links, "inviting": True})
+            elif InvitationView.can_invite(user):
+                password_users.append(user)
+        return TemplateResponse(
+            request,
+            "registration/invitation.html",
+            {"links": links, "password_users": password_users, "inviting": True},
+        )
 
     delete_confirmation_template = "admin/auth/user/queue_deletion_confirmation.html"
     delete_selected_confirmation_template = "admin/auth/user/queue_bulk_deletion_confirmation.html"
@@ -212,6 +221,10 @@ class CustomUserAdmin(UserAdmin):
         return [fields[0], snapshot_exports, *fields[1:]]
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        from archivebox.auth.views import InvitationView
+
+        if obj and self.has_change_permission(request, obj) and InvitationView.eligible(obj):
+            context["can_create_invitation"] = True
         if obj and can_view_snapshots(request):
             context["snapshot_export_urls"] = build_snapshot_export_urls({"crawl__created_by__id__exact": obj.pk})
         return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)

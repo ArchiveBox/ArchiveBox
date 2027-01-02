@@ -150,7 +150,7 @@
     .storage .fields input, .storage .cache input, .storage select {font-size: 16px}
 }
 </style>{% endblock %}
-{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; Storage setup</div>{% endblock %}
+{% block nav-breadcrumbs %}{% include "django_abx_search/change_list/breadcrumbs.html" with title="Storage setup" %}{% endblock %}
 {% block content %}
 {% partialdef rclone_guides %}
   {# GitHub prefixes custom anchors with user-content-, so also target the visible heading. #}
@@ -162,7 +162,6 @@
   {% endfor %}
 {% endpartialdef %}
 <main class="storage">
-  {% if not setup_editor %}<h1>Storage setup</h1>{% endif %}
   {% if provider %}
   <form method="post" autocomplete="off">{% csrf_token %}
   {% else %}

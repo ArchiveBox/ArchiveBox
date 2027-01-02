@@ -25,21 +25,40 @@ def test_user_admin_mobile_actions_share_search_row(live_server, browser_runtime
         page.locator("#id_username").fill(admin_user.username)
         page.locator("#id_password").fill("testpassword")
         page.get_by_role("button", name="Log in", exact=True).click()
+        add = page.get_by_role("link", name="Add user", exact=True)
+        delete = page.locator("[name=delete_selected]")
+        expect(add).to_be_visible()
+        expect(delete).to_be_hidden()
         page.locator(".action-select").first.check()
-        expect(page.get_by_role("link", name="Add user", exact=True)).to_be_visible()
+        expect(add).to_be_hidden()
+        expect(delete).to_be_visible()
         expect(page.get_by_role("button", name="Create invitation links")).to_be_visible()
         boxes = page.locator("#changelist").evaluate(
-            """list => ['.action-count-toggle', '.search-input-wrap', '.addlink', '[name=delete_selected]', '[name=invite]']
+            """list => ['.action-count-toggle', '.django-query-control', '[name=delete_selected]', '[name=invite]']
                 .map(selector => list.querySelector(selector).getBoundingClientRect().toJSON())""",
         )
-        assert boxes[1]["width"] >= 80
-        assert all(box["height"] == 44 and box["width"] >= 44 for box in boxes)
-        assert all(abs(box["top"] - boxes[0]["top"]) < 1 for box in boxes)
-        assert all(left["right"] <= right["left"] for left, right in zip(boxes, boxes[1:], strict=False))
-        assert boxes[-1]["right"] <= 320
+        assert boxes[1]["width"] >= 120
+        assert boxes[0]["left"] == 6 and boxes[-1]["right"] == 314
+        assert all(box["top"] == boxes[0]["top"] and box["height"] == 28 for box in boxes)
+        assert all(left["right"] < right["left"] for left, right in zip(boxes, boxes[1:], strict=False))
+        assert boxes[2]["width"] == boxes[3]["width"] == 28
+        heading = page.get_by_role("heading", name="Users", exact=True)
+        assert require(page.locator(".breadcrumbs").bounding_box())["height"] == 24
+        assert require(page.locator("#toolbar").bounding_box())["height"] == 36
+        title = require(heading.bounding_box())
+        assert title["x"] + title["width"] / 2 == pytest.approx(160, abs=1)
+        home = require(page.locator(".breadcrumbs a").bounding_box())
+        logo = require(page.locator("#logo").bounding_box())
+        center = logo["x"] + logo["width"] / 2
+        assert home["x"] + 4 == center
+        for selector in (".action-count-icon", "#action-toggle", ".action-select"):
+            box = require(page.locator(selector).first.bounding_box())
+            assert box["x"] + box["width"] / 2 == pytest.approx(center, abs=0.5)
         page.get_by_role("button", name="Selection and filters").click()
         page.get_by_role("menuitem", name="Deselect all").click()
         expect(page.locator(".action-select").first).not_to_be_checked()
+        expect(add).to_be_visible()
+        expect(delete).to_be_hidden()
         browser.close()
 
 
@@ -67,16 +86,18 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
             buttons = actions.locator(".action-buttons .button:visible")
             tag_toggle = actions.get_by_role("button", name="Edit tags", exact=True, include_hidden=True)
             tag_editor = actions.locator(".actions-tags-with-buttons")
-            if width <= 390:
-                expect(tag_toggle).to_be_visible()
-                expect(tag_editor).to_be_hidden()
-                tag_toggle.click()
-                expect(tag_editor).to_be_visible()
-                tag_toggle.click()
-                expect(tag_editor).to_be_hidden()
-            else:
-                expect(tag_toggle).to_be_hidden()
-                expect(tag_editor).to_be_visible()
+            expect(tag_toggle).to_be_visible()
+            expect(tag_editor).to_be_hidden()
+            toolbar = require(page.locator("#toolbar").bounding_box())
+            group = require(actions.locator(".action-buttons").bounding_box())
+            assert group["y"] == toolbar["y"] + (36 if width <= 390 else 0)
+            before = require(page.locator(".results").bounding_box())["y"]
+            tag_toggle.click()
+            expect(tag_editor).to_be_visible()
+            expect(tag_editor.locator(".tag-inline-input")).to_be_focused()
+            assert require(page.locator(".results").bounding_box())["y"] == before
+            tag_toggle.click()
+            expect(tag_editor).to_be_hidden()
             expect(actions.get_by_role("combobox", name="Re-Archive", exact=True)).to_be_visible()
             expect(actions.get_by_role("button", name="Permissions", exact=True)).to_be_visible()
             assert page.locator(".actions-folder").count() == 0
@@ -142,14 +163,40 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
         for width in (1280, 390):
             page.set_viewport_size({"width": width, "height": 900})
             buttons = page.locator(".actions-top .action-buttons .button")
+            toggle = page.locator(".actions-top .action-menu-toggle")
+            trigger = None
+            if width == 390:
+                expect(toggle).to_be_visible()
+                expect(buttons.first).to_be_hidden()
+                search_box = require(page.locator(".django-query-control").bounding_box())
+                trigger = require(toggle.bounding_box())
+                assert trigger["height"] == search_box["height"] == 28
+                assert trigger["y"] == search_box["y"]
+                assert search_box["x"] + search_box["width"] < trigger["x"]
+                toggle.click()
+            else:
+                expect(toggle).to_be_hidden()
             expect(buttons.first).to_be_visible()
+            assert [label.strip().rstrip(" ▾") for label in buttons.all_inner_texts()] == [
+                "Start",
+                "Pause",
+                "Stop",
+                "Delete",
+                "Permissions",
+            ]
             for control in buttons.all():
-                box = control.bounding_box()
-                assert box is not None
+                box = require(control.bounding_box())
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
                 if width == 390:
-                    assert box["height"] >= 44
+                    assert trigger is not None
+                    assert box["height"] == 44
+                    assert box["y"] >= trigger["y"] + trigger["height"]
             page.screenshot(path=str(output / f"crawl-actions-{width}.png"))
+            if width == 390:
+                buttons.last.click()
+                expect(buttons.first).to_be_hidden()
+                expect(page.get_by_role("menuitemradio", name="Private")).to_be_visible()
+                page.keyboard.press("Escape")
         page.goto(base + "/add/")
         page.locator(".crawl-options > summary").filter(has_text="Crawl plugins").click()
         search = page.get_by_role("searchbox", name="Search plugin settings")

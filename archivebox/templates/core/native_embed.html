@@ -81,6 +81,9 @@
                         || document.title.split('|')[0].trim() || 'ArchiveBox';
                 }
             }
+            // The native bar has one line for the parent link and page title.
+            const heading = crumbs.querySelector('h1');
+            if (heading) heading.replaceWith(' › ' + heading.textContent);
             header.append(crumbs);
             header.classList.add('archivebox-app-header');
         }

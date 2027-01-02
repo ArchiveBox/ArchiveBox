@@ -94,5 +94,4 @@
   @media(max-width:700px) {body:not(.change-list) #content #siteclone-form > .siteclone-grid,#siteclone-form .site-add-settings,#siteclone-form .site-add-advanced{grid-template-columns:1fr 1fr}.siteclone-export-fields,#siteclone-form .site-add-primary{grid-template-columns:1fr}.domain-metrics{gap:8px 16px}.siteclone-pages{min-width:600px}.siteclone-domains{min-width:700px}}
 </style>
 {% endblock %}
-{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; <a href="{% url 'domains:index' %}">Domains</a>{% if site_scope %} &rsaquo; {{ site_scope }}{% elif crawl %} &rsaquo; {{ crawl.label }}{% endif %}</div>{% endblock %}
 {% block content %}<main class="domains">{% block clone_content %}{% endblock %}</main>{% endblock %}

@@ -10,7 +10,7 @@
 {% block selection_menu %}
   {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
   {% include "django_abx_search/change_list/selection_menu.html" with prefix="snapshot" menu_class="folder-menu" %}
-  {% elif not cl.embedded_changelist and cl.opts.model_name != 'tag' %}
+  {% elif not cl.embedded_changelist %}
     {{ block.super }}
   {% endif %}
 {% endblock %}

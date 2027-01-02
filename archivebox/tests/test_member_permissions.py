@@ -348,6 +348,28 @@ def test_staff_permissions_keep_persona_and_machine_writes_with_superusers(membe
     assert own.permissions == "unlisted"
 
 
+def test_invitation_after_disabling_password(admin_client, member, admin_user):
+    users = "/admin/auth/user/"
+    change = f"{users}{member.pk}/change/"
+    password = f"{users}{member.pk}/password/"
+    selection = {"action": "invite", "_selected_action": [member.pk, admin_user.pk]}
+    page = admin_client.post(users, selection, HTTP_HOST=ADMIN_TEST_HOST)
+    assert not page.context["links"]
+    assert f'href="{password}"' in page.content.decode()
+    assert f'href="{users}{admin_user.pk}/password/"' not in page.content.decode()
+    member.refresh_from_db()
+    assert member.check_password("archive-login-392")
+
+    result = admin_client.post(password, {"usable_password": "false", "unset-password": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert result.status_code == 302 and result["Location"] == change
+    member.refresh_from_db()
+    assert not member.has_usable_password()
+    editor = admin_client.get(change, HTTP_HOST=ADMIN_TEST_HOST)
+    assert 'name="action" value="invite"' in editor.content.decode()
+    page = admin_client.post(users, selection, HTTP_HOST=ADMIN_TEST_HOST)
+    assert [account for account, url in page.context["links"]] == [member]
+
+
 def test_invitation_is_single_use_and_limited_to_passwordless_members(admin_client, member, admin_user):
     invited = User.objects.create_user("alex")
     page = admin_client.post(

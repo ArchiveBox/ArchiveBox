@@ -5,12 +5,7 @@
 
 {% block title %}Add URLs | ArchiveBox{% endblock %}
 
-{% block breadcrumbs %}
-    <div class="breadcrumbs">
-        <a href="{% url 'admin:index' %}">{% trans 'Home' %}</a>
-        {% if title %} &rsaquo; {{ title }}{% endif %}
-    </div>
-{% endblock %}
+{% block breadcrumbs %}{% include "django_abx_search/change_list/breadcrumbs.html" %}{% endblock %}
 
 {% block jquery %}<script src="{% static 'jquery.min.js' %}" defer></script>{% endblock %}
 

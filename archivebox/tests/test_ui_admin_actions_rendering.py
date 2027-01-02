@@ -79,7 +79,7 @@ def test_snapshot_action_toolbar_in_browser(live_server, browser_runtime, admin_
         expect(page.locator(".action-selected-current")).to_have_text("1")
         expect(page.locator(".action-page-select")).to_have_text("50")
         expect(page.locator(".action-rearchive-select")).to_have_count(1)
-        expect(page.locator('.actions-tags button[name="add_tags"]')).to_be_visible()
+        expect(page.locator('.actions-tags button[name="add_tags"]')).to_be_hidden()
         for width in (1280, 768, 390, 1280):
             page.set_viewport_size({"width": width, "height": 900})
             controls = page.locator(".actions-top .action-buttons .button:visible")
@@ -87,9 +87,9 @@ def test_snapshot_action_toolbar_in_browser(live_server, browser_runtime, admin_
             assert len(heights) >= 4 and min(heights) >= 32 and max(heights) - min(heights) <= 1, (width, heights)
             group = page.locator(".actions-top .actions-tags-with-buttons")
             toggle = page.get_by_role("button", name="Edit tags", exact=True)
-            if width < 768:
-                expect(group).to_be_hidden()
-                toggle.click()
+            expect(group).to_be_hidden()
+            toggle.click()
+            expect(page.locator('.actions-tags button[name="add_tags"]')).to_be_visible()
             expect(group).to_be_visible()
             # The tag field and +/- buttons share the group's border.
             tag_parts = group.locator(":is(.tag-editor-container, button):visible")
@@ -98,9 +98,8 @@ def test_snapshot_action_toolbar_in_browser(live_server, browser_runtime, admin_
             right = group.evaluate("node => node.getBoundingClientRect().right")
             remove_right = group.get_by_role("button", name="Remove tags").evaluate("node => node.getBoundingClientRect().right")
             assert abs(right - remove_right - 1) <= 1, (width, right, remove_right)
-            if width < 768:
-                toggle.click()
-                expect(group).to_be_hidden()
+            toggle.click()
+            expect(group).to_be_hidden()
         page.locator("[data-share-bulk]").click()
         page.get_by_role("menuitemradio", name="Private").click()
         with page.expect_navigation():

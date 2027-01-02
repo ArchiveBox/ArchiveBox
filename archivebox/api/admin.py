@@ -42,6 +42,7 @@ class APITokenAdmin(SuperuserAdminMixin, BaseModelAdmin):
     sort_fields = ("id", "created_at", "created_by", "expires")
     readonly_fields = ("created_at", "modified_at")
     search_fields = ("id", "created_by__username", "token")
+    search_operator_fields = ("id", "created_by__username", "created_at", "expires")
 
     fieldsets = (
         (

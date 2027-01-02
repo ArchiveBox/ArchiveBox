@@ -10,33 +10,10 @@
 
 /* Legacy toolbar styles reserve a single input row. Nested expressions wrap,
    so let the editor determine the toolbar height and keep the next row below it. */
-.public-library .public-snapshot-toolbar:has(.django-search-query-input),
-body.model-snapshot.change-list .snapshot-library #changelist #toolbar:has(.django-search-query-input) {
-  height: auto;
-}
+.public-library .public-snapshot-toolbar:has(.django-search-query-input) { height: auto; }
 
 @media (min-width: 768px) {
-  /* Use the same control and toolbar dimensions as the neighboring library
-     buttons. A wrapped expression can still expand beyond the single-row size. */
-  .snapshot-library #changelist-search .django-query-control {
-    min-height: var(--library-control-size);
-  }
-  .snapshot-library #changelist-search .query {
-    padding-block: 3px;
-    min-height: calc(var(--library-control-size) - 2px);
-    line-height: 1.5;
-    align-content: center;
-  }
-  .snapshot-library #changelist-search .django-query-clear {
-    height: calc(var(--library-control-size) - 2px);
-  }
   .snapshot-library > .folder-sidebar > .folder-section-heading {
     height: var(--search-toolbar-height, var(--library-toolbar-height));
   }
-}
-
-/* Result links lift their hit areas above neighboring cells. While editing,
-   raise the toolbar as a unit so they cannot steal taps inside the listbox. */
-body.model-snapshot.change-list #content .snapshot-library #changelist #toolbar:has(.suggestions:not([hidden])) {
-  z-index: 10;
 }

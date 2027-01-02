@@ -356,7 +356,7 @@ requires-dist = [
     { name = "django-debug-toolbar", marker = "extra == 'debug'", specifier = ">=4.4.6" },
     { name = "django-extensions", specifier = ">=3.2.3" },
     { name = "django-filesystem-migrations", url = "https://github.com/ArchiveBox/django-filesystem-migrations/archive/4c9ff56c1559371cd5157f9ec5a52bc491742ab9.tar.gz" },
-    { name = "django-folder-sidebar", url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/62d9ac6b84638f20b458619058daac92b1e2df8f.tar.gz" },
+    { name = "django-folder-sidebar", url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/78540e8bfda06537e2a432178478da74e9be5d07.tar.gz" },
     { name = "django-key-value-editor", url = "https://github.com/ArchiveBox/django-key-value-editor/archive/cf04dcb8b3aee377f789918a1e0056415329abc1.tar.gz" },
     { name = "django-live-progress", url = "https://github.com/ArchiveBox/django-live-progress/archive/64aaad0f1a7d081d5b8f8fbe2e191bf9c7cef59d.tar.gz" },
     { name = "django-machine-process", url = "https://github.com/ArchiveBox/django-machine-process/archive/7c4f37b0eaaa4eb70cfffe59b0e90921c1df3498.tar.gz" },
@@ -375,7 +375,7 @@ requires-dist = [
     { name = "django-streaming-zip", url = "https://github.com/ArchiveBox/django-streaming-zip/archive/a5438b46ff22a89e798c1ff58a0758b4d167afab.tar.gz" },
     { name = "django-stubs", specifier = ">=6.1.3" },
     { name = "django-supervisord-takeover", url = "https://github.com/ArchiveBox/django-supervisord-takeover/archive/64eeb7cdf151f2d81d1236790f94b4bdf857ae21.tar.gz" },
-    { name = "django-tag-editor", url = "https://github.com/ArchiveBox/django-tag-editor/archive/fcc0273f884aa2a99051d8edf5149be633ce672e.tar.gz" },
+    { name = "django-tag-editor", url = "https://github.com/ArchiveBox/django-tag-editor/archive/6cc0d6a0e16f879cb907836a87271322d1523688.tar.gz" },
     { name = "django-template-streaming", url = "https://github.com/ArchiveBox/django-template-streaming/archive/34e935bcab701e00d299e176f0f708a9976c4e38.tar.gz" },
     { name = "django-url-rules", url = "https://github.com/ArchiveBox/django-url-rules/archive/f3bd21e33837a356a3bc22bb9130ff2c14a3cb2a.tar.gz" },
     { name = "djdt-flamegraph", marker = "extra == 'debug'", specifier = ">=0.2.13" },
@@ -1406,11 +1406,11 @@ provides-extras = ["s3"]
 [[package]]
 name = "django-folder-sidebar"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/62d9ac6b84638f20b458619058daac92b1e2df8f.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-folder-sidebar/archive/78540e8bfda06537e2a432178478da74e9be5d07.tar.gz" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { hash = "sha256:58c2884ef03b2f260e84abbce2de041a1c80e6f58dd1dd23f0338bdbacb12688" }
+sdist = { hash = "sha256:8a97b722ce16b572b454337a4f2dcbb34418a05eafd8584e5d0e49f41b0c38a8" }
 
 [package.metadata]
 requires-dist = [{ name = "django", specifier = ">=5.2" }]
@@ -1716,11 +1716,11 @@ requires-dist = [
 [[package]]
 name = "django-tag-editor"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-tag-editor/archive/fcc0273f884aa2a99051d8edf5149be633ce672e.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-tag-editor/archive/6cc0d6a0e16f879cb907836a87271322d1523688.tar.gz" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { hash = "sha256:7d96ae2b132e4c6271dd05646b90ad4c84a3e33008e3621f0f2d27a9ad602863" }
+sdist = { hash = "sha256:14c07fd563990c5bb105018f380a6d5b34c84a9f21078fcc5e07a2b6402f6e73" }
 
 [package.metadata]
 requires-dist = [{ name = "django", specifier = ">=5.2" }]
