@@ -1,0 +1,19 @@
+docs/ArchiveBox-Plugin-Specification.md
+  s_7b8a3986a04f15::t_883a1c7545f022 194-197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "027359d00222177d501a24006083a4f98e4a82bf",
+  "prompts": {},
+  "sessions": {
+    "s_7b8a3986a04f15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d4ce-dd7c-7f51-9eea-42faf25e1954",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
