@@ -15,7 +15,7 @@
 {% if public %}
   {% if not search_fragment %}{% include "admin/search_form.html" with search_var="q" %}{% endif %}
   {% if public_search_stream_pending %}
-    <span class="archivebox-search-stream-status" role="status" aria-live="polite"><progress value="0" max="{{ paginator.per_page }}" aria-label="Matches found for first page"></progress> Searching...</span>
+    <span class="archivebox-search-stream-status" role="status" aria-live="polite"><progress max="{{ paginator.per_page }}" aria-label="Searching"></progress> Searching…</span>
   {% endif %}
   <div class="public-snapshot-count visually-hidden">
     {% if not public_search_stream_pending %}

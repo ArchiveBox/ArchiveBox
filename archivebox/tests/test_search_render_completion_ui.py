@@ -49,7 +49,8 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
                 "matchedNetworkConditions": [
                     {
                         "urlPattern": f"{admin_url}/admin/core/snapshot/search-stream/?*",
-                        "latency": 0,
+                        # Observe the initial state before the first progress record arrives.
+                        "latency": 500,
                         "downloadThroughput": 8192,
                         "uploadThroughput": -1,
                     },
@@ -60,6 +61,8 @@ def test_search_waits_for_final_table(live_server, admin_user, crawl, browser_ru
         editor.fill("zoneinfo")
         editor.press("Enter")
         status = page.locator(".archivebox-search-stream-status")
+        expect(status).to_contain_text("Searching…")
+        expect(status.get_by_role("progressbar")).to_have_js_property("position", -1)
         # Observe the real response during transfer, rather than racing to
         # measure the DOM after the result or requiring a separate HTTP fetch.
         progress, results = page.wait_for_function("""() => {
