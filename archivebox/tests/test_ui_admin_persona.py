@@ -136,7 +136,7 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
     assert b"Auto-sync" in response.content
     assert b'<span data-mode-label>Blank Persona</span>' in response.content
     assert html.fromstring(response.content).xpath('//input[@name="import_mode" and @value="extension" and @checked]')
-    assert b"CDP URL" in response.content
+    assert b"Import via CDP (Advanced)" in response.content
     assert b"auth.json" in response.content
     assert b'<section id="plugin-settings" class="plugin-config-form" aria-label="Settings">' in response.content
     assert b'aria-label="Search plugin settings"' in response.content
@@ -160,8 +160,8 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
     assert html.fromstring(picker.content.decode()).xpath('//span[@data-mode-label]/text()') == [
         "⭐️ Sync via browser extension",
         "Browsers on your device",
-        "Chrome profile path",
-        "CDP URL",
+        "Copy an existing Chrome profile",
+        "Import via CDP (Advanced)",
     ]
     assert require(source.source_name).encode() in picker.content
     setup = admin_client.get(change_url, {"setup": "1"}, HTTP_HOST=ADMIN_TEST_HOST)

@@ -5,7 +5,7 @@
     --divider: var(--hairline-color, #e4e7ec);
     --muted-text: var(--body-quiet-color, #667085);
     --surface: var(--body-bg, #fff);
-    display: grid; grid-template-columns: 296px minmax(0, 1fr);
+    display: grid; grid-template-columns: 320px minmax(0, 1fr);
     container: browser-import / inline-size;
     width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 16px;
     border: 1px solid var(--divider); border-radius: 14px;

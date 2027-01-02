@@ -52,8 +52,8 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         choices=(
             ("extension", "⭐️ Sync via browser extension"),
             ("discovered", "Browsers on your device"),
-            ("custom", "Chrome profile path"),
-            ("cdp", "CDP URL"),
+            ("custom", "Copy an existing Chrome profile"),
+            ("cdp", "Import via CDP (Advanced)"),
             ("none", "Blank Persona"),
         ),
     )
