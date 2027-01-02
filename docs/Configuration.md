@@ -5,23 +5,31 @@ Configuration of ArchiveBox is done by using the `archivebox config` command, mo
 *Some equivalent examples of setting some configuration options:*
 ```bash
 archivebox config --set TIMEOUT=120
+
 # OR edit ArchiveBox.conf and add this under its existing [ARCHIVING_CONFIG] section:
 TIMEOUT=120
+
 # OR
 env TIMEOUT=120 archivebox add ~/Downloads/bookmarks_export.html
 ```
 
-**Environment variables have the highest priority**, including values set by Docker Compose or systemd. For each setting, ArchiveBox checks the environment, explicit runtime overrides, Snapshot, Crawl, Persona and Machine in that order, subject to the field’s scope. Before the Machine record is available it reads `ArchiveBox.conf`. Unset fields use their schema defaults. Personas store overrides, not copies of system defaults; the Default persona passes through unchanged values. At creation, a crawl stores the resolved `crawl_frozen` settings, including explicit crawl overrides. Persona-owned plugin settings remain inherited unless explicitly overridden on the crawl: later persona edits and credential rotation must reach subsequent snapshots in long-running crawls. Core settings already captured on the crawl remain stable (e.g. `USER_AGENT`); `crawl_execution` settings such as binaries and browser runtime paths are resolved live. Snapshot config contains only local overrides, not another full copy.
+**Environment variables have the highest priority** including over config set in the UI, on Crawl/Persona, or in ArchiveBox.conf. 
+For each setting, ArchiveBox checks the 
 
-Resolve sources once, then project for the consumer without mutating source mappings or the process environment. Server/worker configuration keeps server settings; crawl records and hook environments exclude them, including inherited environment aliases. `BASE_URL`, `SONIC_DIR`, and `OPENCODE_STATE_DIR` remain available for capture. Internal-URL checks use current server routing settings rather than storing them on every crawl. Hooks receive necessary plugin credentials; saved process records redact them separately. Re-read persona/crawl settings between snapshots, preserve the existing browser-profile/cookie lifecycle, and add no config history or per-result copies.
+1. environment variables **(highest precedence)**
+2. explicit runtime overrides (CLI args)
+3. Snapshot.config
+4. Crawl.config
+5. Persona.config
+6. Machine.config <-> data/ArchiveBox.conf (kept in sync by server)
+7. Defaults **(lowest precedence)**
 
-```text
-new crawl: resolved capture defaults + persona + explicit crawl overrides → stored Crawl.config
-next snapshot: stored crawl + live inherited/execution settings + snapshot overrides + worker environment → hook env
-persona TWOCAPTCHA_API_KEY changes → next snapshot sees it; an explicit crawl value wins unless the worker sets it in the environment
-```
 
 For more examples see [Usage: Configuration](https://github.com/ArchiveBox/ArchiveBox/wiki/Usage#run-archivebox-with-configuration-options).
+
+> [!TIP]
+> **For plugin-owned config:** go here and search for the relevant plugin:  
+> **[➡️ ArchiveBox Plugins 🧩](https://archivebox.io/plugins)**
 
 <br/>
 
