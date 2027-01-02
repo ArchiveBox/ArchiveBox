@@ -1,0 +1,22 @@
+archivebox/workers/supervisord_util.py
+  s_d98318136cd007::t_1960f4033bea26 51,275-276,287-305,312,360
+.github/actions/validate-docker/action.yml
+  s_d98318136cd007::t_a5a8c5281c4438 189-191
+  s_d98318136cd007::t_420bd25ffda660 192-193
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "177b6178c344586bd8a0d0292b3e65bdb67d5bd7",
+  "prompts": {},
+  "sessions": {
+    "s_d98318136cd007": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cf8d-8678-7be1-b2c0-643e234b4182",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
