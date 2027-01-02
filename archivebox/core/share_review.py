@@ -59,6 +59,16 @@ def record_persona_cookies(snapshot):
         raise ValueError("Snapshot settings changed before capture.")
     snapshot.config = config
 
+    # A folder or an individual Snapshot may have been shared before this
+    # capture used the Persona's cookies for the first time.
+    if not persona.burned_at:
+        from archivebox.personas.sharing import shared_folder
+
+        if snapshot.shared_with.filter(is_staff=False).exists() or (snapshot.folder_id and shared_folder(snapshot.folder)):
+            from django.utils import timezone
+
+            Persona.objects.filter(pk=persona.pk, burned_at__isnull=True).update(burned_at=timezone.now())
+
 
 def rearchive_as_anonymous(request, snapshots, scope):
     from archivebox.cli.archivebox_add import add

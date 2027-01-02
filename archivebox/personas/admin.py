@@ -318,6 +318,18 @@ class PersonaAdmin(ScopedAdminMixin, ConfigEditorMixin, BaseModelAdmin):
 
         context["server_url"] = get_api_base_url(request=request)
         if obj is not None:
+            if obj.burned_at and self.has_change_permission(request, obj):
+                from archivebox.core.domain_grouping import domain_key_parts
+                from archivebox.core.models import Snapshot
+                from archivebox.personas.sharing import login_domains
+
+                # Logging out cannot clean up a saved capture. Keep recorded
+                # hosts first, then include other accounts still in the profile.
+                recorded = Snapshot.objects.filter(crawl__persona=obj, config__has_key="_PERSONA_COOKIES")
+                hosts = {domain_key_parts(key)[0] for key in recorded.order_by().values_list("reversed_domain", flat=True).distinct()}
+                current = {host.lstrip(".") for host in login_domains(obj) or ()}
+                context["burned_domains"] = (sorted(hosts) + sorted(current - hosts))[:3]
+                context["burned_remaining"] = max(0, len(hosts | current) - 3)
             obj._browser_state_form = context["adminform"].form
             obj._browser_state_can_change = self.has_change_permission(request, obj)
             obj._browser_state_server_url = context["server_url"]
