@@ -429,9 +429,9 @@ def reconcile_catalog(storage, *, progress=None):
 
 
 def update_storage(snapshots, action, *, batch_size):
-    from archivebox.core.collection_dedupe import deduplicate_sealed
+    from functools import partial
     from archivebox.misc.progress import current_progress, observe_layout, track
-    from .workers import upload_capture
+    from archivebox.workers.resource_admission import update_snapshots
 
     selected = snapshots.filter(pk__in=snapshots.model.settled().values("pk"))
     if action == "backfill":
@@ -471,10 +471,34 @@ def update_storage(snapshots, action, *, batch_size):
     if storage.remote is None:
         raise click.ClickException("Configure remote storage in /admin/storage/setup/ before running --storage.")
     completed = failed = 0
-    rows = selected.paged_iterator(chunk_size=batch_size)
+    rows = selected.select_related(None).prefetch_related(None).only("id", "crawl_id").paged_iterator(chunk_size=batch_size)
     if action in ("migrate", "upload"):
         rows = track(rows, "Migrating files for" if action == "migrate" else "Uploading files for")
-    for snapshot in rows:
+    for version, error in update_snapshots(rows, partial(_update_storage_crawl, action=action), batch_size=batch_size):
+        if error:
+            failed += 1
+        else:
+            completed += 1
+            if version:
+                observe_layout("Storage", version)
+    click.echo(f"Storage {action} completed for {completed} snapshots")
+    if failed:
+        raise click.ClickException(f"Storage {action} failed for {failed} snapshots")
+
+
+def _update_storage_crawl(crawl_id, ids, *, action):
+    from archivebox.core.collection_dedupe import deduplicate_sealed
+    from archivebox.core.models import Snapshot
+    from .workers import upload_capture
+
+    storage = archive_storage()
+    results = []
+    # A rerun or deletion may have started while this page was queued.
+    rows = Snapshot.settled().filter(crawl_id=crawl_id, pk__in=ids).with_snapshot_paths().in_bulk()
+    for pk in ids:
+        if (snapshot := rows.get(pk)) is None:
+            continue
+        version = None
         try:
             if action == "migrate":
                 from .inventory import migrate_local
@@ -484,7 +508,7 @@ def update_storage(snapshots, action, *, batch_size):
                     raise FileNotFoundError(snapshot.pk)
             if action in ("upload", "migrate"):
                 if upload_capture(snapshot, storage):
-                    observe_layout("Storage", snapshot.fs_version)
+                    version = snapshot.fs_version
             else:
                 prefix = rescan_snapshot(snapshot, storage, restore=action == "restore")
                 if action == "dedupe":
@@ -492,10 +516,8 @@ def update_storage(snapshots, action, *, batch_size):
                         storage.restore(f"{prefix}/{name}", recorded=False)
                     if deduplicate_sealed(snapshot.pk).get("errors"):
                         raise OSError("File deduplication failed")
-            completed += 1
+            results.append((version, False))
         except Exception:
             logger.exception("Storage %s failed for %s", action, snapshot.pk)
-            failed += 1
-    click.echo(f"Storage {action} completed for {completed} snapshots")
-    if failed:
-        raise click.ClickException(f"Storage {action} failed for {failed} snapshots")
+            results.append((None, True))
+    return results

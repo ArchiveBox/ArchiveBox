@@ -94,15 +94,19 @@ function setupSnapshotPermissionsQuickEdit() {
             else if (exports) formats.append(exports.cloneNode(true))
             if (formats.querySelector('[data-export-format]')) {
                 button.popoverTargetElement = formats
-                const ready = () => {
+                const assets = link.querySelector('[data-export-assets]')
+                const ready = async () => {
+                    // The Library already loads this module. Reuse it across
+                    // Share templates and wait for its download handlers on forms.
+                    await import(assets.dataset.exportAssets)
                     window.FolderSidebar.initializeMenu(formats, () => button)
                     button.hidden = false
                 }
                 if (window.FolderSidebar) ready()
                 else {
-                    const assets = link.querySelector('[data-export-assets]').content.cloneNode(true)
-                    assets.querySelector('script').addEventListener('load', ready)
-                    document.head.append(assets)
+                    const dependencies = assets.content.cloneNode(true)
+                    dependencies.querySelector('script').addEventListener('load', ready)
+                    document.head.append(dependencies)
                 }
             }
         }
