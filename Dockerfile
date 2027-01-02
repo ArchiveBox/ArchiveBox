@@ -45,7 +45,7 @@
 
 ARG ABX_DL_IMAGE=archivebox/abx-dl:main
 
-FROM archivebox/sonic:1.10.2@sha256:cdff2c73c0f86504435af64b8aedc5b1e3d9364d04458539e4efc653a6e61dff AS sonic
+FROM archivebox/sonic:1.10.2@sha256:d2b2a24c72130be7875b9b97b05b25c24848d52b0f1a737139272ebd478ef3a8 AS sonic
 FROM ${ABX_DL_IMAGE} AS archivebox-runtime-base
 
 ARG TARGETPLATFORM
