@@ -4,6 +4,8 @@
 {% block actions %}
     {# Archive Results share this paginator but have no snapshot search scope. #}
     {% if cl.opts.model_name == "snapshot" and cl.display_result_count %}
-        {% if not public and cl.query or cl.external_provider %}{% plugin_ui "snapshot_search_actions" %}{% endif %}
+        {% if not public and cl.query or cl.external_provider %}
+            {% with search_stream_pending=request.search_stream_pending %}{% plugin_ui "snapshot_search_actions" %}{% endwith %}
+        {% endif %}
     {% endif %}
 {% endblock %}

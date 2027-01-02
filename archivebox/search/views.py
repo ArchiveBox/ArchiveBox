@@ -145,10 +145,10 @@ def url_prefix_predicate(prefix, db):
     return Q(url__startswith=prefix)
 
 
-def iter_meta_search_ids(query, queryset, *, limit=None, stop_event=None, public=False):
+def iter_meta_search_ids(query, queryset, *, limit=None, stop_event=None, public=False, progress=None):
     """Yield the same URL, scalar and JSON ranks as the settled Meta page."""
     waves = ((queryset, wave) for wave in metadata_waves(query, queryset, prefixes=True, public=public))
-    yield from iter_ranked_ids(waves, ("url", "pk"), limit=limit, stop_event=stop_event, parallel=True)
+    yield from iter_ranked_ids(waves, ("url", "pk"), limit=limit, stop_event=stop_event, parallel=True, progress=progress)
 
 
 def metadata_waves(query, queryset, *, prefixes=False, public=False):
@@ -237,7 +237,7 @@ def iter_search_result_ids(query, base_queryset, *, search_mode, config, stop_ev
         chunk_size = 64 if connections[base_queryset.db].vendor == "sqlite" else 1000
         provider = base_queryset.filter(url_search_q(query.strip())).values_list("pk", flat=True).iterator(chunk_size=chunk_size)
     elif search_mode_base == "meta":
-        provider = iter_meta_search_ids(query, base_queryset)
+        provider = iter_meta_search_ids(query, base_queryset, progress=progress)
     else:
         provider = iter_query_search_ids(
             query,
@@ -365,6 +365,9 @@ def snapshot_search_stream_response(
         if not cursor and not external and getattr(request, "_archivebox_external_error", False):
             return None
         fragment = copy(request)
+        # A preview can already have a complete SQL queryset while the
+        # submitted search is still replacing its provisional rows.
+        fragment.search_stream_pending = local_page and not done
         fragment._archivebox_search_preview = indexed_match
         fragment._archivebox_external = external
         if isinstance(cursor, int):
@@ -397,7 +400,7 @@ def snapshot_search_stream_response(
             requested_sort=requested_sort,
             fragments=stream_fragments,
             search=search,
-            ranked_ids=partial(iter_meta_search_ids, query, base_queryset, public=public),
+            ranked_ids=partial(iter_meta_search_ids, query, base_queryset, public=public, progress=progress),
             result_ids=partial(
                 iter_search_result_ids,
                 query,

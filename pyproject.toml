@@ -45,7 +45,7 @@ dependencies = [
     "django-abx-config @ https://github.com/ArchiveBox/django-abx-config/archive/ad2407aec98119501a8a487aefa08d6fa47862f7.tar.gz",
     "django-abx-plugins @ https://github.com/ArchiveBox/django-abx-plugins/archive/6d42db99ab8d2de8b74730f60a2e55a8c4b6a516.tar.gz",
     "django-admin-change-form @ https://github.com/ArchiveBox/django-admin-change-form/archive/d61f21ee91d33fcc5aafe23de8de47c249d5cb5d.tar.gz",
-    "django-abx-search @ https://github.com/ArchiveBox/django-abx-search/archive/1c5d45316934b61c41bce60f2fbb971c548f286e.tar.gz",
+    "django-abx-search @ https://github.com/ArchiveBox/django-abx-search/archive/8de38fc482bb629078e00a9546d5763d159e1af4.tar.gz",
     "django-admin-timing @ https://github.com/ArchiveBox/django-admin-timing/archive/7e83d023e5233a85495525b8143344d57e2e9cbe.tar.gz",
     "django-compact-uuid>=0.1.0",
     "django-filesystem-migrations @ https://github.com/ArchiveBox/django-filesystem-migrations/archive/4c9ff56c1559371cd5157f9ec5a52bc491742ab9.tar.gz",

@@ -43,13 +43,17 @@
         const params = listUrl.searchParams;
         const footer = document.querySelector('#changelist-form > .search-empty-state ~ .changelist-footer');
         // A resize while the table is gone must not measure its detached rows.
-        if (footer) window.archiveboxLibraryLayout?.initializeTags(null);
+        if (footer) {
+          window.archiveboxLibraryLayout?.initializeTags(null);
+          // A replacement search may target another server before the first
+          // local row arrives. Drop the previous query's action in either case.
+          footer.replaceChildren();
+        }
         if (footer && searchActions?.childElementCount && !params.has('external') && !hasExternalOperator(params.get('q'))) {
-          // The stream removes the previous paginator before each request.
+          // The footer already draws its divider. A nested pagination panel
+          // would add a second rule and another row of padding.
           // Only search links need the live query. Leave setup links alone.
-          const actions = document.createElement('div');
-          actions.className = 'paginator queryset-pagination';
-          actions.append(searchActions.cloneNode(true));
+          const actions = searchActions.cloneNode(true);
           for (const link of actions.querySelectorAll('a[href^="?"]')) {
             const url = new URL(link.getAttribute('href'), listUrl);
             for (const key of ['q', 'search_mode']) url.searchParams.set(key, params.get(key));
@@ -60,7 +64,7 @@
         return window.archiveboxFetchSearch(listUrl, controller);
       },
       pageSize: {{ cl.list_per_page }},
-      labels: {matching: 'Matching snapshots', checked: 'Snapshots checked'},
+      labels: {matching: 'Matching snapshots'},
       loading: 'Searching matching snapshots...',
       headerPrefix: 'X-ArchiveBox-Search-',
       statusClass: 'archivebox-search-stream-status',
