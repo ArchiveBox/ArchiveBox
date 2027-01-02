@@ -371,9 +371,14 @@ def list_snapshots(
         }
 
     if export_format:
+        from archivebox.exports.export_formats import ARCHIVE_FORMATS
         from archivebox.exports.queryset import export_queryset
 
         try:
+            if export_format in ARCHIVE_FORMATS:
+                from archivebox.exports.export_service import review_cli_export
+
+                queryset = review_cli_export(queryset, export_format, get_cli_user())
             result = export_queryset(queryset, export_format, output=output, **metadata_options)
             if result is not None:
                 sys.stdout.write(json.dumps(result, default=str) + "\n")

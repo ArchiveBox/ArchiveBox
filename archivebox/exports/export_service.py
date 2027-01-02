@@ -57,24 +57,10 @@ def export_log_prefix(*, query, user=None, public_only=False):
     return str(CONSTANTS.DATA_DIR / "logs" / "site-exports" / key) + "/"
 
 
-def launch_export(
-    *,
-    query,
-    user=None,
-    public_only=False,
-    directory,
-    format,
-    max_bytes=None,
-    previous=None,
-    parts=False,
-):
-    from archivebox.config.common import normalize_runtime_config
-    from archivebox.plugins.discovery import get_subprocess_env, plugin_operation
-    from django.conf import settings
+def export_directory(directory, format):
     from django.core.exceptions import SuspiciousFileOperation
     from django.utils._os import safe_join
 
-    query = normalize_export_query(query)
     if format not in ARCHIVE_FORMATS:
         raise ValueError("Select an export format.")
     if not Path(directory).is_absolute():
@@ -88,6 +74,68 @@ def launch_export(
         raise ValueError("Select a directory inside exports.") from None
     if not parent.is_relative_to(root.resolve()):
         raise ValueError("Select a directory inside exports.")
+    return parent
+
+
+def export_question(format):
+    return "Export as WACZ?" if format == "wacz" else "Export as Static HTML?"
+
+
+def review_cli_export(queryset, format, user):
+    import click
+
+    from archivebox.core.share_review import approved_captures, capture_share
+
+    # Group only the rows selected by --limit, retaining the requested order.
+    if queryset.query.is_sliced:
+        limited = queryset.values("pk")
+        queryset = queryset.all()
+        queryset.query.clear_limits()
+        queryset = queryset.filter(pk__in=limited)
+    question = export_question(format)
+    scope, review = capture_share(None, queryset, question, user=user)
+    if review:
+        click.echo(review, err=True)
+        if not click.confirm(question, err=True):
+            raise ValueError("Export cancelled.")
+    return approved_captures(queryset, scope)
+
+
+def export_signer(prefix, format, directory):
+    from django.core.signing import Signer
+
+    # The prefix already binds the selection, account and public-only flag.
+    # A review for a local download cannot authorize another output or path.
+    return Signer(salt=json.dumps([prefix, format, str(directory)]))
+
+
+def export_approval(process):
+    args = process.cmd
+    directory = Path(args[args.index("--destination") + 1]).parent
+    logs = Path(process.pwd)
+    signer = export_signer(str(logs.parent) + "/", args[args.index("--format") + 1], directory)
+    approval = (logs / "approval").read_text()
+    return approval, signer.unsign_object(approval)
+
+
+def launch_export(
+    *,
+    query,
+    user=None,
+    public_only=False,
+    directory,
+    format,
+    max_bytes=None,
+    previous=None,
+    parts=False,
+    approval="",
+):
+    from archivebox.config.common import normalize_runtime_config
+    from archivebox.plugins.discovery import get_subprocess_env, plugin_operation
+    from django.conf import settings
+
+    query = normalize_export_query(query)
+    parent = export_directory(directory, format)
     process = Process(
         machine=Machine.current(),
         parent=previous or Process.current(),
@@ -97,6 +145,10 @@ def launch_export(
     )
     destination = parent / f"site-{process.pk}"
     logs = Path(export_log_prefix(query=query, user=user, public_only=public_only)) / str(process.pk)
+    # Keep the reviewed domains out of command lines and downloadable files.
+    # Persist before enqueueing so even an immediate worker sees the grant.
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / "approval").write_text(approval)
     process.pwd = str(logs)
     process.cmd = [
         sys.executable,

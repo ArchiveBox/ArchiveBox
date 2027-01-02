@@ -32,6 +32,7 @@ def test_authenticated_public_provider_capture_and_preview(plugin, initialized_a
     destination = initialized_archive / "export"
     exported = run_archivebox_cmd(
         ["manage", "site_export", "--query", "", "--format", "html_zip", "--destination", str(destination)],
+        input="y\n",
         cwd=initialized_archive,
         env=cli_env(ABXPKG_LIB_DIR=str(browser_runtime["lib_dir"])),
     )

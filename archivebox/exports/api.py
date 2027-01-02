@@ -7,6 +7,8 @@ router = Router(tags=["Core Models"])
 class SnapshotExportRequest(Schema):
     query: str | None = None
     directory: str | None = None
+    share_action: str = "save"
+    confirmation: str = ""
 
 
 @router.get("/snapshots/export/{format}", auth=None, url_name="snapshot_export")
@@ -28,6 +30,8 @@ def start_snapshot_export(request: HttpRequest, format: str, data: SnapshotExpor
             query.setlist(key, values)
         setattr(request, "GET", query)
     setattr(request, "POST", QueryDict(mutable=True))
+    request.POST["share_action"] = data.share_action
+    request.POST["confirmation"] = data.confirmation
     if data.directory is not None:
         request.POST["directory"] = data.directory
     return snapshot_export_view(request, format=format, api=True)

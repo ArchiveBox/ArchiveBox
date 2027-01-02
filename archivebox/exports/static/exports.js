@@ -116,8 +116,27 @@ export async function startSnapshotExport(url, {format, anchor, data = new FormD
   try {
     // Continuations inherit the first request's selection. Send a body only
     // for a new export, so the next-part POST has no empty multipart form.
-    const body = nextPart ? undefined : api ? JSON.stringify({}) : data;
-    job ??= await jsonResponse(await fetch(url, {method: 'POST', body, headers: api ? {...headers, 'Content-Type': 'application/json'} : headers}));
+    while (!job) {
+      const body = nextPart ? undefined : api ? JSON.stringify(Object.fromEntries(data)) : data;
+      const result = await jsonResponse(await fetch(url, {method: 'POST', body, headers: api ? {...headers, 'Content-Type': 'application/json'} : headers}));
+      if (result.redirect) {
+        status.remove();
+        location.assign(result.redirect);
+        return;
+      }
+      if (!result.review) {
+        job = result;
+        break;
+      }
+      // The server can ask again if a new Persona joined this selection.
+      status.remove();
+      updateCount();
+      const decision = await window.reviewCaptureShare(result);
+      if (!decision) return;
+      notifications.prepend(status);
+      updateCount();
+      for (const [key, value] of Object.entries(decision)) data.set(key, value);
+    }
     status.dataset.jobId = job.id;
     let pollAfter = 1000;
     while (true) {

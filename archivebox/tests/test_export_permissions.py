@@ -12,6 +12,71 @@ from archivebox.tests.conftest import ADMIN_TEST_HOST, run_python_cwd
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("format", ["wacz", "html_zip", "html"])
+@pytest.mark.parametrize("api", [True, False])
+def test_direct_archive_export_reviews_mixed_captures(admin_client, admin_user, format, api):
+    from archivebox.machine.models import Process
+    from archivebox.personas.models import Persona
+
+    records = json.loads((Path(__file__).parent / "fixtures/original-domain/captures.json").read_text())
+    anonymous = Persona.get_or_create_named("Anonymous")
+    persona = Persona.get_or_create_named("Default")
+    safe = Crawl.objects.create(urls=records[0]["url"], persona=anonymous, created_by=admin_user)
+    logged_in = Crawl.objects.create(urls=records[1]["url"], persona=persona, created_by=admin_user)
+    Snapshot.objects.create(crawl=safe, url=records[0]["url"], config={"PERMISSIONS": "public"})
+    Snapshot.objects.create(crawl=logged_in, url=records[1]["url"], config={"PERMISSIONS": "private", "_PERSONA_COOKIES": True})
+    Snapshot.objects.create(crawl=safe, url=records[2]["url"], config={"PERMISSIONS": "unlisted"})
+
+    def submit(kind, **fields):
+        if api:
+            return admin_client.post(
+                f"/api/v1/core/snapshots/export/{kind}",
+                fields,
+                content_type="application/json",
+                HTTP_HOST=ADMIN_TEST_HOST,
+            )
+        return admin_client.post(f"/admin/core/snapshot/export.{kind}", fields, HTTP_HOST=ADMIN_TEST_HOST)
+
+    jobs = Process.objects.filter(worker_type="site-export")
+    before = jobs.count()
+    response = submit(format, share_action="confirmed", confirmation="unreviewed")
+    assert response.status_code == 200, response.content
+    review = response.json()
+    assert "3 snapshots" in review["review"]
+    assert "Unlisted" in review["review"] and "Private" in review["review"] and "Safe to share" in review["review"]
+    assert "1 logged-in snapshot" in review["review"] and persona.name in review["review"]
+    assert "data-anonymize" in review["review"] and "data-share-consent" in review["review"]
+    decision = {"share_action": "confirmed", "confirmation": review["confirmation"]}
+    assert "review" in submit("html" if format == "wacz" else "wacz", **decision).json()
+    # A different Persona joining the same search must force a fresh decision.
+    changed = Persona.get_or_create_named("Hacker News")
+    logged_in.persona = changed
+    logged_in.save(update_fields=["persona"])
+    assert changed.name in submit(format, **decision).json()["review"]
+    assert jobs.count() == before
+    persona.refresh_from_db()
+    changed.refresh_from_db()
+    assert persona.burned_at is changed.burned_at is None
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("format", ["wacz", "html_zip"])
+def test_public_download_cannot_approve_login_for_other_visitors(client, admin_user, format):
+    from archivebox.machine.models import Process
+    from archivebox.personas.models import Persona
+
+    url = "https://news.ycombinator.com/"
+    crawl = Crawl.objects.create(urls=url, persona=Persona.get_or_create_named("Default"), created_by=admin_user)
+    Snapshot.objects.create(crawl=crawl, url=url, config={"PERMISSIONS": "public", "_PERSONA_COOKIES": True})
+    endpoint = f"/api/v1/core/snapshots/export/{format}?public_only=1"
+    for fields in ({}, {"share_action": "confirmed", "confirmation": "unreviewed"}):
+        response = client.post(endpoint, fields, content_type="application/json", HTTP_HOST=ADMIN_TEST_HOST)
+        assert response.status_code == 403
+        assert b"Default" not in response.content and b"confirmation" not in response.content
+    assert not Process.objects.filter(worker_type="site-export").exists()
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("authentication", ["anonymous", "session", "token"])
 def test_metadata_export_preserves_identity_and_public_filters(client, admin_user, authentication):
     crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=admin_user)
@@ -69,12 +134,19 @@ user = get_user_model().objects.create_superuser(username='export-owner', passwo
 other = get_user_model().objects.create_superuser(username='other-owner', password='other-owner')
 token = APIToken.objects.create(created_by=user)
 other_token = APIToken.objects.create(created_by=other)
-crawl = Crawl.objects.create(urls='https://news.ycombinator.com/', created_by=user)
+from archivebox.personas.models import Persona
+anonymous_persona = Persona.get_or_create_named('Anonymous')
+persona = Persona.get_or_create_named('Default')
+crawl = Crawl.objects.create(urls='https://news.ycombinator.com/', created_by=user, persona=anonymous_persona)
+logged_in = Crawl.objects.create(urls=crawl.urls, created_by=user, persona=persona)
 fixture = Path(FIXTURE_PATH)
 saved = []
 for index, record in enumerate(json.loads((fixture / 'captures.json').read_text())):
     body = gzip.decompress((fixture / record['file']).read_bytes())
-    snapshot = Snapshot.objects.create(url=record['url'], crawl=crawl, config={'PERMISSIONS': ('public', 'unlisted', 'private')[index]})
+    config = {'PERMISSIONS': ('public', 'unlisted', 'private')[index]}
+    if index == 2:
+        config['_PERSONA_COOKIES'] = True
+    snapshot = Snapshot.objects.create(url=record['url'], crawl=logged_in if index == 2 else crawl, config=config)
     output = snapshot.output_dir / 'dom/output.html'
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(body)
@@ -126,7 +198,12 @@ machine.config = {**machine.config, 'PUBLIC_INDEX': True}
 machine.save(update_fields=['config'])
 # Session creation without public_only must retain its owner and private selection.
 response = client.post('/api/v1/core/snapshots/export/html_zip', '{}', content_type='application/json', **headers)
+assert response.status_code == 200 and 'Logged-in captures' in response.json()['review'], response.content
+decision = json.dumps({'share_action': 'confirmed', 'confirmation': response.json()['confirmation']})
+endpoint = '/api/v1/core/snapshots/export/html_zip'
+response = client.post(endpoint, decision, content_type='application/json', **headers)
 assert response.status_code == 202, response.content
+assert 'review' in client.post(endpoint, decision, content_type='application/json', **headers).json()
 private = response.json()
 process = Process.objects.get(pk=private['id'])
 assert '--public-only' not in process.cmd
@@ -134,6 +211,13 @@ assert process.wait(timeout=30) == 0, process.stderr_file.read_text()
 assert anonymous.get(private['status_url']).status_code == 403
 assert anonymous.get(private['download_url'], HTTP_X_ARCHIVEBOX_API_KEY=other_token.token).status_code == 403
 assert client.get(private['status_url']).status_code == 200
+response = client.get(private['download_url'])
+assert response.status_code == 200
+with zipfile.ZipFile(io.BytesIO(b''.join(response.streaming_content))) as bundle:
+    assert {row['url'] for row in json.loads(bundle.read('pages.json'))} == {snapshot.url for snapshot in saved}
+response.close()
+persona.refresh_from_db()
+assert persona.burned_at is None
 history = '/admin/core/snapshot/export-jobs/'
 admin_host = 'admin.archivebox.localhost:5797'
 recent = client.get(history, HTTP_HOST=admin_host)
@@ -150,6 +234,8 @@ staff = Client(HTTP_HOST='api.archivebox.localhost:5797', HTTP_X_ARCHIVEBOX_API_
 endpoint = '/api/v1/core/snapshots/export/html_zip'
 assert staff.get(endpoint).json()['count'] == 2
 response = staff.post(endpoint, '{}', content_type='application/json')
+assert 'Includes unlisted snapshots' in response.json()['review'], response.content
+response = staff.post(endpoint, {'share_action': 'confirmed', 'confirmation': response.json()['confirmation']}, content_type='application/json')
 assert response.status_code == 202, response.content
 job = response.json()
 process = Process.objects.get(pk=job['id'])

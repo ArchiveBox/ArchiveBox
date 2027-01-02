@@ -156,15 +156,19 @@ def review_share(request, snapshots, visibility, audience=()):
 
 
 def share_url(request, snapshots):
-    # A review may cover millions of rows, or a bulk selection that cannot
-    # be expressed by a search string. Cache only Django's unevaluated ID
-    # query. The Library intersects it with the viewer's live permissions.
+    from django.db.models.expressions import RawSQL
+
+    # Staff grants reference generated many-to-many models that cannot be
+    # pickled. Cache Django's parameterized subquery, never millions of IDs.
+    # The Library still intersects it with the viewer's live permissions.
     key = secrets.token_hex(16)
-    caches["search_results"].set(f"share:{request.user.pk}:{key}", snapshots.order_by().values("pk").query, 3600)
+    query = snapshots.order_by().values("pk").query
+    selection = RawSQL(*query.get_compiler(using=snapshots.db).as_sql(), output_field=Snapshot._meta.pk)
+    caches["search_results"].set(f"share:{request.user.pk}:{key}", selection, 3600)
     return reverse("admin:core_snapshot_changelist") + "?share=" + key
 
 
-def capture_share(request, snapshots, destination="", *, visibility=None, audience=(), files=True):
+def capture_share(request, snapshots, destination="", *, visibility=None, audience=(), files=True, user=None):
     """Build the same Persona review for a one-time share or a recurring selection."""
     # A one-time share has a target visibility. A recurring share follows the
     # current permissions of each match, including changes after approval.
@@ -195,9 +199,13 @@ def capture_share(request, snapshots, destination="", *, visibility=None, audien
         raise ValueError("Could not review these captures. Try a smaller selection.") from error
 
     personas = Persona.objects.only("name", "created_by", "config").in_bulk({pk for _, pk in groups if pk})
+    if request is not None:
+        user = request.user
     visible = set()
-    if request.user.has_perm("personas.view_persona") or request.user.has_perm("personas.change_persona"):
-        visible = set(scoped_records(request.user, Persona.objects.filter(pk__in=personas)).values_list("pk", flat=True))
+    if user is None:  # Local system CLI
+        visible = set(personas)
+    elif user.has_perm("personas.view_persona") or user.has_perm("personas.change_persona"):
+        visible = set(scoped_records(user, Persona.objects.filter(pk__in=personas)).values_list("pk", flat=True))
     profiles: list[dict[str, Any]] = []
     scope = []
     logins = unknown = False
@@ -264,6 +272,19 @@ def capture_share(request, snapshots, destination="", *, visibility=None, audien
     if not logins and not (destination and (unknown or counts["private"] or counts["unlisted"])):
         return scope, ""
     profiles.sort(key=lambda p: (not p["anonymous"], not p["dangerous"], -p["count"]))
+    if request is None:
+        # Terminals need the same reviewed sites and counts, without web links.
+        lines = [f"{counts['private']} private, {counts['unlisted']} unlisted"]
+        if logins or unknown:
+            lines.append("Logged-in captures can expose credentials.")
+        for profile in profiles:
+            label = "logged-in " if profile["logged_in"] else ""
+            count = profile["count"]
+            sites = ", ".join(host for host, _ in profile["domains"].most_common(100))
+            status = "Dangerous to share" if profile["dangerous"] else "Unlisted" if profile["unlisted"] else "Safe to share"
+            lines.append(f"{profile['name']} · {count} {label}snapshot{'s' if count != 1 else ''} · {status} · {sites}")
+        return scope, "\n".join(lines)
+
     favicon = lru_cache(maxsize=1024)(domain_favicon_url)
     for profile in profiles:
         # Limit HTML and favicon lookups even for a collection spanning millions of hosts.

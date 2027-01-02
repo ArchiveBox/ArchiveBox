@@ -562,6 +562,7 @@ def test_static_export_uses_captured_pages_and_file_viewers(tmp_path, browser_ru
     destination = tmp_path / "offline"
     result = run_archivebox_cmd(
         ["manage", "site_export", "--format", "html", "--query", "", "--destination", str(destination)],
+        input="y\n",
         cwd=collection,
     )
     assert result.returncode == 0, result.stderr + result.stdout

@@ -201,7 +201,11 @@ def test_list_exports_reuse_query_and_writers_with_native_cli_filters(initialize
             assert [row["id"] for row in rows] == [expected]
             assert "config" not in rows[0] and "notes" not in rows[0]
     destination = tmp_path / "compiled"
-    result = run_archivebox_cmd([*base, "--format", "html_zip", "--output", str(destination)], timeout=30)
+    archive = [*base, "--format", "html_zip", "--output", str(destination)]
+    declined = run_archivebox_cmd(archive, input="n\n", timeout=30)
+    assert declined.returncode == 2 and "Export as Static HTML?" in declined.stderr
+    assert not destination.exists()
+    result = run_archivebox_cmd(archive, input="y\n", timeout=30)
     assert result.returncode == 0, result.stderr
     with zipfile.ZipFile(destination / "site.zip") as bundle:
         manifest = json.loads(bundle.read("pages.json"))
@@ -214,7 +218,11 @@ def test_list_exports_reuse_query_and_writers_with_native_cli_filters(initialize
     urls = [record["url"] for record in records]
     for format in ("html", "html_zip"):
         directory = tmp_path / format
-        result = run_archivebox_cmd(["list", "--export-query", query, "--format", format, "--output", str(directory)], timeout=30)
+        result = run_archivebox_cmd(
+            ["list", "--export-query", query, "--format", format, "--output", str(directory)],
+            input="y\n",
+            timeout=30,
+        )
         assert result.returncode == 0, result.stderr
         if format == "html_zip":
             with zipfile.ZipFile(directory / "site.zip") as bundle:
@@ -612,6 +620,50 @@ def test_folder_export_defaults_to_configured_content_search(admin_client, admin
     )
     assert response.status_code == 200
     assert exported_ids(response, "jsonl") == {str(snapshot.pk)}
+
+
+def test_share_sheet_download_review(live_server, admin_user, browser_runtime, settings):
+    from playwright.sync_api import expect, sync_playwright
+
+    from archivebox.machine.models import Process
+    from archivebox.personas.models import Persona
+
+    set_machine_config(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
+    settings.CONFIG = settings.CONFIG.model_copy(update={"BASE_URL": live_server.url, "SERVER_SECURITY_MODE": "safe-onedomain-nojsreplay"})
+    folder = Folder.objects.create(name="Hacker News", created_by=admin_user)
+    for url, name, config in (
+        ("https://news.ycombinator.com/", "Anonymous", {"PERMISSIONS": "public"}),
+        ("https://github.com/ArchiveBox/ArchiveBox", "GitHub", {"PERMISSIONS": "private", "_PERSONA_COOKIES": True}),
+    ):
+        crawl = Crawl.objects.create(urls=url, created_by=admin_user, persona=Persona.get_or_create_named(name))
+        Snapshot.objects.create(url=url, crawl=crawl, folder=folder, config=config)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
+        page = browser.new_page()
+        page.goto(f"{live_server.url}/admin/login/")
+        page.locator("#id_username").fill(admin_user.username)
+        page.locator("#id_password").fill("testpassword")
+        page.locator('input[type="submit"]').click()
+        page.goto(f"{live_server.url}/admin/core/snapshot/?folder={folder.pk}")
+        for format in ("wacz", "html_zip"):
+            page.locator('a.folder-link[title="Hacker News"]').hover()
+            page.get_by_role("button", name="Actions for Hacker News").click()
+            page.locator(".folder-menu:visible").get_by_text("Share", exact=True).click()
+            sheet = page.locator(".snapshot-permissions-menu:visible")
+            sheet.locator("[data-share-export]").click()
+            sheet.locator(f'[data-export-format="{format}"]').click()
+            review = page.get_by_role("dialog", name="Review sharing")
+            expect(review).to_contain_text("Safe to share")
+            expect(review).to_contain_text("1 logged-in snapshot")
+            expect(review.locator("[data-anonymize]")).to_be_visible()
+            expect(review.locator("[data-share-confirm]")).to_be_disabled()
+            review.locator("[data-share-consent]").check()
+            expect(review.locator("[data-share-confirm]")).to_be_enabled()
+            review.get_by_role("button", name="Cancel share").click()
+            expect(review).to_have_count(0)
+            expect(page.locator(".snapshot-export-status")).to_have_count(0)
+        browser.close()
+    assert not Process.objects.filter(worker_type="site-export").exists()
 
 
 def test_feed_links_keep_the_dropdown_and_use_request_permissions(live_server, admin_user, browser_runtime, settings):

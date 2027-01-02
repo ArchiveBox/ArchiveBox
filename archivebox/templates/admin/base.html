@@ -135,6 +135,7 @@
 
     {% get_current_timezone as TIME_ZONE %}
     <body data-time-zone="{{ TIME_ZONE }}" class="{% if is_popup %}popup {% endif %}{% block bodyclass %}{% endblock %}" data-admin-utc-offset="{% now "Z" %}">
+        <template data-share-dialog>{% include "admin/share.html#review_dialog" %}</template>
         <a class="skip-to-content-link" href="#content">Skip to main content</a>
         {% include 'progressbar.html' %}
 

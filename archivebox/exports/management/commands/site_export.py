@@ -102,6 +102,23 @@ class Command(BaseCommand):
                 # Start after queue admission so waiting does not spend its budget.
                 signal.alarm((process.timeout if process else 0) or CONSTANTS.MAX_HOOK_RUNTIME_SECONDS)
                 queryset = get_export_queryset(query, user=user, public_only=options["public_only"], selection_before=before)
+                if process:
+                    from archivebox.core.share_review import approved_captures
+                    from archivebox.exports.export_service import export_approval
+
+                    # Reapply consent to the writer's actual SQL, including
+                    # continuations. A new login can appear while queued.
+                    _, scope = export_approval(process)
+                    approved = approved_captures(queryset, scope)
+                    if queryset.exclude(pk__in=approved.values("pk")).exists():
+                        raise CommandError("The selection changed. Review these captures again.")
+                    queryset = approved
+                elif getattr(self, "_called_from_command_line", False):
+                    # Only the CLI has a terminal. Internal Python callers pass
+                    # an already authorized selection to the writer.
+                    from archivebox.exports.export_service import review_cli_export
+
+                    queryset = review_cli_export(queryset, options["format"], user)
                 previous = None
                 if options["previous"]:
                     prior = Process.objects.get(

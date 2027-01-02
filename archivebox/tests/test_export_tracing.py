@@ -38,7 +38,8 @@ import gzip
 from pathlib import Path
 from archivebox.core.models import Snapshot, ArchiveResult
 from archivebox.crawls.models import Crawl
-crawl = Crawl.objects.create(urls='https://news.ycombinator.com/')
+from archivebox.personas.models import Persona
+crawl = Crawl.objects.create(urls='https://news.ycombinator.com/', persona=Persona.get_or_create_named('Anonymous'))
 snapshot = Snapshot.objects.create(url=crawl.urls, crawl=crawl, config={{'PERMISSIONS': 'public'}})
 body = gzip.decompress(Path({str(fixture)!r}).read_bytes())
 output = snapshot.output_dir / 'dom/output.html'

@@ -505,7 +505,8 @@ from archivebox.machine.models import Process
 
 user = get_user_model().objects.create_superuser(username="export-api", password="export-api")
 token = APIToken.objects.create(created_by=user)
-crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=user)
+from archivebox.personas.models import Persona
+crawl = Crawl.objects.create(urls="https://news.ycombinator.com/", created_by=user, persona=Persona.get_or_create_named("Anonymous"))
 root = Folder.objects.create(name="Hacker News", created_by=user)
 child = Folder.objects.create(name="Recent", parent=root, created_by=user)
 fixture = Path(FIXTURE_PATH)
@@ -540,7 +541,15 @@ for target in (outside, exports / "linked"):
     response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"query": query, "directory": str(target)}), content_type="application/json", **headers)
     assert response.status_code == 400, response.status_code
 assert not Process.objects.filter(worker_type="site-export").exists()
-response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"query": query, "directory": str(Path.cwd() / "exports")}), content_type="application/json", **headers)
+def start_export(format, directory=None):
+    endpoint = f"/api/v1/core/snapshots/export/{format}"
+    fields = {"query": query, "directory": directory}
+    review = client.post(endpoint, fields, content_type="application/json", **headers)
+    assert review.status_code == 200 and "Includes private snapshots" in review.json()["review"], review.content
+    fields.update(share_action="confirmed", confirmation=review.json()["confirmation"])
+    return client.post(endpoint, fields, content_type="application/json", **headers)
+
+response = start_export("html_zip", str(Path.cwd() / "exports"))
 assert response.status_code == 202, response.content
 job = response.json()
 process = Process.objects.get(pk=job["id"])
@@ -554,7 +563,7 @@ os.kill(process.pid, signal.SIGSTOP)
 try:
     queued = []
     for ahead, export_format in ((1, "html_zip"), (2, "wacz")):
-        response = client.post(f"/api/v1/core/snapshots/export/{export_format}", json.dumps({"query": query}), content_type="application/json", **headers)
+        response = start_export(export_format)
         assert response.status_code == 202, response.content
         waiting = response.json()
         queued.append(waiting)
@@ -569,7 +578,7 @@ try:
     # A directory accepted by the web request can change while another export runs.
     subdir = exports / "pending"
     subdir.mkdir()
-    response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"query": query, "directory": str(subdir)}), content_type="application/json", **headers)
+    response = start_export("html_zip", str(subdir))
     assert response.status_code == 202 and response.json()["status"] == "queued"
     pending = response.json()["id"]
     subdir.rmdir()
@@ -619,10 +628,10 @@ async def download_asgi():
     assert str(archive_path) not in {file.path for file in psutil.Process().open_files()}
 asyncio.run(download_asgi())
 # A killed exporter must not leave a stale lock blocking later jobs.
-response = client.post("/api/v1/core/snapshots/export/wacz", json.dumps({"query": query}), content_type="application/json", **headers)
+response = start_export("wacz")
 interrupted = Process.objects.get(pk=response.json()["id"])
 os.kill(interrupted.pid, signal.SIGSTOP)
-response = client.post("/api/v1/core/snapshots/export/html_zip", json.dumps({"query": query}), content_type="application/json", **headers)
+response = start_export("html_zip")
 following = response.json()
 assert following["status"] == "queued" and following["queued_ahead"] == 1, following
 interrupted_os_process = psutil.Process(interrupted.pid)
@@ -634,8 +643,9 @@ following_process = Process.objects.get(pk=following["id"])
 assert following_process.wait(timeout=30) == 0, following_process.stderr_file.read_text()
 # Real small-budget jobs exercise continuation, queue fairness and cancellation
 # without constructing multi-gigabyte test archives.
-from archivebox.exports.export_service import launch_export
-first_part = launch_export(query=query, user=user, directory=str(Path.cwd() / "exports"), format="wacz", max_bytes=8192, parts=True)
+from archivebox.exports.export_service import export_approval, launch_export
+approval, _ = export_approval(Process.objects.get(pk=queued[1]["id"]))
+first_part = launch_export(query=query, user=user, directory=str(Path.cwd() / "exports"), format="wacz", max_bytes=8192, parts=True, approval=approval)
 assert first_part.wait(timeout=30) == 0, first_part.stderr_file.read_text()
 part_url = f"/api/v1/core/snapshots/exports/{first_part.pk}"
 first_status = client.get(part_url, **headers).json()
@@ -659,7 +669,7 @@ recent = {item["id"]: item for item in history.json()["jobs"]}
 assert recent[first_status["id"]]["download_url"] and not recent[first_status["id"]]["next_url"]
 assert recent[second_part["id"]]["next_url"] and recent[second_part["id"]]["ended_at"]
 # Hold a real unrelated export so the requested third part waits in the queue.
-blocker = launch_export(query=query, user=user, directory=str(Path.cwd() / "exports"), format="wacz", parts=True)
+blocker = launch_export(query=query, user=user, directory=str(Path.cwd() / "exports"), format="wacz", parts=True, approval=approval)
 os.kill(blocker.pid, signal.SIGSTOP)
 try:
     third_part = client.post(second_status["next_url"], **headers).json()
@@ -703,6 +713,22 @@ assert response.status_code == 200
 with zipfile.ZipFile(io.BytesIO(b"".join(response.streaming_content))) as bundle:
     assert [page["url"] for page in json.loads(bundle.read("pages.json"))] == [saved[0][0].url]
 response.close()
+# A pre-review download URL or continuation cannot authorize a new job.
+(Path(first_part.pwd) / "approval").unlink()
+assert client.get(first_status["download_url"], **headers).status_code == 409
+assert client.post(first_status["next_url"], **headers).status_code == 409
+
+# A login discovered after consent cannot ride along in a queued archive.
+from archivebox.exports.export_service import export_lock
+with export_lock():
+    waiting = start_export("wacz")
+    assert waiting.status_code == 202 and waiting.json()["status"] == "queued", waiting.content
+    Snapshot.objects.filter(pk=saved[2][0].pk).update(config={"PERMISSIONS": "private", "_PERSONA_COOKIES": True})
+assert client.get(waiting.json()["status_url"], **headers).status_code == 200
+worker = Process.objects.get(pk=waiting.json()["id"])
+assert worker.wait(timeout=30) == 1, worker.stderr_file.read_text()
+assert "Review these captures again" in worker.stderr_file.read_text()
+assert not Path(waiting.json()["result"]["destination"]).exists()
 Snapshot.objects.filter(pk=saved[0][0].pk).update(config={"PERMISSIONS": "private"})
 response = client.get(public["download_url"])
 assert response.status_code == 409, response.content

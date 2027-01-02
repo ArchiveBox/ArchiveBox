@@ -12,6 +12,7 @@ from archivebox.misc.serve_static import RangedFileReader, _is_asgi_request, _st
 from django.contrib.admin.options import IncorrectLookupParameters
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import SuspiciousOperation, ValidationError
+from django.core.signing import BadSignature
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -248,7 +249,14 @@ def snapshot_export_view(request, format, *, api=False):
         if getattr(snapshots, "search_partial", False):
             response["X-ArchiveBox-Search-Partial"] = "1"
         return response
-    from archivebox.exports.export_service import export_jobs, launch_export
+    from archivebox.exports.export_service import (
+        export_directory,
+        export_jobs,
+        export_log_prefix,
+        export_question,
+        export_signer,
+        launch_export,
+    )
 
     if date := query.get("crawl_date"):
         from archivebox.search.query import crawl_date_filters
@@ -264,6 +272,8 @@ def snapshot_export_view(request, format, *, api=False):
     if request.method == "POST":
         from archivebox.api.auth import token_from_request
 
+        if public_only and request.POST.get("share_action", "save") != "save":
+            return HttpResponse(status=403)
         if not public_only and not token_from_request(request):
             from django.middleware.csrf import CsrfViewMiddleware
 
@@ -273,12 +283,32 @@ def snapshot_export_view(request, format, *, api=False):
         directory = request.POST.get("directory") if not public_only else None
         if directory and not Path(directory).is_absolute():
             return HttpResponseBadRequest("Enter an absolute server directory path.")
+        from archivebox.core.share_review import confirm_share
+
+        try:
+            parent = export_directory(directory or str(CONSTANTS.DATA_DIR / "exports"), format)
+            signer = export_signer(export_log_prefix(query=query, user=user, public_only=public_only), format, parent)
+            approval, result = confirm_share(
+                request,
+                snapshots,
+                destination=export_question(format),
+                signer=signer,
+            )
+        except ValueError as exc:
+            return HttpResponseBadRequest(str(exc))
+        # A public job is downloadable by anyone with its URL. A visitor
+        # cannot consent to publishing another person's logins.
+        if public_only and result:
+            return HttpResponse("Export these captures from the signed-in Library.", status=403, content_type="text/plain")
+        if result:
+            return JsonResponse(result)
         try:
             process = launch_export(
                 query=query.urlencode(),
                 user=user if user.is_authenticated else None,
                 public_only=public_only,
-                directory=directory or str(CONSTANTS.DATA_DIR / "exports"),
+                directory=str(parent),
+                approval=approval,
                 format=format,
                 max_bytes=MAX_ARCHIVE_BYTES if format in ARCHIVE_FILES else None,
                 parts=True,
@@ -296,7 +326,7 @@ def snapshot_export_view(request, format, *, api=False):
 
 @never_cache
 def snapshot_export_job_view(request, process_id, *, action="status", api=False):
-    from archivebox.exports.export_service import export_jobs, export_log_prefix
+    from archivebox.exports.export_service import export_approval, export_jobs, export_log_prefix
     from archivebox.machine.models import Process
 
     try:
@@ -329,6 +359,14 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
     process = next((job for job in jobs if job.pk == process.pk), None)
     if process is None:
         return HttpResponse(status=404)
+    approval = ""
+    if action in {"download", "next"}:
+        # An old job or a missing grant is never proof of review, even
+        # for a superuser following a saved download link.
+        try:
+            approval, _ = export_approval(process)
+        except (BadSignature, OSError, ValueError):
+            return HttpResponse("Review these snapshots and export again.", status=409)
     if action in {"cancel", "next"}:
         if request.method != "POST":
             from django.http import HttpResponseNotAllowed
@@ -365,6 +403,7 @@ def snapshot_export_job_view(request, process_id, *, action="status", api=False)
                         format=value("--format"),
                         max_bytes=int(value("--max-bytes", str(MAX_ARCHIVE_BYTES))),
                         previous=process,
+                        approval=approval,
                         parts=True,
                     )
                 following = export_jobs(query=query, user=principal, public_only=public_only, process_id=following.pk)[0]
