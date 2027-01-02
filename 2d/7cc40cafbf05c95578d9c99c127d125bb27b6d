@@ -1,0 +1,19 @@
+archivebox/personas/forms.py
+  s_d98318136cd007::t_890b16b420fb25 63-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2d7cc40cafbf05c95578d9c99c127d125bb27b6d",
+  "prompts": {},
+  "sessions": {
+    "s_d98318136cd007": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cf8d-8678-7be1-b2c0-643e234b4182",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Nick Sweeting <git@sweeting.me>"
+    }
+  }
+}
