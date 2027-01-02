@@ -2534,6 +2534,20 @@ def test_snapshot_change_form_saves_new_folder_on_mobile(configured_snapshot_adm
         share.get_by_role("button", name="Share anyway").click()
         expect(unlisted).to_be_checked()
         expect(share.get_by_label("Share URL")).to_be_visible()
+        export = share.get_by_role("button", name="Export", exact=True)
+        export.click(timeout=4000)
+        formats = share.get_by_role("menu", name="Export snapshots")
+        expect(formats.get_by_role("menuitem", name="All-in-one WACZ")).to_be_visible()
+        bounds = formats.bounding_box()
+        assert bounds and 0 <= bounds["x"] < bounds["x"] + bounds["width"] <= 390
+        page.keyboard.press("Escape")
+        expect(formats).to_be_hidden()
+        expect(share).to_be_visible()
+        export.click()
+        with page.expect_download() as download:
+            formats.get_by_role("menuitem", name="JSONL").click()
+        assert [json.loads(line)["url"] for line in download.value.path().read_text().splitlines()] == [snapshot.url]
+        expect(share).to_be_visible()
         with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/set-permissions/")) as changed:
             share.get_by_role("menuitemradio", name="Private").click()
             share.locator("[data-share-save]").click()
@@ -3419,6 +3433,12 @@ def test_change_form_sharing(configured_snapshot_admin, browser_runtime, admin_u
         for record, label in [(folder, "Folder Research"), (smart, "Smart Folder Public records")]:
             dialog = open_share(record)
             expect(dialog.locator(".abx-share-heading")).to_have_text(f"Share: {label}")
+            dialog.get_by_role("button", name="Export", exact=True).click()
+            formats = dialog.get_by_role("menu", name="Export snapshots")
+            csv_url = require(formats.get_by_role("menuitem", name="CSV").get_attribute("href"))
+            assert parse_qs(urlsplit(csv_url).query)["folder"] == [str(record.pk)]
+            page.keyboard.press("Escape")
+            expect(formats).to_be_hidden()
             expect(dialog.get_by_role("menuitemradio")).to_have_count(2)
             expect(dialog.get_by_label("Add person")).to_be_visible()
             dialog.get_by_role("menuitemradio", name="Private").click()
@@ -3436,6 +3456,12 @@ def test_change_form_sharing(configured_snapshot_admin, browser_runtime, admin_u
             dialog = open_share(record)
             link = reverse("admin:core_snapshot_changelist", query={key: record.pk})
             expect(dialog.get_by_label("Share URL")).to_have_value(origin + link)
+            dialog.get_by_role("button", name="Export", exact=True).click()
+            formats = dialog.get_by_role("menu", name="Export snapshots")
+            csv_url = require(formats.get_by_role("menuitem", name="CSV").get_attribute("href"))
+            assert parse_qs(urlsplit(csv_url).query)[key] == [str(record.pk)]
+            page.keyboard.press("Escape")
+            expect(formats).to_be_hidden()
             expect(dialog.get_by_role("link", name="Edit individual snapshot permissions")).to_have_attribute("href", link)
             expect(dialog.get_by_label("Add person")).to_have_count(0)
             if key == "persona":

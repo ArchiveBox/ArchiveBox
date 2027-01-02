@@ -154,6 +154,8 @@ def change_form_share(context):
         return None
     if not (request.user.has_perm("core.view_snapshot") or request.user.has_perm("core.change_snapshot")):
         return None
+    from archivebox.exports.templatetags.export_tags import snapshot_export_menu
+
     scope = "crawl_schedule" if model == "crawlschedule" else model
     if model == "crawlschedule":
         from archivebox.core.sidebar_schedules import _schedule_name
@@ -163,6 +165,7 @@ def change_form_share(context):
         name = obj.name
     share = {
         "mode": "tags" if model == "tag" else scope,
+        "exports": snapshot_export_menu(request, {scope: obj.pk}),
         "name": name,
         "filter": reverse("admin:core_snapshot_changelist", query={scope: obj.pk}),
     }

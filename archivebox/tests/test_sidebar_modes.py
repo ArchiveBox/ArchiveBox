@@ -314,6 +314,12 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         expect(share.locator(".abx-share-heading")).to_have_text("Share: Tag python")
         expect(share.locator(".abx-share-heading use")).to_have_attribute("href", "#library-tag")
         tag_link = share.get_by_label("Share URL").input_value()
+        share.get_by_role("button", name="Export", exact=True).click()
+        formats = share.get_by_role("menu", name="Export snapshots")
+        csv_url = require(formats.get_by_role("menuitem", name="CSV").get_attribute("href"))
+        assert parse_qs(urlsplit(csv_url).query)["tag"] == [str(python_tag_id)]
+        page.keyboard.press("Escape")
+        expect(formats).to_be_hidden()
         trigger = sidebar.get_by_role("button", name="Actions for python", exact=True)
         page.mouse.move(1, 1)
         expect(trigger.locator("..")).to_have_css("opacity", "1")

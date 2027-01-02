@@ -2869,6 +2869,7 @@ html.archivebox-native-app:has(body > #progress-monitor) #progress-monitor #prog
     [data-share-people] + .share-scope ~ .share-link { border-top: 0; margin-top: 0; }
     .share-link input { background: light-dark(#f7f9fc, var(--base)); color: light-dark(#506078, var(--muted)); }
     [data-copy-link], [data-send-email] { color: white; background: #862447; font-weight: 600; white-space: nowrap; }
+    [data-share-export] { height: 31px; padding: 0 7px; border: 1px solid light-dark(#dbe1e9, var(--line)); }
     [data-copy-link] { height: 31px; gap: 5px; font-size: 12px; }
     [data-copy-link]:hover, [data-send-email]:hover { background: #6d1537; }
     .share-edit-snapshots { justify-content: center; margin-top: 8px; padding: 10px 0 4px; color: light-dark(#862447, #ef91a6); font-size: 12px; font-weight: 600; text-decoration: none; }

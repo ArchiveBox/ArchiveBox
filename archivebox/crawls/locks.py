@@ -346,7 +346,14 @@ def crawl_lifecycle_lock(crawl_id: str, *, blocking: bool = True, concurrent: bo
         # A separate queued row would survive its PID and block the successor.
         # A parallel crawl uses the existing parent-linked Process claim.
         # Its heartbeat and release must never rewrite the primary crawl's ID.
-        temporary = concurrent or (not uses_crawl_claims() and process.process_type != Process.TypeChoices.ORCHESTRATOR)
+        # _crawl_owners excludes hooks and binaries, including embedded Python
+        # callers classified as binaries. A claim on their own row would be
+        # invisible to peers even on a machine with an explicit identity.
+        temporary = (
+            concurrent
+            or process.process_type in (Process.TypeChoices.HOOK, Process.TypeChoices.BINARY)
+            or (not uses_crawl_claims() and process.process_type != Process.TypeChoices.ORCHESTRATOR)
+        )
         previous_env, previous_retry = process.env, process.retry_at
         while True:
             try:

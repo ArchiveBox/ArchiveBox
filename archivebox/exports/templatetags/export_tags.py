@@ -54,3 +54,16 @@ def snapshot_export_actions(context, export_urls):
             ),
         )
     return {"first": first, "links": mark_safe("".join(links))}
+
+
+def snapshot_export_menu(request, filters):
+    """Keep Share scoped to the saved record, independent of the open Library search."""
+    from django.template.loader import render_to_string
+
+    from archivebox.exports.urls import build_snapshot_export_urls
+
+    return render_to_string(
+        "exports/snapshot_export_links.html",
+        {"export_urls": build_snapshot_export_urls(filters, request=request), "export_menu": True, "export_id": "share"},
+        request=request,
+    )

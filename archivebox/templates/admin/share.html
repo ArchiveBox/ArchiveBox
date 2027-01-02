@@ -1,3 +1,4 @@
+{% load static %}
       <span class="snapshot-permissions-menu" role="dialog" aria-label="Share" popover="manual" data-snapshot-permissions-menu>
         <span class="abx-share-body"><span data-share-edit>
         <span class="abx-share-heading"><span>Share:</span> <button type="button" aria-label="Close" data-share-close><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></span>
@@ -23,6 +24,14 @@
         <span class="share-link" hidden>
           <input readonly aria-label="Share URL" type="text">
           <button type="button" data-copy-link><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg><span>Copy link</span></button>
+          <button type="button" data-share-export aria-label="Export" title="Export" aria-haspopup="menu" aria-expanded="false" hidden>{% include "django_admin_change_form/action_icon.html" with action="download" %}</button>
+          <span class="folder-menu" popover role="menu" aria-label="Export snapshots">{{ share.exports }}</span>
+          <template data-export-assets>
+            <link rel="stylesheet" href="{% static 'django_folder_sidebar/folders.css' %}">
+            <link rel="stylesheet" href="{% static 'library/folders.css' %}">
+            <script src="{% static 'django_folder_sidebar/folders.js' %}"></script>
+          </template>
+          <script type="module" src="{% static 'exports.js' %}"></script>
         </span>
 
         {% if perms.core.change_snapshot %}
