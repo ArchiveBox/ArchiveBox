@@ -521,7 +521,9 @@ def test_invalid_crawl_submission_leaves_no_work(client, api_headers, edit, stat
     from archivebox.machine.models import ConfigSet
 
     before = Crawl.objects.count(), ConfigSet.objects.count()
-    response = client.post("/api/v1/crawls/crawls", data={"urls": [URL], "tags": ["art"], **edit}, content_type="application/json", **api_headers)
+    response = client.post(
+        "/api/v1/crawls/crawls", data={"urls": [URL], "tags": ["art"], **edit}, content_type="application/json", **api_headers
+    )
     assert response.status_code == status, response.content
     assert (Crawl.objects.count(), ConfigSet.objects.count()) == before
 
@@ -529,7 +531,9 @@ def test_invalid_crawl_submission_leaves_no_work(client, api_headers, edit, stat
 def test_crawl_edit_then_delete(client, api_headers):
     from archivebox.machine.models import ConfigSet
 
-    response = client.post("/api/v1/crawls/crawls", data={"urls": [URL], "config": {"CRAWL_MAX_URLS": 1}}, content_type="application/json", **api_headers)
+    response = client.post(
+        "/api/v1/crawls/crawls", data={"urls": [URL], "config": {"CRAWL_MAX_URLS": 1}}, content_type="application/json", **api_headers
+    )
     assert response.status_code == 200, response.content
     crawl = Crawl.objects.get(pk=response.json()["id"])
     path = f"/api/v1/crawls/crawl/{crawl.pk}"
