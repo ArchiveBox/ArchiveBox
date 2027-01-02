@@ -164,6 +164,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
             page.set_viewport_size({"width": width, "height": 900})
             buttons = page.locator(".actions-top .action-buttons .button")
             toggle = page.locator(".actions-top .action-menu-toggle")
+            trigger = None
             if width == 390:
                 expect(toggle).to_be_visible()
                 expect(buttons.first).to_be_hidden()
@@ -181,6 +182,7 @@ def test_admin_controls_and_plugin_presets_on_mobile(live_server, browser_runtim
                 box = require(control.bounding_box())
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
                 if width == 390:
+                    assert trigger is not None
                     assert box["height"] == 44
                     assert box["y"] >= trigger["y"] + trigger["height"]
             page.screenshot(path=str(output / f"crawl-actions-{width}.png"))

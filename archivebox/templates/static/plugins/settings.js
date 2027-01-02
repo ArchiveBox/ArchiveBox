@@ -9,7 +9,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Shared settings reveal invalid controls in hidden tabs before saving.
         // Django admin's default novalidate otherwise bypasses that handler.
         form.noValidate = false;
-        const value = input => input.multiple ? JSON.stringify([...input.selectedOptions].map(option => option.value)) : input.type === 'checkbox' || input.type === 'radio' ? input.checked : input.value;
+        const value = input => input instanceof HTMLSelectElement && input.multiple ? JSON.stringify([...input.selectedOptions].map(option => option.value)) : input.type === 'checkbox' || input.type === 'radio' ? input.checked : input.value;
         const inputs = [...settings.querySelectorAll('.plugin-config-input[name][data-config-key]')];
         const original = new Map(inputs.map(input => [input, value(input)]));
         const pending = [...form.querySelectorAll('[name="settings_changed"]')].map(input => input.value);

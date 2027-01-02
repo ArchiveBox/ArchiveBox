@@ -294,7 +294,7 @@ def test_unconfigured_superuser_banner_uses_browser_assisted_setup_wizard():
         "Auth: Sign-in method & password reset setup",
         "Permissions: Which users can see captures and submit new URLs",
         "Storage: Where your data is stored",
-        "AI: Setup Inference Providers for AI-Based Features (Optional)",
+        "AI: LLM API Keys (Optional)",
         "Persona: Logins & configurations used during archiving",
     ]
     assert all(row.findtext("summary/small") for row in rows)

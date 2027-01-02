@@ -26,5 +26,10 @@
 {% block extrahead %}{{ block.super }}{{ form.media }}{% endblock %}
 {% block title %}{{ title }}{% endblock %}
 {% block extrastyle %}{{ block.super }}{% include "importers/style.html" %}{% endblock %}
-{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; <a href="{% url 'importers:index' %}">Importers</a>{% if source %} &rsaquo; {{ source.name }}{% endif %}</div>{% endblock %}
+{% block nav-breadcrumbs %}
+  {% if request.resolver_match.url_name == 'index' %}{{ block.super }}{% else %}
+    {% url 'importers:index' as importers_url %}
+    {% include "django_abx_search/change_list/breadcrumbs.html" with parent_url=importers_url parent_label="Importers" %}
+  {% endif %}
+{% endblock %}
 {% block content %}{% if not setup_editor %}<main class="importers">{% block importer_content %}{% endblock %}</main>{% endif %}{% endblock %}

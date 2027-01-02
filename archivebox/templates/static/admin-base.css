@@ -931,11 +931,6 @@ body.change-list #changelist .actions-right {
     margin-right: 8px;
 }
 
-body.change-list #changelist .actions-tags {
-    display: none;
-    align-items: center;
-}
-
 /* Changelist layout */
 body.change-list #changelist {
     display: grid;

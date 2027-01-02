@@ -165,9 +165,9 @@
       <iframe title="Storage setup" data-src="{% url 'storage:index' %}?setup=1"></iframe>
     </details>
     <details data-section="providers" data-status="{% if has_provider %}ready{% else %}optional{% endif %}">
-      <summary>AI: Setup Inference Providers for AI-Based Features (Optional)
+      <summary>AI: LLM API Keys (Optional)
         <svg class="abx-setup-icon" aria-hidden="true" viewBox="0 0 24 24" color="light-dark(#5256bd, var(--blue))"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8ZM19 2v6m-3-3h6m-3 12v4m-2-2h4"/></svg>
-        <small>ArchiveBox Agent and browser imports</small>
+        <small>ArchiveBox Agent and AI crawl features</small>
       </summary>
       <iframe title="LLM Provider API Keys" data-src="{% url 'importers:index' %}?setup=1"></iframe>
     </details>
