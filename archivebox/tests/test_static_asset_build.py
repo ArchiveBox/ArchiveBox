@@ -62,7 +62,7 @@ def test_snapshot_list_assets_keep_relative_urls_and_order(tmp_path):
     css = (tmp_path / "snapshot-list.css").read_text()
     assert "@import" not in css
     urls = [url for _, url in re.findall(r"""url\((['"]?)(.*?)\1\)""", css)]
-    assert {"admin/img/search.svg", "admin/img/sorting-icons.svg", "fonts/open-sans/latin-normal.woff2"} <= set(urls)
+    assert {"admin/img/tooltag-add.svg", "admin/img/sorting-icons.svg", "fonts/open-sans/latin-normal.woff2"} <= set(urls)
     for url in urls:
         if url.startswith("data:image/svg+xml,"):
             # The progress monitor embeds its icon directly in the stylesheet.

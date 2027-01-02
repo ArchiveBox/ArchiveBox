@@ -73,7 +73,7 @@ def update_snapshots(rows, operation, *, batch_size, wait_for_turn=None):
                             mp_context=get_context("spawn"),
                             initializer=_start_update_worker,
                             initargs=(connection.settings_dict["NAME"],),
-                        )
+                        ),
                     )
             if pool is None:
                 for crawl_id, ids in groups.items():

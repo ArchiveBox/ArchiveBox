@@ -3,7 +3,7 @@
 {% block bodyclass %}{{ block.super }} webhook-page{% endblock %}
 {% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'api/webhooks.css' %}">{% endblock %}
 {% block extrahead %}{{ block.super }}<script src="{% static 'api/webhooks.js' %}" defer></script>{% endblock %}
-{% block breadcrumbs %}<div class="breadcrumbs"><a href="/admin/">Admin</a> &rsaquo; Rules</div>{% endblock %}
+{% block nav-breadcrumbs %}{% include "django_abx_search/change_list/breadcrumbs.html" with title="Rules" %}{% endblock %}
 {% block content %}
 <div class="webhooks" id="webhooks" data-url="{% url 'rules:index' %}" data-api-url="/api/v1/openapi.json">
 {% csrf_token %}

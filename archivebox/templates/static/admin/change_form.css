@@ -1,23 +1,9 @@
-.admin-settings-save-footer {
-  display: flex;
-  flex: 1 0 100%;
-  grid-column: 1 / -1;
-  justify-content: flex-end;
-  margin-top: 12px;
-  gap: 10px;
-  flex-wrap: wrap;
-}
+/* Machine has a Save at the bottom of every settings panel. Keep the
+   top actions in document flow while browsing long configuration forms. */
+body.model-machine #content .admin-toolbar:has(.admin-toolbar-title) { position: static; }
 @media (max-width: 640px) {
   .admin-toolbar .ab-settings-save-top { grid-column: -2 / -1; }
-  .admin-settings-save-footer .admin-btn { min-height: 40px; }
 }
-#content .admin-settings-save-footer .admin-btn.admin-btn-primary {
-    background: linear-gradient(#a2395d, #812341);
-    border-color: #781b3c;
-    color: white;
-}
-/* Settings already have a second Save at the end of the form. */
-#content .admin-toolbar:has(.ab-settings-save-top):not(.is-dirty) { position: static; }
 #content .admin-toolbar:has(.admin-toolbar-title) {
     .snapshot-export-links { display: grid !important; gap: 0 !important; }
     .snapshot-export-links a {

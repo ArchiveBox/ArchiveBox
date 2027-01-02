@@ -1,5 +1,9 @@
-{% extends "django_abx_search/change_list/base.html" %}
+{% extends "django_abx_search/change_list/change_list.html" %}
 {% load static %}
+{# The base admin and bundled snapshot assets include the same controls for
+   embedded panels. Load them only once per page. #}
+{% block change_list_styles %}{% endblock %}
+{% block change_list_scripts %}{% endblock %}
 {% block changelist_css %}{% if not snapshot_list_assets %}{{ block.super }}{% endif %}{% endblock %}
 {% block jsi18n %}{% static 'admin/jsi18n.js' %}{% endblock %}
 {% block extrastyle %}

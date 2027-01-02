@@ -18,6 +18,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils import timezone
+from django.utils.dateformat import DateFormat
 from django.utils.functional import cached_property
 from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import mark_safe
@@ -655,15 +656,14 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     paginator = AcceleratedPaginator
     show_full_result_count = False
     list_display = (
-        "short_id",
-        "permissions_badge",
-        "created_at",
+        "created_at_display",
         "owner",
+        "crawl_label",
+        "permissions_badge",
         "num_total_snapshots",
         "depth",
         "status_with_stop_reason",
         "pause_resume_control",
-        "label",
         "notes_preview",
         "urls_preview",
         "schedule_str",
@@ -737,8 +737,8 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
     )
     list_per_page = 50
     actions = (
-        "pause_selected_crawls",
         "resume_selected_crawls",
+        "pause_selected_crawls",
         "seal_selected_crawls",
         "delete_selected_batched",
         "set_crawl_permissions",
@@ -957,7 +957,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         else:
             messages.warning(request, "No active crawls were selected to pause.")
 
-    @admin.action(description="Resume", permissions=["change"])
+    @admin.action(description="Start", permissions=["change"])
     def resume_selected_crawls(self, request, queryset):
         resumed = queryset.resume()
         if resumed:
@@ -965,7 +965,7 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
         else:
             messages.warning(request, "No paused or sealed crawls were selected to resume.")
 
-    @admin.action(description="Seal", permissions=["change"])
+    @admin.action(description="Stop", permissions=["change"])
     def seal_selected_crawls(self, request, queryset):
         sealed = queryset.seal()
         if sealed is None:
@@ -1080,17 +1080,31 @@ class CrawlAdmin(PermissionsAdminMixin, ConfigEditorMixin, BaseModelAdmin):
             )
         return format_html('<span class="crawl-status crawl-status--{}">{}</span>', obj.status, status)
 
-    @admin.display(description="ID", ordering="id")
-    def short_id(self, obj):
-        from archivebox.core.sidebar_crawls import _crawl_name
+    @admin.display(description="Date", ordering="created_at")
+    def created_at_display(self, obj):
+        # Django links the first column to the change form. Keep the date
+        # and time together so the whole timestamp is one keyboard target.
+        created = timezone.localtime(obj.created_at)
+        return format_html(
+            '<time class="snapshot-created-at" datetime="{}">'
+            '<span class="snapshot-created-at__date">{}</span><span class="snapshot-created-at__time">{}</span></time>',
+            created.isoformat(),
+            created.date().isoformat(),
+            DateFormat(created).format("g:i A"),
+        )
 
-        name = _crawl_name({"pk": obj.pk, "label": obj.label, "seed": obj.urls[:512]})
-        # Django already links the first column. A nested anchor leaves an empty tab stop.
-        return format_html('<span data-crawl-name="{}">{}</span>', name, str(obj.pk)[-8:])
-
-    @admin.display(description="Owner", ordering="created_by")
+    @admin.display(description="User", ordering="created_by")
     def owner(self, obj):
         return obj.created_by
+
+    @admin.display(description="Label", ordering="label")
+    def crawl_label(self, obj):
+        from archivebox.core.sidebar_crawls import _crawl_name
+
+        # The sidebar and share dialog already distinguish human labels
+        # from the automatic command line, which can include private arguments.
+        name = _crawl_name({"label": obj.label, "seed": obj.urls[:512]})
+        return format_html('<span data-crawl-name="{}">{}</span>', name, name)
 
     @admin.display(description="Depth", ordering="max_depth")
     def depth(self, obj):

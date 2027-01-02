@@ -282,7 +282,7 @@ def test_domains_page_paginates_grouped_snapshots(admin_client, admin_user):
     assert all(row["snapshot_count"] == 1 for row in first["domains"])
     assert [row["domain"] for row in first["domains"]] == [f"site{i:03}.com" for i in range(50)]
     assert first["domain_total"] is None
-    assert not first["cl"]["result_count_exact"]
+    assert not first["cl"].result_count_exact
     assert first["domain_next_url"]
     second = fetch(first["domain_next_url"])
     assert [row["domain"] for row in second["domains"]] == [f"site{i:03}.com" for i in range(50, 100)]

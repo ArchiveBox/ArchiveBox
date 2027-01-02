@@ -299,32 +299,33 @@ class TestArchiveResultAdminListView:
                 page.evaluate("document.fonts.ready")
                 add = page.get_by_role("link", name="Add Archive Result", exact=True)
                 checkbox = page.locator(".action-select").first
+                assert add.is_visible()
                 for selected in (False, True):
                     checkbox.set_checked(selected)
                     # Measure in one frame because Live Progress can shift the entire page.
-                    search, filters, create, delete, counts, results = add.evaluate(
-                        """add => ['.search-input-wrap', '.filter-pane-toggle', '.object-tools .addlink',
+                    search, filters, create, delete, counts, results = page.evaluate(
+                        """() => ['.django-query-control', '.filter-pane-toggle', '.object-tools .addlink',
                             '.action-buttons button', '.action-summary', '.results'].map(selector =>
                                 document.querySelector(selector).getBoundingClientRect().toJSON())""",
                     )
                     assert search["width"] >= 120
+                    assert bool(create["width"]) != selected
+                    visible_action = delete if selected else create
                     if width <= 767:
-                        assert create["width"] == create["height"] == 44
+                        assert visible_action["width"] == visible_action["height"] == 28
                         assert page.get_by_role("button", name="Selection and filters").is_visible()
-                        row = [counts, search, create, delete]
+                        row = [counts, search, visible_action]
                     else:
-                        assert create["width"] > 44
-                        row = [search, filters, create, delete, counts]
+                        assert visible_action["width"] > 44
+                        row = [filters, search, visible_action, counts]
                     assert bool(filters["width"]) == (width > 767)
                     assert bool(delete["width"]) == selected
-                    if not selected:
-                        row.remove(delete)
                     assert row[0]["left"] >= 0 and row[-1]["right"] <= width
                     for left, right in zip(row, row[1:], strict=False):
                         assert left["right"] <= right["left"]
                         assert right["width"] > 0
                         assert abs(search["y"] + search["height"] / 2 - right["y"] - right["height"] / 2) < 2
-                    assert abs(results["top"] - search["bottom"]) < 1
+                    assert abs(results["top"] - search["bottom"] - (4 if width <= 767 else 0)) <= 1
                 checkbox.uncheck()
                 page.locator("td.field-plugin_with_icon").first.scroll_into_view_if_needed()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

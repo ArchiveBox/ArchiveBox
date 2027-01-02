@@ -79,13 +79,21 @@ class ArchiveBoxAdmin(admin.AdminSite):
     namespace = "admin"
 
     def register(self, model_or_iterable, admin_class=None, **options):
+        from archivebox.search.admin import ModelSearchAdminMixin, SearchResultsAdminMixin
         from archivebox.core.admin_permissions import ScopedAdminMixin, SuperuserAdminMixin
 
         # Django model permissions alone allow every row. New registrations,
         # including third-party admins, must opt into delegated collection access.
         admin_class = admin_class or admin.ModelAdmin
+        # Snapshot search already compiles the full operator language and
+        # streams provider results. Other lists use the shared ORM compiler.
+        mixins = []
+        if not issubclass(admin_class, (ModelSearchAdminMixin, SearchResultsAdminMixin)):
+            mixins.append(ModelSearchAdminMixin)
         if not options.pop("scoped", False) and not issubclass(admin_class, (ScopedAdminMixin, SuperuserAdminMixin)):
-            admin_class = type(admin_class.__name__, (SuperuserAdminMixin, admin_class), {"__module__": admin_class.__module__})
+            mixins.append(SuperuserAdminMixin)
+        if mixins:
+            admin_class = type(admin_class.__name__, (*mixins, admin_class), {"__module__": admin_class.__module__})
         return super().register(model_or_iterable, admin_class, **options)
 
     def each_context(self, request: "HttpRequest") -> dict[str, Any]:

@@ -474,7 +474,9 @@ def test_sidebar_modes_in_browser(live_server, admin_user, browser_runtime, tmp_
         expect(child_row.get_by_role("checkbox", include_hidden=True)).not_to_be_checked()
         django_row.get_by_role("checkbox", name="Select djangoproject.com").check()
         page.set_viewport_size({"width": 640, "height": 900})
-        expect(page.get_by_placeholder("Search domains...")).to_be_visible()
+        domain_search = page.get_by_role("combobox", name="Search domains", exact=True)
+        expect(domain_search).to_be_visible()
+        expect(domain_search).to_have_attribute("data-placeholder", "Search domains...")
         controls = [
             page.get_by_role("button", name="Export", exact=True),
             page.locator(".action-rearchive-wrapper"),

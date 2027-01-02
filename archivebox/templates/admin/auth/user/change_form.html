@@ -1,1 +1,14 @@
 {% extends "admin/archivebox_change_form.html" %}
+
+{% block toolbar_extras %}
+  {{ block.super }}
+  {% if can_create_invitation %}
+    <form method="post" action="{% url 'admin:auth_user_changelist' %}" class="admin-btn-form">
+      {% csrf_token %}
+      <input type="hidden" name="_selected_action" value="{{ original.pk }}">
+      <button type="submit" class="admin-btn" name="action" value="invite" title="Create invitation link" aria-label="Create invitation link">
+        {% include "django_admin_change_form/action_icon.html" with action="link" %}<span class="admin-action-label">Create invitation link</span>
+      </button>
+    </form>
+  {% endif %}
+{% endblock %}

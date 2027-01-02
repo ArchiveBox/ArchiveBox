@@ -8,7 +8,8 @@
         {% include "core/native_embed.html" %}
         {% block search_stream_head %}{% endblock %}
         {% plugin_page_head %}
-        <title>{% block title %}Home{% endblock %} | ArchiveBox</title>
+        {% page_title as heading %}{% block title %}Home{% endblock %}{% endpage_title %}
+        <title>{{ heading }} | ArchiveBox</title>
         <link rel="icon" href="{% static 'favicon.ico' %}">
         
         {% block blockbots %}
@@ -174,26 +175,10 @@
                     {% endif %}
                 {% endif %}
 
-                <nav aria-label="{% translate 'Breadcrumbs' %}">
-                {% block breadcrumbs %}
-                    <div class="breadcrumbs">
-                        <a href="{% url 'admin:index' %}">{% trans 'Home' %}</a>
-                        {% if title %} &rsaquo; {{ title }}{% endif %}
-                    </div>
+                {% block nav-breadcrumbs %}
+                    {% if has_permission %}{% include "django_abx_search/change_list/breadcrumbs.html" with title=title|default:heading %}{% endif %}
                 {% endblock %}
-                </nav>
                 <script>
-                    // Django emits separators as bare text. Keep the Core and
-                    // Crawl Jobs app separators inside their links so display:none
-                    // hides both on list, change, history, and deletion pages alike.
-                    for (const link of document.querySelectorAll('.breadcrumbs a:is([href$="/admin/core/"], [href$="/admin/crawls/"])')) {
-                        const separator = link.nextSibling;
-                        const prefix = separator?.nodeType === Node.TEXT_NODE && separator.textContent.match(/^\s*›\s*/);
-                        if (prefix) {
-                            separator.splitText(prefix[0].length);
-                            link.append(separator);
-                        }
-                    }
                     // The header and breadcrumbs are complete now. Prepare the
                     // native Back control before content paints, without waiting
                     // for deferred form assets to finish downloading.

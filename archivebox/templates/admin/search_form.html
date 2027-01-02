@@ -25,8 +25,6 @@
 {% if cl.params.search_mode %}<input type="hidden" name="search_mode" value="{{ cl.search_mode }}">{% endif %}
 {% else %}{{ block.super }}{% endif %}
 {% endblock %}
-{% block search_placeholder %}{% if cl.opts.model_name == 'tag' %} placeholder="{% translate 'Search tags' %}"{% elif not cl.embedded_changelist %} placeholder="{% translate 'Search' %}"{% endif %}{% endblock %}
-
 {% block search_count %}{% if cl.display_result_count == None %}{{ block.super }}{% endif %}{% endblock %}
 {% block search_filters %}
 {% for key, values in cl.filter_params.items %}

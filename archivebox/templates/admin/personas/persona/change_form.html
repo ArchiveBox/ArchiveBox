@@ -16,14 +16,6 @@
     #container #content .admin-toolbar, #container #content .admin-settings-save-footer, #content .object-tools,
     #content .admin-section:not(:has(.persona-card-browser)), #content .crawl-diagram { display:none !important; }
     {% endif %}
-    .admin-toolbar.is-dirty {
-        position: sticky;
-        top: 0;
-        z-index: 20;
-        box-shadow: 0 4px 12px rgb(15 23 42 / 12%);
-    }
-    /* Keep focused fields and the independently scrolling plugin list below Save. */
-    html:has(.admin-toolbar.is-dirty) { scroll-padding-top: var(--toolbar-height); }
     @media (min-width: 701px) {
         .admin-toolbar.is-dirty ~ #content-main .plugin-settings-sidebar {
             top: calc(16px + var(--toolbar-height));
@@ -108,7 +100,6 @@
     .abx-persona-path-list { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
     .abx-persona-storage > summary { cursor: pointer; font: 13px/1.5 var(--font-family-primary); color: light-dark(#475569, var(--muted)); }
     #content-main #persona_form .persona-card-config .form-row,
-    #content-main #persona_form .persona-card-timestamps .form-row { padding: 12px 18px!important; }
     #content-main #persona_form .persona-card-config .flex-container { max-width:100%!important; }
     #content-main #persona_form .persona-card-config .field-config>div>label { display:none; }
     #content-main #persona_form .persona-card-config input { min-height:32px; font-size:12px; border-radius:6px; }

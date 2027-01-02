@@ -432,7 +432,8 @@ class ArchiveResultAdmin(ScopedAdminMixin, BaseModelAdmin):
         "hook_name",
         "output_str",
         "output_json",
-        "process__cmd",
+        # The custom text search below checks permission before including
+        # commands. Don't expose their contents through field comparisons.
     )
     autocomplete_fields = ("snapshot",)
 

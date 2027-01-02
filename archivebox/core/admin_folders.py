@@ -58,7 +58,6 @@ class FolderAdmin(SmartFolderAdminMixin, PermissionsAdminMixin):
     action_form = AdminActionForm
     permission_choices = cast(Field, Folder._meta.get_field("permissions")).choices
     change_form_template = "admin/archivebox_change_form.html"
-    change_list_template = "admin/core/folder/change_list.html"
     list_display = ("name", "permissions_badge", "parent_name", "position", "created_by")
     list_select_related = ("parent", "created_by")
     list_editable = ("position",)

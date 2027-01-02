@@ -109,6 +109,7 @@ if TYPE_CHECKING:
 
 
 class SnapshotActionMenu(ActionForm):
+    mobile_action_icons = True
     # Domains, tags and snapshots share the menu. Each view supplies its allowed actions.
     action_groups = {
         "rearchive": ("crawl_outlinks", "crawl_entire_domain", "resnapshot_snapshot", "update_snapshots", "overwrite_snapshots"),
@@ -122,8 +123,6 @@ class SnapshotActionMenu(ActionForm):
 
 
 class SnapshotActionForm(SnapshotActionMenu):
-    mobile_action_icons = True
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # Define tags field in __init__ to avoid database access during app initialization
@@ -1465,14 +1464,15 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
         css_class = "fetched" if show_title else "pending"
 
         detail_url = self.get_snapshot_view_url(obj)
-        title_html = ""
+        # Decode legacy titles once for the visible link and its accessible label.
+        label = urldecode(htmldecode(title_raw)) if show_title else url_raw
         if show_title:
             title_html = format_html(
                 '<a href="{}" class="snapshot-title" title="{}"><b class="status-{}">{}</b></a>',
                 detail_url,
-                urldecode(htmldecode(title_raw)),
+                label,
                 css_class,
-                urldecode(htmldecode(title_raw)),
+                label,
             )
 
         else:
@@ -1521,7 +1521,7 @@ class SnapshotAdmin(PermissionsAdminMixin, SearchResultsAdminMixin, ConfigEditor
             '<a class="snapshot-original-url snapshot-url" href="{}" data-original-url="{}"{}>{}<code style="user-select: all;">{}</code></a>'
             "</div>",
             detail_url,
-            title_raw if show_title else url_raw,
+            label,
             title_html,
             (url_raw or obj.url) if show_title or self.public_context is not None else detail_url,
             url_raw or obj.url,

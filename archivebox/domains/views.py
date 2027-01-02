@@ -4,6 +4,7 @@ from heapq import nlargest, nsmallest
 import logging
 from threading import Thread
 from time import monotonic
+from types import SimpleNamespace
 from urllib.parse import urlencode, urlsplit
 
 from django.contrib import messages
@@ -364,24 +365,24 @@ def index(request):
             "domain_query": query,
             "action_form": action_form,
             "actions_selection_counter": True,
-            "cl": {
-                "result_list": domains,
-                "result_count": domain_total if domain_total is not None else len(domains),
-                "display_result_count": domain_total if domain_total is not None else len(domains),
+            # The shared search field reads ChangeList attributes, even for this aggregate view without a ModelAdmin.
+            "cl": SimpleNamespace(
+                result_list=domains,
+                result_count=domain_total if domain_total is not None else len(domains),
+                display_result_count=domain_total if domain_total is not None else len(domains),
                 # The first page without a next cursor gives an exact count
                 # of matching domains without a second scan of the collection.
-                "result_count_exact": domain_total is not None
-                or (fragment and not parent and not request.GET.get("cursor") and not next_url),
-                "full_result_count": domain_total,
-                "search_fields": ["domain"],
-                "search_placeholder": "Search domains...",
-                "query": query,
-                "params": {"q": query, "o": ordering},
-                "filter_params": {key: values for key, values in request.GET.lists() if key not in {"table", "parent", "cursor", "page"}},
-                "opts": {"model_name": "site_domain", "verbose_name_plural": "domains"},
-                "model_admin": {"show_search_mode_selector": False},
-                "has_filters": False,
-            },
+                result_count_exact=domain_total is not None or (fragment and not parent and not request.GET.get("cursor") and not next_url),
+                full_result_count=domain_total,
+                search_fields=["domain"],
+                search_placeholder="Search domains...",
+                query=query,
+                params={"q": query, "o": ordering},
+                filter_params={key: values for key, values in request.GET.lists() if key not in {"table", "parent", "cursor", "page"}},
+                opts=SimpleNamespace(model_name="site_domain", verbose_name_plural="domains"),
+                model_admin=None,
+                has_filters=False,
+            ),
             "selection_note": f"0 of {len(domains)} selected",
             "selection_note_all": "All matching domains selected",
             "module_name": "domains",

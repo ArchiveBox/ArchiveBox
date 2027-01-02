@@ -24,8 +24,12 @@ class InvitationView(PasswordResetConfirmView):
     success_url = "/accounts/login/"
 
     @staticmethod
-    def eligible(user):
-        return user.is_active and not user.is_staff and not user.is_superuser and not user.has_usable_password()
+    def can_invite(user):
+        return user.is_active and not user.is_staff and not user.is_superuser
+
+    @classmethod
+    def eligible(cls, user):
+        return cls.can_invite(user) and not user.has_usable_password()
 
     def get_user(self, uidb64):
         user = super().get_user(uidb64)

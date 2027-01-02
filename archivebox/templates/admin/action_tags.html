@@ -1,4 +1,4 @@
-<span class="actions-tags actions-tags-with-buttons" data-show-selected hidden>
+<span class="actions-tags actions-tags-with-buttons" id="action-tags-{{ action_index|default:0 }}" popover data-show-selected hidden>
   {{ tags_field }}
   {% for value, label in action_choices %}
     {% if value == 'add_tags' or value == 'remove_tags' %}
