@@ -22,6 +22,7 @@ function setupSnapshotPermissionsQuickEdit() {
             state.resolve(state.decision)
             return
         }
+        menu.querySelector('.folder-menu:popover-open')?.hidePopover()
         menu.remove()
         if (previous) {
             previous.menu.inert = false
@@ -76,11 +77,32 @@ function setupSnapshotPermissionsQuickEdit() {
         menu.style.top = Math.max(6, top) + 'px'
         menu.style.left = Math.max(6, Math.min(r.left, innerWidth - menu.offsetWidth - 6)) + 'px'
     }
-    function showLink(menu, url) {
+    function showLink(menu, url, exports) {
         const link = menu.querySelector('.share-link')
         link.hidden = !url
         link.querySelector('input').value = url ? new URL(url, location.href).href : ''
-        link.querySelector('button span').textContent = 'Copy link'
+        link.querySelector('[data-copy-link] span').textContent = 'Copy link'
+        const button = link.querySelector('[data-share-export]')
+        const formats = link.querySelector('.folder-menu')
+        if (url && !button.popoverTargetElement) {
+            // Sidebar menus already contain the clicked row's export filters.
+            // Never substitute the current Library view for a missing scope.
+            if (typeof exports === 'string') formats.innerHTML = exports
+            else if (exports) formats.append(exports.cloneNode(true))
+            if (formats.querySelector('[data-export-format]')) {
+                button.popoverTargetElement = formats
+                const ready = () => {
+                    window.FolderSidebar.initializeMenu(formats, () => button)
+                    button.hidden = false
+                }
+                if (window.FolderSidebar) ready()
+                else {
+                    const assets = link.querySelector('[data-export-assets]').content.cloneNode(true)
+                    assets.querySelector('script').addEventListener('load', ready)
+                    document.head.append(assets)
+                }
+            }
+        }
         positionMenu()
     }
     async function update(state, fields) {
@@ -141,7 +163,7 @@ function setupSnapshotPermissionsQuickEdit() {
                 menu.querySelector('.share-edit-snapshots')?.setAttribute('href', data.url)
             }
             wrapper.dataset.currentPermissions = data.permissions
-            showLink(menu, data.url)
+            showLink(menu, data.url, data.exports)
             markSelection(menu, edits && edits.get('permissions') || data.permissions)
             if (edits?.size) restoreDraft(menu, edits)
         } catch {
@@ -438,7 +460,7 @@ function setupSnapshotPermissionsQuickEdit() {
                 scope.textContent = 'Only signed in users can see this view'
             }
             menu.querySelector('.share-edit-snapshots')?.setAttribute('href', href)
-            showLink(menu, href)
+            showLink(menu, href, wrapper.closest('.folder-menu')?.querySelector('.snapshot-export-links'))
         } else {
             if (sidebar) menu.querySelector('[data-permissions="unlisted"]')?.remove()
             await update(state)
@@ -506,7 +528,7 @@ function setupSnapshotPermissionsQuickEdit() {
             event.preventDefault()
             return active.menu.querySelector('[data-send-email]').click()
         }
-        if (event.key === 'Escape' && !active.menu.querySelector('select:open')) {
+        if (event.key === 'Escape' && !active.menu.querySelector('select:open, .folder-menu:popover-open')) {
             event.preventDefault()
             closeMenu(true)
             return

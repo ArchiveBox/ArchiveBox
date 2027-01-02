@@ -81,7 +81,16 @@ from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
 
 
 def parse_crawl_input(
-    source: str, output_dir: Path, config, *, parser_name="auto", derived_config=None, persona=None, plugins=None, overrides=None, limit=0
+    source: str,
+    output_dir: Path,
+    config,
+    *,
+    parser_name="auto",
+    derived_config=None,
+    persona=None,
+    plugins=None,
+    overrides=None,
+    limit=0,
 ):
     from abx_dl.orchestrator import parse_input
 

@@ -46,7 +46,10 @@ def test_retained_plugin_edit_drains_the_previous_runner_without_reclaiming_its_
     crawl.update_and_requeue(status="started", retry_at=deadline)
     pending.update_and_requeue(status="started", retry_at=deadline)
     paused = Snapshot.objects.create(
-        crawl=crawl, url="https://news.ycombinator.com/item?id=18728546", status="paused", retry_at=RETRY_AT_MAX
+        crawl=crawl,
+        url="https://news.ycombinator.com/item?id=18728546",
+        status="paused",
+        retry_at=RETRY_AT_MAX,
     )
     runner = CrawlRunner(Crawl.objects.get(pk=crawl.pk), show_progress=False)
     edit = {
@@ -519,7 +522,10 @@ def test_invalid_crawl_submission_leaves_no_work(client, api_headers, edit, stat
 
     before = Crawl.objects.count(), ConfigSet.objects.count()
     response = client.post(
-        "/api/v1/crawls/crawls", data={"urls": [URL], "tags": ["art"], **edit}, content_type="application/json", **api_headers
+        "/api/v1/crawls/crawls",
+        data={"urls": [URL], "tags": ["art"], **edit},
+        content_type="application/json",
+        **api_headers,
     )
     assert response.status_code == status, response.content
     assert (Crawl.objects.count(), ConfigSet.objects.count()) == before
@@ -529,7 +535,10 @@ def test_crawl_edit_then_delete(client, api_headers):
     from archivebox.machine.models import ConfigSet
 
     response = client.post(
-        "/api/v1/crawls/crawls", data={"urls": [URL], "config": {"CRAWL_MAX_URLS": 1}}, content_type="application/json", **api_headers
+        "/api/v1/crawls/crawls",
+        data={"urls": [URL], "config": {"CRAWL_MAX_URLS": 1}},
+        content_type="application/json",
+        **api_headers,
     )
     assert response.status_code == 200, response.content
     crawl = Crawl.objects.get(pk=response.json()["id"])

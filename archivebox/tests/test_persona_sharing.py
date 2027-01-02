@@ -71,7 +71,10 @@ def test_logged_in_capture_enters_shared_folder(admin_user, admin_client, operat
     guest = user_manager().create_user(username="reader")
     parent = Folder.objects.create(name="Library", created_by=admin_user, permissions="private")
     folder = Folder.objects.create(
-        name="Research", parent=None if operation == "reparent" else parent, created_by=admin_user, permissions="private"
+        name="Research",
+        parent=None if operation == "reparent" else parent,
+        created_by=admin_user,
+        permissions="private",
     )
     path = reverse("admin:core_folder_set_permissions", args=[parent.pk])
     response = admin_client.post(path, {"share_action": "save", f"access_{guest.pk}": "read"}, **HOST)
@@ -79,7 +82,10 @@ def test_logged_in_capture_enters_shared_folder(admin_user, admin_client, operat
     crawl = Crawl.objects.create(urls="https://www.loc.gov/", created_by=admin_user)
     set_persona_cookies(crawl, "www.loc.gov")
     row = Snapshot.objects.create(
-        crawl=crawl, folder=None if operation == "move" else folder, url=crawl.urls, config={"PERMISSIONS": "private"}
+        crawl=crawl,
+        folder=None if operation == "move" else folder,
+        url=crawl.urls,
+        config={"PERMISSIONS": "private"},
     )
     record_persona_cookies(row)
     set_persona_cookies(crawl)

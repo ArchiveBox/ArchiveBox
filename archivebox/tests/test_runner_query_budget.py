@@ -62,7 +62,7 @@ def test_discovered_links_share_one_insert_and_keep_their_parent(admin_user):
 
     assert [child.url for child in children] == urls
     assert list(
-        crawl.snapshot_set.filter(parent_snapshot=parent).order_by("id").values_list("url", "depth", "permissions", "tags__name")
+        crawl.snapshot_set.filter(parent_snapshot=parent).order_by("id").values_list("url", "depth", "permissions", "tags__name"),
     ) == [(url, 1, "private", "reading") for url in urls]
     assert len([q for q in queries if q["sql"].startswith("INSERT") and 'INTO "core_snapshot" ' in q["sql"]]) == 1
 
