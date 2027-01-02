@@ -22,9 +22,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-from django.utils.html import format_html
-from django.utils.safestring import SafeString
-
 if TYPE_CHECKING:
     from archivebox.personas.models import Persona
 
@@ -87,6 +84,15 @@ class PersonaImportSource:
         return BROWSER_LABELS.get(self.browser, self.browser.title())
 
     @property
+    def browser_icon(self) -> str:
+        # The macOS companion exports a Persona Template per browser. Keep
+        # its import type intact so that we use its portable cookie files.
+        if self.browser == "persona" and self.source_name:
+            browser_name = self.source_name.partition(" - ")[0]
+            return next((name for name in BROWSER_PROFILE_FINDERS if BROWSER_LABELS[name] == browser_name), "persona")
+        return self.browser
+
+    @property
     def profile_path(self) -> Path | None:
         if not self.user_data_dir or not self.profile_dir:
             return None
@@ -113,16 +119,6 @@ class PersonaImportSource:
                 "cdp_url": self.cdp_url or "",
             },
             sort_keys=True,
-        )
-
-    def as_choice_label(self) -> SafeString:
-        path_str = str(self.profile_path or self.user_data_dir or self.cdp_url or "")
-        binary_suffix = f"Using {self.browser_binary}" if self.browser_binary else "Chromium resolved by abxpkg"
-        return format_html(
-            '<span class="abx-profile-option"><strong>{}</strong><span class="abx-profile-option__meta">{}</span><code>{}</code></span>',
-            self.display_label,
-            binary_suffix,
-            path_str,
         )
 
     @classmethod

@@ -120,6 +120,8 @@ def test_persona_admin_add_view_skips_unreadable_chrome_profile_entries(admin_cl
 
 
 def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, settings):
+    from lxml import html
+
     source = _make_persona_template_source("RenderImportPersona")
 
     profile = Profile()
@@ -131,6 +133,9 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
     assert response.context["detected_profile_count"] == len(response.context["adminform"].form.discovered_profiles)
     assert require(source.source_name).encode() in response.content
     assert b"Persona Template" in response.content
+    assert b"Auto-sync" in response.content
+    assert html.fromstring(response.content).xpath('//input[@name="import_mode" and @value="extension" and @checked]')
+    assert b"CDP URL" in response.content
     assert b"auth.json" in response.content
     assert b'<section id="plugin-settings" class="plugin-config-form" aria-label="Settings">' in response.content
     assert b'aria-label="Search plugin settings"' in response.content
@@ -147,6 +152,14 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
     assert changed.status_code == 200
     assert not any(name == "discover_local_browser_profiles" for (_, _, name) in profile_stats(profile))
     assert require(source.source_name).encode() not in changed.content
+
+    picker = admin_client.get(reverse("admin:personas_persona_browser_import", args=[existing.pk]), HTTP_HOST=ADMIN_TEST_HOST)
+    assert picker.status_code == 200
+    assert b"Auto-sync" in picker.content
+    assert require(source.source_name).encode() in picker.content
+    setup = admin_client.get(change_url, {"setup": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
+    assert setup.content.index(b"Auto-sync") < setup.content.index(b'id="plugin-settings"')
+    assert require(source.source_name).encode() in setup.content
 
     settings.CUSTOM_TEMPLATES_ENABLED = True
     custom = admin_client.get(change_url, HTTP_HOST=ADMIN_TEST_HOST)
@@ -202,6 +215,24 @@ def test_persona_admin_add_post_runs_shared_importer(admin_client, admin_user):
     assert (persona.path / "chrome_profile" / "Default" / "Preferences").exists()
     assert not persona.COOKIES_FILE
     assert not persona.AUTH_STORAGE_FILE
+
+
+def test_persona_admin_extension_setup_after_save(admin_client, admin_user):
+    response = admin_client.post(
+        reverse("admin:personas_persona_add"),
+        {
+            "name": "Browser extension",
+            "created_by": str(admin_user.pk),
+            "permissions": "private",
+            "import_mode": "extension",
+            "_save": "Save",
+        },
+        HTTP_HOST=ADMIN_TEST_HOST,
+    )
+    assert response.status_code == 302
+    persona = Persona.objects.get(name="Browser extension")
+    assert response["Location"] == reverse("admin:personas_persona_change", args=[persona.pk]) + "#persona-extension-setup"
+    assert not persona.COOKIES_FILE and not persona.AUTH_STORAGE_FILE
 
 
 def test_persona_admin_unset_cookie_paths_stay_unset(admin_client, admin_user):

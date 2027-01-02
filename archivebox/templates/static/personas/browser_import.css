@@ -1,0 +1,111 @@
+.persona-extension-setup { margin-top: 12px; }
+.persona-extension-setup > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--link-fg); margin-bottom: 10px; }
+#content #content-main #persona_form .persona-card-import {
+    --settings-blue: var(--link-fg, #417690);
+    --divider: var(--hairline-color, #e4e7ec);
+    --muted-text: var(--body-quiet-color, #667085);
+    --surface: var(--body-bg, #fff);
+    display: grid; grid-template-columns: 260px minmax(0, 1fr);
+    container: browser-import / inline-size;
+    width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 16px;
+    border: 1px solid var(--divider); border-radius: 14px;
+    background: var(--darkened-bg, #f8f9fb); color: var(--body-fg);
+    font: 14px/1.45 var(--font-family-primary);
+    box-shadow: 0 4px 24px #18203208;
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    .abx-import-mode { padding: 20px 12px; border-right: 1px solid var(--divider); }
+    .plugin-settings-sidebar-heading { padding-bottom: 10px; }
+    label {
+        display: flex; align-items: center; gap: 10px; float: none; width: auto; min-width: 0;
+        cursor: pointer; margin: 0; padding: 9px 10px !important; color: inherit; font: 500 13px/1.4 var(--font-family-primary);
+    }
+    /* Override the global admin label reset, which removes all padding. */
+    .abx-import-mode label { margin: 2px 0; border: 1px solid transparent; border-radius: 7px; }
+    .abx-import-mode small { padding: 1px 6px; border-radius: 5px; background: var(--darkened-bg); color: var(--muted-text); }
+    label:has(input[type=radio]:checked) { border-color: var(--border-color); background: var(--surface); box-shadow: 0 1px 3px #00000009; }
+    label:has(input[type=radio]:checked) .plugin-choice-icon { background: var(--settings-blue); color: var(--surface); }
+    label:has(input):hover, .persona-extension-downloads a:hover { background: var(--selected); }
+    :focus-visible { outline: 2px solid var(--settings-blue); outline-offset: 2px; }
+    input[type=radio] { width: 16px; height: 16px; margin: 0; flex: none; cursor: pointer; accent-color: var(--settings-blue); }
+    .abx-import-mode input { margin-left: auto; }
+    svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+    img { width: 22px; height: 22px; object-fit: contain; flex: none; }
+
+    .persona-import-content { min-width: 0; padding: 20px 24px; overflow-wrap: anywhere; }
+    .persona-import-empty { display: grid; height: 100%; place-content: center; justify-items: center; text-align: center; }
+    .persona-import-empty .plugin-choice-icon { width: 56px; height: 56px; border-radius: 14px; margin: 8px 0 12px; color: var(--settings-blue); }
+    .persona-import-empty svg { width: 32px; height: 32px; }
+    .persona-import-diagram { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; font-size: 13px; }
+    .persona-import-diagram > svg { width: 56px; color: var(--settings-blue); }
+    .persona-sync { display: inline-flex; align-items: center; gap: 6px; color: var(--settings-blue); font-weight: 600; white-space: nowrap; }
+    .persona-import-diagram .plugin-choice-icon { width: 34px; height: 34px; color: var(--settings-blue); border-radius: 9px; }
+    .persona-import-diagram .plugin-choice-icon:last-of-type { color: #fff; background: linear-gradient(#629ad5, #3066a9); }
+    .persona-import-diagram .plugin-choice-icon svg { width: 20px; height: 20px; }
+    .persona-import-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 22px; font-weight: 650; letter-spacing: -.5px; }
+    .persona-import-title span { padding: 3px 8px; border-radius: 6px; color: light-dark(#176744,#a5e2bc); background: light-dark(#def5e8,#234437); font-size: 11px; letter-spacing: 0; }
+    p { font: inherit; color: var(--muted-text); font-size: 13px; margin: 3px 0 14px; padding: 0; }
+    .persona-steps { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+    .persona-steps li { display: flex; align-items: baseline; gap: 12px; counter-increment: step; padding: 10px 14px; font: 13px/1.55 var(--font-family-primary); color: var(--muted-text); list-style: none; }
+    .persona-steps li + li, .abx-profile-picker label + label { border-top: 1px solid var(--divider); }
+    .persona-steps li::before { content: counter(step); width: 22px; flex: none; text-align: center; font: 650 12px/22px var(--font-family-primary); border-radius: 50%; color: var(--settings-blue); background: color-mix(in srgb, var(--settings-blue) 12%, transparent); }
+    .persona-steps strong { color: var(--body-fg); margin-right: 6px; font-size: 14px; font-weight: 600; }
+    .persona-steps li > div { text-wrap: pretty; min-width: 0; }
+    .persona-steps b { font-weight: 600; color: var(--body-fg); }
+    .persona-extension-downloads { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0 2px; }
+    .persona-extension-downloads a { display: inline-flex; align-items: center; gap: 7px; color: var(--body-fg); border: 1px solid var(--border-color); border-radius: 7px; padding: 6px 10px; text-decoration: none; font-weight: 550; }
+    code, [data-copy] { font: 12px/1.5 var(--font-family-monospace, monospace); padding: 0; color: var(--muted-text); background: transparent; }
+    [data-copy] { cursor: pointer; background: var(--darkened-bg); border: 1px solid var(--divider); color: var(--settings-blue); border-radius: 5px; padding: 2px 5px; overflow-wrap: anywhere; }
+    [data-copy]::after { content: ' ⧉'; }
+    [data-copied]::after { content: ' ✓'; }
+
+    .abx-profile-picker { max-height: 215px; overflow-y: auto; }
+    .abx-profile-picker label:has(input:checked) { background: color-mix(in srgb, var(--settings-blue) 9%, var(--surface)); box-shadow: inset 3px 0 var(--settings-blue); }
+    .abx-profile-picker p { margin: 14px; }
+    .abx-profile-picker span { display: flex; align-items: baseline; gap: 12px; min-width: 0; flex: 1; }
+    .abx-profile-picker b { font-weight: 600; flex-shrink: 0; max-width: 48%; }
+    .abx-profile-picker code { min-width: 0; margin-left: auto; overflow-wrap: anywhere; white-space: normal; font-size: 11px; }
+    .persona-source, .persona-import-actions { display: flex; gap: 12px; }
+    .persona-source > div { flex: 1; min-width: 0; }
+    .persona-source > div:first-child { flex: 3; }
+    .persona-source label { padding: 0 0 4px !important; min-height: 32px; }
+    .persona-source input { width: 100%; min-width: 0; padding: 8px; font-size: 13px; background: var(--surface); color: var(--body-fg); border: 1px solid var(--border-color); border-radius: 6px; }
+    .persona-import-actions { margin-top: 12px; gap: 0; }
+    .persona-import-actions label { flex: 1; padding: 12px !important; justify-content: space-between; flex-direction: row-reverse; }
+    .persona-import-actions label:not([hidden]) ~ label { border-left: 1px solid var(--divider); }
+    .persona-import-actions code { display: block; font-size: 11px; }
+    .persona-import-actions + p { margin: 8px 0 0; }
+}
+/* The same form also appears in the setup dialog and the narrower state editor. */
+@container browser-import (max-width: 960px) {
+    #content #content-main #persona_form .persona-card-import {
+        .abx-import-mode, .persona-import-content { grid-column: 1 / -1; }
+        .abx-import-mode { border: 0; border-bottom: 1px solid var(--divider); padding: 10px; display: flex; flex-wrap: wrap; gap: 4px; }
+        .plugin-settings-sidebar-heading { width: 100%; padding: 2px 6px; font-size: 18px; }
+        .abx-import-mode label { flex: 1 0 auto; padding: 6px !important; font-size: 12px; gap: 6px; margin: 0; }
+        .abx-import-mode input { position: absolute; clip-path: inset(50%); }
+        .abx-import-mode label:has(:focus-visible) { outline: 2px solid var(--settings-blue); }
+        .persona-import-content { padding: 14px; }
+        .abx-profile-picker span { display: block; }
+        .abx-profile-picker code { display: block; }
+    }
+}
+@container browser-import (max-width: 600px) {
+    #content #content-main #persona_form .persona-card-import {
+        .abx-import-mode { display: grid; grid-template-columns: 1fr 1fr; }
+        .plugin-settings-sidebar-heading, .abx-import-mode label:first-of-type { grid-column: 1 / -1; }
+        .persona-import-content { padding: 12px; }
+        .persona-import-title { font-size: 19px; }
+        .persona-import-diagram { gap: 6px; font-size: 12px; }
+        .persona-import-diagram > svg { width: 22px; }
+        .persona-sync { font-size: 0; gap: 0; }
+        .persona-steps li { padding: 10px; gap: 7px; }
+        .persona-steps strong { display: block; }
+        .persona-extension-downloads a { font-size: 12px; padding: 5px; }
+        .persona-source, .persona-import-actions { flex-direction: column; }
+        .persona-import-actions label:not([hidden]) ~ label { border-left: 0; border-top: 1px solid var(--divider); }
+        .persona-import-actions code { display: inline; margin-left: 7px; }
+        .persona-source input { font-size: 16px; }
+    }
+}

@@ -104,6 +104,7 @@ def test_persona_browser_state_is_write_only_and_requires_change_permission(clie
     assert page.status_code == 200
     assert b"example.com" in page.content
     assert b"data-state-action=" not in page.content
+    assert client.get(reverse("admin:personas_persona_browser_import", args=[persona.pk]), HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
     assert b"cookie-secret" not in page.content and b"auth-secret" not in page.content and b"local-secret" not in page.content
     url = reverse("admin:personas_persona_browser_state", args=[persona.pk])
     assert client.post(url, {"artifact": "cookies", "action": "clear"}, HTTP_HOST=ADMIN_TEST_HOST).status_code == 403
@@ -272,6 +273,16 @@ def test_persona_browser_state_controls_in_real_browser(initialized_archive, bro
             output = Path(require(os.environ.get("ARCHIVEBOX_UI_SCREENSHOT_DIR", root / "screenshots")))
             output.mkdir(parents=True, exist_ok=True)
             state.locator(".persona-extension-setup summary").click()
+            picker = state.locator(".persona-card-import")
+            expect(picker.get_by_role("radio", name="Browser extension")).to_be_checked()
+            expect(picker.get_by_role("link", name="API key")).to_be_visible()
+            picker.get_by_role("radio", name="CDP URL").check()
+            expect(picker.get_by_label("HTTP or WebSocket CDP URL")).to_be_visible()
+            expect(picker.locator("#id_import_copy_profile")).to_be_disabled()
+            picker.get_by_role("radio", name="Profile path").check()
+            expect(picker.locator("#id_import_copy_profile")).to_be_enabled()
+            picker.get_by_role("radio", name="Browser extension").check()
+            expect(picker.locator("#id_import_source")).to_be_disabled()
             page.screenshot(path=str(output / "persona-browser-state.png"), full_page=True)
             profile = playwright.chromium.launch_persistent_context(
                 str(persona_path / "chrome_profile"),

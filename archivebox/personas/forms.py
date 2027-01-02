@@ -8,7 +8,6 @@ from django import forms
 from django.conf import settings
 from django.http import QueryDict
 from django.utils.functional import cached_property
-from django.utils.safestring import mark_safe
 
 from archivebox.config.common import get_config
 from archivebox.core.permissions import PERMISSIONS_CHOICES
@@ -22,12 +21,6 @@ from archivebox.personas.importers import (
     validate_persona_name,
 )
 from archivebox.personas.models import Persona
-
-
-def _mode_label(title: str, description: str) -> str:
-    return mark_safe(
-        f'<span class="abx-import-mode-option"><strong>{title}</strong><span>{description}</span></span>',
-    )
 
 
 class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
@@ -53,96 +46,50 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
     )
     import_mode = forms.ChoiceField(
         required=False,
-        initial="none",
-        label="Bootstrap this persona",
+        initial="extension",
+        label="Browser Import",
         widget=forms.RadioSelect,
         choices=(
-            ("none", _mode_label("Blank Persona", "Create the persona without importing browser state yet.")),
-            ("discovered", _mode_label("Use a detected profile", "Pick from Chromium profiles auto-discovered on this host.")),
-            (
-                "custom",
-                _mode_label(
-                    "Use a custom path or CDP URL",
-                    "Paste an absolute Chromium path or attach to a live browser debugging endpoint.",
-                ),
-            ),
+            ("extension", "Browser extension"),
+            ("discovered", "Detected profiles"),
+            ("custom", "Profile path"),
+            ("cdp", "CDP URL"),
+            ("none", "Blank Persona"),
         ),
-        help_text="These options run after the Persona row is saved, using the same backend import helpers as the CLI.",
     )
-    import_discovered_profile = forms.ChoiceField(
-        required=False,
-        label="Autodiscovered profiles",
-        widget=forms.RadioSelect,
-        choices=(),
-        help_text="Detected from local Chrome, Chrome Beta, Chromium, Brave, and Edge profile roots.",
-    )
-    import_source = forms.CharField(
-        required=False,
-        label="Absolute path or CDP URL",
-        widget=forms.TextInput(
-            attrs={
-                "placeholder": "/Users/alice/Library/Application Support/Google/Chrome  or  http://127.0.0.1:9222  or  ws://127.0.0.1:9222/devtools/browser/...",
-                "style": "width: 100%; font-family: monospace;",
-            },
-        ),
-        help_text="Accepts an absolute Chromium user-data dir, an exact profile dir, or a live HTTP/WS CDP endpoint.",
-    )
+    import_discovered_profile = forms.ChoiceField(required=False, label="Detected profiles", widget=forms.RadioSelect)
+    import_source = forms.CharField(required=False, widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false"}))
     import_profile_name = forms.CharField(
-        required=False,
-        label="Profile directory name",
-        widget=forms.TextInput(
-            attrs={
-                "placeholder": "Default or Profile 1",
-                "style": "width: 100%; font-family: monospace;",
-            },
-        ),
-        help_text="Only used when the custom path points at a browser root containing multiple profiles.",
+        required=False, label="Profile directory", widget=forms.TextInput(attrs={"placeholder": "Default or Profile 1"})
     )
-    import_copy_profile = forms.BooleanField(
-        required=False,
-        initial=True,
-        label="Copy browser profile into this persona",
-        help_text="Copies the chosen Chromium user-data tree into `chrome_profile` for future archiving runs.",
-    )
-    import_extract_cookies = forms.BooleanField(
-        required=False,
-        initial=True,
-        label="Generate `cookies.txt`",
-        help_text="Extracts cookies through Chrome DevTools Protocol and writes a Netscape cookie jar for wget/curl-based plugins.",
-    )
-    import_capture_storage = forms.BooleanField(
-        required=False,
-        initial=True,
-        label="Capture open-tab storage into `auth.json`",
-        help_text="Snapshots currently open tab `localStorage` / `sessionStorage` values by origin. This is most useful for live CDP imports.",
-    )
+    import_copy_profile = forms.BooleanField(required=False, initial=True, label="Browser profile")
+    import_extract_cookies = forms.BooleanField(required=False, initial=True, label="Cookies")
+    import_capture_storage = forms.BooleanField(required=False, initial=True, label="Open tabs")
 
     class Meta:
         model = Persona
         fields = ("name", "created_by", "config")
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, load_profiles: bool = False, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        # The stock change page has browser-state tools rather than the import
-        # picker. Creation, submitted choices and custom templates still use it.
-        show_profile_choices = self.instance._state.adding or self.is_bound or settings.CUSTOM_TEMPLATES_ENABLED
-        self.discovered_profiles = discover_local_browser_profiles() if show_profile_choices else []
-        self._resolved_import_source: PersonaImportSource | None = None
-
-        self.fields["import_mode"].widget.attrs["class"] = "abx-import-mode"
-        self.fields["import_discovered_profile"].widget.attrs["class"] = "abx-profile-picker"
-        self.fields["permissions"].initial = str((self.instance.config or {}).get("PERMISSIONS") or "public").strip().lower()
-
-        if self.discovered_profiles:
+        # An ordinary edit should not scan the host or disclose its paths.
+        # The wizard embeds the existing default Persona with the picker open.
+        self.discovered_profiles: list[PersonaImportSource] = []
+        if (
+            self.instance._state.adding
+            or self.setup_editor
+            or load_profiles
+            or self.data.get("import_mode")
+            or settings.CUSTOM_TEMPLATES_ENABLED
+        ):
+            # Exclude the destination itself, including when validating a POST.
+            destination = None if self.instance._state.adding else (self.instance.path / "chrome_profile").resolve()
+            self.discovered_profiles = [profile for profile in discover_local_browser_profiles() if profile.user_data_dir != destination]
             cast(ChoiceField, self.fields["import_discovered_profile"]).choices = [
-                (profile.choice_value, profile.as_choice_label()) for profile in self.discovered_profiles
+                (profile.choice_value, profile.display_label) for profile in self.discovered_profiles
             ]
-        else:
-            cast(ChoiceField, self.fields["import_discovered_profile"]).choices = []
-            self.fields["import_discovered_profile"].help_text = (
-                "No local Chromium profiles were detected on this host right now. "
-                "Use the custom path/CDP option if the browser data lives elsewhere."
-            )
+        self._resolved_import_source: PersonaImportSource | None = None
+        self.fields["permissions"].initial = str((self.instance.config or {}).get("PERMISSIONS") or "public").strip().lower()
 
         # A successful admin POST never renders the grid. Keep binary-link
         # lookups and other presentation work out of the writer transaction.
@@ -186,7 +133,7 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         if self.data.get(field) == "" and (changed is None or "URL_DENYLIST" in changed):
             cleaned_data["config"]["URL_DENYLIST"] = ""
 
-        if import_mode == "none":
+        if import_mode in {"none", "extension"}:
             return cleaned_data
 
         if import_mode == "discovered":
@@ -199,7 +146,7 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
             except ValueError as err:
                 self.add_error("import_discovered_profile", str(err))
                 return cleaned_data
-        elif import_mode == "custom":
+        elif import_mode in {"custom", "cdp"}:
             raw_value = str(cleaned_data.get("import_source") or "").strip()
             if not raw_value:
                 self.add_error("import_source", "Provide an absolute Chromium profile path or a CDP URL.")
@@ -220,11 +167,14 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         import_cookies = bool(cleaned_data.get("import_extract_cookies"))
         capture_storage = bool(cleaned_data.get("import_capture_storage"))
 
-        if self._resolved_import_source.kind == "cdp":
+        if import_mode == "cdp" and self._resolved_import_source.kind != "cdp":
+            self.add_error("import_source", "Enter an HTTP or WebSocket CDP URL.")
+        elif self._resolved_import_source.kind == "cdp":
+            cleaned_data["import_copy_profile"] = False
             if not (import_cookies or capture_storage):
                 self.add_error(
                     "import_extract_cookies",
-                    "CDP imports can only capture cookies and/or open-tab storage. Profile copying is not available for a remote browser endpoint.",
+                    "Choose cookies or open tabs to import.",
                 )
         elif not (copy_profile or import_cookies or capture_storage):
             raise forms.ValidationError("Select at least one import action.")

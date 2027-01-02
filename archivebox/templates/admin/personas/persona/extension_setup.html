@@ -1,23 +1,24 @@
 {% load static %}
-<details class="persona-extension-setup">
-    <summary>Sync from your browser <span>ArchiveBox extension</span></summary>
-    <div class="persona-extension-downloads">
-        {% comment %}
-        Distribution links/icons from https://extension.archivebox.io/ and
-        https://github.com/ArchiveBox/archivebox-browser-extension/blob/main/README.md
-        Vendored icons: https://github.com/user-attachments/assets/4ee7d4fb-e676-4a75-973d-ac029f265b86 (Chromium)
-        https://github.com/user-attachments/assets/8e2a969d-68d6-4bd6-8b10-d8b5a36757ec (Firefox)
-        https://github.com/user-attachments/assets/c20f8f8a-01f2-427b-ac75-ffddcb62953f (Safari).
-        {% endcomment %}
-        <a href="https://chrome.google.com/webstore/detail/habonpimjphpdnmcfkaockjnffodikoj" target="_blank" rel="noopener"><img src="{% static 'personas/extension-chromium.png' %}" alt="">Chrome / Brave</a>
-        <a href="https://addons.mozilla.org/firefox/addon/archivebox-exporter/" target="_blank" rel="noopener"><img src="{% static 'personas/extension-firefox.png' %}" alt="">Firefox</a>
-        <a href="https://microsoftedge.microsoft.com/addons/detail/archivebox/dmlljpjhnfjgchbkcgheebcffocgooeh" target="_blank" rel="noopener"><img src="{% static 'personas/extension-chromium.png' %}" alt="">Edge</a>
-        <a href="https://app.archivebox.io/" target="_blank" rel="noopener"><img src="{% static 'personas/extension-safari.png' %}" alt="">Safari / iOS</a>
-    </div>
-    <ol>
-        <li>Install the extension. Safari is included in ArchiveBox.app.</li>
-        <li>In extension <strong>Configuration</strong>, enter <code>{{ server_url }}</code> and an <a href="{% url 'admin:api_apitoken_add' %}" target="_blank" rel="noopener">API key</a>. Save and test the connection.</li>
-        <li>Open <strong>Cookies</strong>, select <strong>{{ persona.name }}</strong> or create it with <strong>New Profile</strong>. Choose sites, then <strong>Add to {{ persona.name }}</strong> and <strong>Sync now</strong>.</li>
-    </ol>
-    <a href="https://extension.archivebox.io/" target="_blank" rel="noopener">Extension setup and downloads ↗</a>
-</details>
+<div class="persona-import-title">Keep your logins in sync <span>Recommended</span></div>
+<p>Share logins only for the sites you choose. The extension keeps them up to date.</p>
+<ol class="persona-steps plugin-config-grid">
+    <li>
+        <div><strong>Install the <a href="https://extension.archivebox.io/" target="_blank" rel="noopener" title="Use the extension to import cookies into this persona from another browser">ArchiveBox extension</a></strong>
+            {% if add %}Save this Persona before connecting.{% elif setup_editor %}Finish setup before connecting.{% endif %}
+            {# Browser marks from alrra/browser-logos. Brave uses the Chrome Web Store. #}
+            <div class="persona-extension-downloads">
+                <a href="https://chrome.google.com/webstore/detail/habonpimjphpdnmcfkaockjnffodikoj" target="_blank" rel="noopener"><img src="{% static 'personas/chrome.svg' %}" alt="">Chrome</a>
+                <a href="https://addons.mozilla.org/firefox/addon/archivebox-exporter/" target="_blank" rel="noopener"><img src="{% static 'personas/extension-firefox.png' %}" alt="">Firefox</a>
+                <a href="https://app.archivebox.io/" target="_blank" rel="noopener"><img src="{% static 'personas/extension-safari.png' %}" alt="">Safari / iOS</a>
+                <a href="https://microsoftedge.microsoft.com/addons/detail/archivebox/dmlljpjhnfjgchbkcgheebcffocgooeh" target="_blank" rel="noopener"><img src="{% static 'personas/edge.png' %}" alt="">Edge</a>
+                <a href="https://chrome.google.com/webstore/detail/habonpimjphpdnmcfkaockjnffodikoj" target="_blank" rel="noopener"><img src="{% static 'personas/brave.png' %}" alt="">Brave</a>
+            </div>
+        </div>
+    </li>
+    <li><div><strong>Connect to ArchiveBox</strong>
+        In <b>Configuration</b>, enter <button type="button" data-copy title="Copy server URL">{{ server_url }}</button> and an <a href="{% url 'admin:api_apitoken_add' %}" target="_blank" rel="noopener">API key</a>.
+    </div></li>
+    <li><div><strong>Choose sites to sync</strong>
+        Open <b>Cookies &amp; profiles</b>. Select or create <b data-persona-name>{{ persona.name|default:"your Persona" }}</b>. Select sites, click <b>Add to <span data-persona-name>{{ persona.name|default:"your Persona" }}</span></b>, then enable <b>Auto-sync</b>.
+    </div></li>
+</ol>
