@@ -46,7 +46,11 @@ def test_persona_open_background_returns_ready_and_reuses_browser(initialized_ar
         COOKIES_FILE=str(initialized_archive / "unrelated-cookies.txt"),
         ABX_RUNTIME="abx-dl",
     )
-    httpserver.expect_request("/").respond_with_data("<title>Background persona ready</title>", content_type="text/html")
+    httpserver.expect_request("/").respond_with_data(
+        "<title>Background persona ready</title>",
+        content_type="text/html",
+        headers={"Set-Cookie": "profile_login=active; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax"},
+    )
     launched = run_archivebox_cmd(
         ["persona", "open", "Background test", "--headless", "--background"],
         cwd=initialized_archive,
@@ -161,6 +165,23 @@ def test_persona_open_background_returns_ready_and_reuses_browser(initialized_ar
         browser.wait(timeout=15)
         assert owner is not None
         owner.wait(timeout=15)
+
+    # A login acquired in the managed browser can exist only in Chromium's
+    # profile. Importing it must work without an earlier portable export.
+    (persona_dir / "auth.json").unlink()
+    assert not (persona_dir / "cookies.txt").exists()
+    imported = run_archivebox_cmd(
+        ["persona", "create", f"--import={persona_dir}", "Imported"],
+        cwd=initialized_archive,
+        env=browser_env,
+    )
+    assert imported.returncode == 0, imported.stderr
+    target = initialized_archive / "personas" / "Imported"
+    assert (target / "chrome_profile" / "Default" / "Preferences").is_file()
+    assert "profile_login\tactive" in (target / "cookies.txt").read_text()
+    login = next(c for c in json.loads((target / "auth.json").read_text())["cookies"] if c["name"] == "profile_login")
+    assert login["value"] == "active" and login["httpOnly"] and login["sameSite"] == "Lax"
+    assert not (persona_dir / "auth.json").exists()
 
 
 def test_persona_open_background_reports_launch_failure(initialized_archive, cached_abxpkg_lib_dir):
