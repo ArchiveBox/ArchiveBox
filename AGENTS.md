@@ -12,7 +12,6 @@ See the [ArchiveBox skill](https://github.com/ArchiveBox/ArchiveBox/blob/dev/ski
 - Use `uv` and `uv run` for Python commands. Do not use system `python`, direct `.venv/bin/python`, or `pip` commands.
 - **Never invent new terminology, names or high-level labels.** Preserve established spelling and capitalization across code, UI, config, filenames, test filenames and test names. Reuse or extend existing schemas and follow the repo’s implementation patterns. Use existing helper APIs, fixtures, scripts and CLI commands.
 - Keep edits focused and minimal. Never introduce redundant aliases or unnecessary wrappers, shims or abstraction layers.
-- Trace root causes from observed behavior. Every time you are tempted to add a retry, timeout, or fallback branch, ask if we can go a level or two deeper and prevent the underlying issue from happening in the first place. Don't assume existing code is a constraint we must work around, you are free to question upstream design decisions and propose improvements to avoid adding downstream complexity. Remember we don't care about Python API or plugin compat at all, do not add unnecessary defensiveness or compat code. We only need compat across published stable versions (no compat within dev is needed).
 - **Always write WHY comments around complex code.** Explain the constraint or tradeoff and why you ruled out alternatives. Exclude comments and docstrings from line counts and diff size limits.
 
 - Start behavior fixes with a failing test when a test is requested or practical. Do not weaken tests or assertions, skip tests, xfail tests, or accept flaky behavior.
@@ -36,6 +35,12 @@ See the [ArchiveBox skill](https://github.com/ArchiveBox/ArchiveBox/blob/dev/ski
 - Follow the plugin specification for `required_plugins`, hook ordering, readiness, stdout JSONL and stderr diagnostics.
 - Plugins using Chrome must use `chrome_utils.js`. Never open independent browser connections.
 - Chrome snapshot hooks must select the page from the persisted `target_id.txt`. Never infer it from the active tab, last tab or URL. Hooks that read the settled page must also require the completed `navigation.json` marker.
+
+- Reserve `archivebox/services/` for `BaseService` implementations. Keep helpers with the model or subsystem that owns them.
+- Enforce permissions at the lowest shared layer possible. Check ordinary users and administrators across every affected surface, including views, APIs, previews and exports. Verify public records, owned and shared private records, and unlisted access by link.
+- List views must never read the archive filesystem. Preserve output icons, links, ordering, sizes and tooltips. Verify query and list changes on both SQLite and PostgreSQL.
+- Streamed search must preserve sorting across all matching Snapshots, live counts and selection across pages.
+- Support 1M+ domains, 100k+ tags and 10k+ folders with bounded lazy loading. Load parents first and preserve hierarchy. Measure sidebar loading and live filtering. Aim for under 150 ms.
 
 ## Concurrency Contract
 
