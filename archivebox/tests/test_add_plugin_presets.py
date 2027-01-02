@@ -22,7 +22,7 @@ def test_add_preset_updates_plugin_settings_and_saves_once(live_server, browser_
     machine.config = {**(machine.config or {}), "BASE_URL": f"http://archivebox.localhost:{port}"}
     if preset == "clear-all":
         assert machine.config is not None
-        machine.config.update(ARCHIVEWEBPAGE_ENABLED=True, RESPONSES_ENABLED=False)
+        machine.config.update(ARCHIVEWEBPAGE_ENABLED=True, WGET_ENABLED=True, RESPONSES_ENABLED=False)
     machine.save(update_fields=["config"])
     origin = f"http://admin.archivebox.localhost:{port}"
 

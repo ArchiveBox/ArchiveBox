@@ -82,6 +82,9 @@ def _run_shipped_snapshot_hook(
         "PATH": f"{Path(executable).parent}{os.pathsep}{os.environ['PATH']}",
         **(env or {}),
     }
+    # Direct ProcessEvents bypass the scheduler's opt-in for explicitly selected hooks.
+    if discovered_plugin.enabled_key in discovered_plugin.config.properties:
+        hook_env.setdefault(discovered_plugin.enabled_key, "True")
     _set_test_source_pythonpath(hook_env)
     assert prepare_script_exec_plan(hook_path, env=hook_env), f"Could not prepare shipped hook {hook_path}"
     output_dir = Path(snapshot.output_dir) / plugin

@@ -1241,6 +1241,7 @@ def test_abx_process_service_background_process_finishes_after_process_exit(tmp_
                 hook_args=[f"--url={recursive_test_site['root_url']}"],
                 env={
                     **hook_env,
+                    "WGET_ENABLED": "True",
                     "ABXPKG_LIB_DIR": str(hermetic_lib_dir),
                     "SNAP_DIR": str(snap_dir),
                 },

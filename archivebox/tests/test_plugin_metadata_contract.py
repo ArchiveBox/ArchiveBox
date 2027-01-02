@@ -79,6 +79,7 @@ def test_canonical_outputs_include_aliases_in_plugin_order():
         "screenshot",
         "chrome_extension_screenshot",
         "chrome_extension_viewport",
+        "iiif",
         "seo",
         "responses",
         "favicon",
