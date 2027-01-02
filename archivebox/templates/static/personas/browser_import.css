@@ -5,7 +5,7 @@
     --divider: var(--hairline-color, #e4e7ec);
     --muted-text: var(--body-quiet-color, #667085);
     --surface: var(--body-bg, #fff);
-    display: grid; grid-template-columns: 260px minmax(0, 1fr);
+    display: grid; grid-template-columns: 296px minmax(0, 1fr);
     container: browser-import / inline-size;
     width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 16px;
     border: 1px solid var(--divider); border-radius: 14px;
@@ -81,7 +81,9 @@
     .persona-import-actions label { flex: 1; padding: 12px !important; justify-content: space-between; flex-direction: row-reverse; }
     .persona-import-actions label:not([hidden]) ~ label { border-left: 1px solid var(--divider); }
     .persona-import-actions code { display: block; font-size: 11px; }
-    details + p { margin: 8px 0 0; }
+    [data-import-pending] { margin: 8px 0 0; }
+    [data-import-pending] button { cursor: pointer; color: var(--settings-blue); font: inherit; font-weight: 600; padding: 0; background: none; border: 0; }
+    [data-import-pending] button:hover { text-decoration: underline; }
 }
 /* The same form also appears in the setup dialog and the narrower state editor. */
 @container browser-import (max-width: 960px) {
@@ -100,7 +102,7 @@
 @container browser-import (max-width: 600px) {
     #content #content-main #persona_form .persona-card-import {
         .abx-import-mode { display: grid; grid-template-columns: 1fr 1fr; }
-        .plugin-settings-sidebar-heading, .abx-import-mode label:first-of-type { grid-column: 1 / -1; }
+        .plugin-settings-sidebar-heading, .abx-import-mode label:has([value="none"]) { grid-column: 1 / -1; }
         .persona-import-content { padding: 12px; }
         .persona-import-title { font-size: 19px; }
         .persona-import-diagram { column-gap: 6px; font-size: 12px; }

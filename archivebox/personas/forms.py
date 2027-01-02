@@ -51,8 +51,8 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         widget=forms.RadioSelect,
         choices=(
             ("extension", "Browser extension"),
-            ("discovered", "Detected profiles"),
-            ("custom", "Profile path"),
+            ("discovered", "Browsers on your device"),
+            ("custom", "Chrome profile path"),
             ("cdp", "CDP URL"),
             ("none", "Blank Persona"),
         ),
@@ -138,10 +138,11 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         if import_mode in {"none", "extension"}:
             return cleaned_data
 
+        # The mode selects a pane. Only a profile or a nonempty source requests
+        # an import, even when the advanced switches are all on.
         if import_mode == "discovered":
             selection = str(cleaned_data.get("import_discovered_profile") or "").strip()
             if not selection:
-                self.add_error("import_discovered_profile", "Choose one of the discovered profiles to import.")
                 return cleaned_data
             try:
                 self._resolved_import_source = PersonaImportSource.from_choice_value(selection)
@@ -151,7 +152,6 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
         elif import_mode in {"custom", "cdp"}:
             raw_value = str(cleaned_data.get("import_source") or "").strip()
             if not raw_value:
-                self.add_error("import_source", "Provide an absolute Chromium profile path or a CDP URL.")
                 return cleaned_data
             try:
                 self._resolved_import_source = resolve_custom_import_source(

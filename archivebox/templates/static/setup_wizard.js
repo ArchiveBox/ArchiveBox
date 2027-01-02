@@ -656,7 +656,7 @@
       }
       const values = new FormData(form);
       // One-time imports change browser state even without any setting edits.
-      const importing = ['discovered', 'custom', 'cdp'].includes(values.get('import_mode'));
+      const importing = values.get('import_discovered_profile') || values.get('import_source')?.trim();
       if (importing || values.has('settings_changed') || (!permissionsInput.disabled && values.get('permissions') !== permissionsInput.value)) {
         if (!permissionsInput.disabled) values.set('permissions', permissionsInput.value);
         values.set('settings_editor', '1');

@@ -11,7 +11,7 @@
 {% partialdef profiles %}
     {% for profile in form.discovered_profiles %}
         <label>
-            <input type="radio" name="import_discovered_profile" required value="{{ profile.choice_value }}" {% if profile.choice_value == form.import_discovered_profile.value %}checked{% endif %}>
+            <input type="radio" name="import_discovered_profile" value="{{ profile.choice_value }}" {% if profile.choice_value == form.import_discovered_profile.value %}checked{% endif %}>
             {% with browser=profile.browser_icon %}
             {% if browser == 'persona' %}{% with mode="none" %}{% partial icon %}{% endwith %}
             {% elif browser == 'chrome' %}<img src="{% static 'personas/chrome.svg' %}" alt="">
@@ -28,12 +28,14 @@
         <div class="plugin-settings-sidebar-heading">Browser Import</div>
         {% for choice in form.import_mode %}
             {% with mode=choice.data.value %}
+            {% if mode != 'none' or not persona or form.setup_editor %}
             <label>
                 <span class="plugin-choice-icon">{% partial icon %}</span>
-                <span data-mode-label>{% if mode == 'none' and persona %}Keep existing{% else %}{{ choice.choice_label }}{% endif %}</span>
+                <span data-mode-label>{{ choice.choice_label }}</span>
                 {% if mode == 'discovered' and form.discovered_profiles %}<small>{{ form.discovered_profiles|length }}</small>{% endif %}
                 {{ choice.tag }}
             </label>
+            {% endif %}
             {% endwith %}
         {% endfor %}
         {{ form.import_mode.errors }}
@@ -54,11 +56,14 @@
             <b data-persona-name>{{ persona.name|default:"your Persona" }}</b>
         </div>
         <div data-mode="extension">{% include 'admin/personas/persona/extension_setup.html' %}</div>
+        {# Init creates the default Persona before the first-run wizard opens. #}
+        {% if not persona or form.setup_editor %}
         <div data-mode="none" class="persona-import-empty">
             <span class="plugin-choice-icon">{% with mode="none" %}{% partial icon %}{% endwith %}</span>
-            <div class="persona-import-title">{% if persona %}Keep saved logins{% else %}Start with a blank Persona{% endif %}</div>
-            <p>{% if persona %}Edit crawl settings and keep your current browser data.{% else %}Archive public pages now and connect your browser later.{% endif %}</p>
+            <div class="persona-import-title">Start with a blank Persona</div>
+            <p>Archive public pages now and connect your browser later.</p>
         </div>
+        {% endif %}
         <div data-mode="discovered custom cdp">
             <div class="persona-import-title">One-time import</div>
             <p><span data-mode="discovered">Choose a browser on this server to copy its settings and logins.</span>
@@ -94,7 +99,10 @@
                 </div>
                 {{ form.import_extract_cookies.errors }}
             </details>
-            {% if persona %}<p>Saving replaces the selected browser data in <b>{{ persona.name }}</b>.</p>{% endif %}
+            <p data-import-pending hidden>
+                {% if persona %}Saving replaces the selected browser data in <b>{{ persona.name }}</b>.{% endif %}
+                <button type="button">Cancel import</button>
+            </p>
         </div>
     </div>
 </section>

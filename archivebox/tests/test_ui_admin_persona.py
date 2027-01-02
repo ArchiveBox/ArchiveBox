@@ -156,6 +156,12 @@ def test_persona_admin_add_view_renders_import_ui(admin_client, admin_user, sett
     picker = admin_client.get(reverse("admin:personas_persona_browser_import", args=[existing.pk]), HTTP_HOST=ADMIN_TEST_HOST)
     assert picker.status_code == 200
     assert b"Auto-sync" in picker.content
+    assert html.fromstring(picker.content).xpath('//span[@data-mode-label]/text()') == [
+        "Browser extension",
+        "Browsers on your device",
+        "Chrome profile path",
+        "CDP URL",
+    ]
     assert require(source.source_name).encode() in picker.content
     setup = admin_client.get(change_url, {"setup": "1"}, HTTP_HOST=ADMIN_TEST_HOST)
     assert setup.content.index(b"Auto-sync") < setup.content.index(b'id="plugin-settings"')
@@ -215,6 +221,30 @@ def test_persona_admin_add_post_runs_shared_importer(admin_client, admin_user):
     assert (persona.path / "chrome_profile" / "Default" / "Preferences").exists()
     assert not persona.COOKIES_FILE
     assert not persona.AUTH_STORAGE_FILE
+
+    # Looking through the available sources should still allow unrelated changes.
+    profile = persona.path / "chrome_profile" / "Default" / "Preferences"
+    original = profile.read_bytes()
+    for mode, permissions in (("discovered", "private"), ("custom", "public"), ("cdp", "private")):
+        response = admin_client.post(
+            reverse("admin:personas_persona_change", args=[persona.pk]),
+            {
+                "name": persona.name,
+                "created_by": str(admin_user.pk),
+                "permissions": permissions,
+                "config": "{}",
+                "import_mode": mode,
+                "import_source": "",
+                "import_extract_cookies": "on",
+                "import_capture_storage": "on",
+                "_save": "Save",
+            },
+            HTTP_HOST=ADMIN_TEST_HOST,
+        )
+        assert response.status_code == 302
+        persona.refresh_from_db()
+        assert persona.config["PERMISSIONS"] == permissions
+        assert profile.read_bytes() == original
 
 
 def test_persona_admin_extension_setup_after_save(admin_client, admin_user):
