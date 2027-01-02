@@ -230,7 +230,8 @@ def test_index_inputs_wait_for_bulk_publication(snapshot, bucket, settings, tmp_
     # scan nor a follower should mistake it for a published snapshot.
     blocked = destination / "title/title.txt"
     blocked.parent.mkdir(parents=True)
-    blocked.write_text("different")
+    blocked.with_suffix(".saved").write_text("different")
+    blocked.symlink_to(blocked.with_suffix(".saved").name)
     with pytest.raises(FileExistsError):
         upload_capture(snapshot, storage)
     assert (destination / "screenshot/screenshot.png").read_bytes() == image.read_bytes()
@@ -535,9 +536,8 @@ def test_rerun_replaces_only_successful_declared_outputs(snapshot, bucket, tmp_p
     assert remote.read_text() == path.read_text()
     assert File.objects.get(snapshot=snapshot, path=name).size == path.stat().st_size
     path.write_text(title.upper())
-    with pytest.raises(FileExistsError):
-        upload("snapshot", snapshot.pk)
-    assert remote.read_text() == title
+    upload("snapshot", snapshot.pk)
+    assert remote.read_text() == path.read_text() == title.upper()
 
 
 @pytest.mark.django_db(transaction=True)
