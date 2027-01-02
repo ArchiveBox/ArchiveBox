@@ -1129,6 +1129,8 @@ As long as you A. don't try to profit off pirating copyrighted content and B. ha
 
 
 > **Check out our [community wiki](https://github.com/ArchiveBox/ArchiveBox/wiki/Web-Archiving-Community) for a list of alternative web archiving tools and orgs.**
+
+<!--
 >
 > - [Raindrop.io vs ArchiveBox](https://github.com/ArchiveBox/ArchiveBox/wiki/Raindrop-vs-ArchiveBox)
 > - [Readwise vs ArchiveBox](https://github.com/ArchiveBox/ArchiveBox/wiki/Readwise-vs-ArchiveBox)
@@ -1136,6 +1138,7 @@ As long as you A. don't try to profit off pirating copyrighted content and B. ha
 > - [Karakeep vs ArchiveBox](https://github.com/ArchiveBox/ArchiveBox/wiki/Karakeep-vs-ArchiveBox)
 > - [Browsertrix vs ArchiveBox](https://github.com/ArchiveBox/ArchiveBox/wiki/Browsertrix-vs-ArchiveBox)
 > - [Linkwarden vs ArchiveBox](https://github.com/ArchiveBox/ArchiveBox/wiki/Linkwarden-vs-ArchiveBox)
+-->
 
 ArchiveBox gained momentum in the internet archiving industry because it uniquely combines 3 things:
 
