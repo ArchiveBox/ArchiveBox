@@ -64,7 +64,7 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
     )
     import_copy_profile = forms.BooleanField(required=False, initial=True, label="Browser profile")
     import_extract_cookies = forms.BooleanField(required=False, initial=True, label="Cookies")
-    import_capture_storage = forms.BooleanField(required=False, initial=True, label="Open tabs")
+    import_capture_storage = forms.BooleanField(required=False, initial=True, label="JS App State (LocalStorage, IndexedDB)")
 
     class Meta:
         model = Persona
@@ -174,7 +174,7 @@ class PersonaAdminForm(PluginConfigFormMixin, forms.ModelForm):
             if not (import_cookies or capture_storage):
                 self.add_error(
                     "import_extract_cookies",
-                    "Choose cookies or open tabs to import.",
+                    "Choose Cookies or JS App State to import.",
                 )
         elif not (copy_profile or import_cookies or capture_storage):
             raise forms.ValidationError("Select at least one import action.")
