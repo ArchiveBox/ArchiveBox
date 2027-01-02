@@ -1468,8 +1468,12 @@ h3 {
   color: var(--muted-text);
 }
 
-.prose-grid .ab-terminal {
+.prose-grid .video-playback {
+  width: min(100%, 700px);
   margin-top: 18px;
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--shadow);
 }
 
 .readme-list {
