@@ -2181,7 +2181,7 @@ assert archive_storage().restore(entry.path.name).read_text() == Snapshot.object
 from archivebox.core.models import ArchiveResult
 from archivebox.machine.models import Machine, Process
 from archivebox.storage.backends import archive_storage
-from archivebox.storage.workers import checkpoint_path, reconcile, upload_capture
+from archivebox.storage.workers import checkpoint_path, read_checkpoint, reconcile, upload_capture
 storage = archive_storage()
 snapshot, _ = Snapshot.objects.get_or_create(crawl=Crawl.objects.get(), url="https://www.postgresql.org/support/", defaults={"status": "started"})
 preview = snapshot.output_dir / "screenshot/screenshot.png"
@@ -2264,15 +2264,17 @@ upload_capture(snapshot, storage, automatic=True)
 assert (remote / "screenshot/screenshot.png").read_bytes() == b"second attempt"
 reconcile(storage, {})
 assert (remote / "index.jsonl").read_bytes() == index.read_bytes()
-# A pre-existing conflicting version must remain recoverable on disk and
-# in storage, but the next unrelated seal cannot resolve that collision.
+# After losing a checkpoint only the winning machine can replace an
+# earlier upload. A later unrelated seal must not repeat the full scan.
 published = remote / "screenshot/screenshot.png"
 published.write_bytes(b"first attempt")
 checkpoint_path(storage, snapshot).unlink()
 retry = set()
 since = reconcile(storage, {}, retry=retry)
 assert (Snapshot, snapshot.pk) not in retry
-assert preview.read_bytes() == b"second attempt" and published.read_bytes() == b"first attempt"
+assert preview.read_bytes() == published.read_bytes() == b"second attempt"
+assert "screenshot/screenshot.png" in read_checkpoint(checkpoint_path(storage, snapshot))
+checkpoint_path(storage, snapshot).unlink()
 published.unlink()
 reconcile(storage, {}, since=since, retry=retry)
 assert not published.exists()
