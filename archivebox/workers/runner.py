@@ -81,7 +81,16 @@ from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids
 
 
 def parse_crawl_input(
-    source: str, output_dir: Path, config, *, parser_name="auto", derived_config=None, persona=None, plugins=None, overrides=None, limit=0
+    source: str,
+    output_dir: Path,
+    config,
+    *,
+    parser_name="auto",
+    derived_config=None,
+    persona=None,
+    plugins=None,
+    overrides=None,
+    limit=0,
 ):
     from abx_dl.orchestrator import parse_input
 
@@ -310,6 +319,7 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
         HookArchiveResultService(self.bus, emit_jsonl=False, catalog=self.catalog)
         self.requested_plugins = selected_plugins
         self.selected_plugins = selected_plugins
+        self._crawl_plugins = (crawl.config or {}).get("PLUGINS") or ""
         self.initial_snapshot_ids = options.get("snapshot_ids")
         self._batch: list[str] = []
         self._first: list[str | UUID] = []
@@ -423,10 +433,16 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
         if refresh_config:
             # Refill needs current config and persona, never the URL intake.
             await self.task_set.arefresh_from_db(fields=["status", "config", "persona"])
-            crawl = self.task_set
+            status = self.task_set.status
+            selection = (self.task_set.config or {}).get("PLUGINS")
         else:
-            crawl = await Crawl.objects.only("status").aget(id=self.task_set.id)
-        return crawl.is_paused or crawl.status == Crawl.StatusChoices.SEALED
+            from django.db.models.fields.json import KT
+
+            status, selection = await Crawl.objects.values_list("status", KT("config__PLUGINS")).aget(id=self.task_set.id)
+        # Shared setup belongs to the selection this runner started with.
+        # A retained PATCH may have paused and resumed between polls. Drain
+        # active hooks, then let a fresh runner prepare the changed selection.
+        return status in Crawl.INACTIVE_STATES or (selection or "") != self._crawl_plugins
 
     async def stop_requested_tasks(self) -> None:
         from archivebox.core.models import Snapshot
@@ -575,7 +591,24 @@ class CrawlRunner(TaskSetRunner["Crawl", str | UUID, ArchiveBoxBaseConfig | dict
         )
 
     async def renew_task(self, key: str, until: datetime) -> bool | None:
-        return await self.snapshot_service.renew_lease(key, until)
+        renewed = await self.snapshot_service.renew_lease(key, until)
+        if renewed is False:
+            from archivebox.core.models import Snapshot
+            from archivebox.workers.models import RETRY_AT_MAX
+
+            # A crawl pause replaces every active deadline with the pause
+            # marker. The runner still owns these hooks until cleanup drains
+            # them. Reporting ownership loss would cancel their cleanup owner.
+            owned = Snapshot.objects.filter(pk=key, crawl_id=self.task_set_id)
+            current = await owned.values_list("status", "retry_at", "crawl__status").afirst()
+            if current == (Snapshot.StatusChoices.PAUSED, RETRY_AT_MAX, self.task_set.StatusChoices.PAUSED):
+                return None
+            # Pause and resume can both happen between heartbeats. A queued
+            # replacement needs the previous hooks to flush before it starts.
+            # A different STARTED lease still signals genuine ownership loss.
+            if current and current[0] == Snapshot.StatusChoices.QUEUED and not self.stopped(key):
+                await self.deliver(TaskStopEvent(task_id=key, reason="pause"))
+        return renewed
 
     def limits(self, config: ArchiveBoxBaseConfig | dict[str, Any]) -> tuple[int, int, int]:
         assert self.algorithm is not None

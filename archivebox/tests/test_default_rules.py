@@ -9,6 +9,25 @@ from archivebox.crawls.models import Crawl
 from archivebox.tests.conftest import run_archivebox_cmd
 
 
+@pytest.mark.django_db
+def test_periodic_retry_respects_remaining_depth_and_only_new(admin_user):
+    from archivebox.api.snapshot_rules import new_crawl
+
+    root = "https://github.com/ArchiveBox/ArchiveBox/wiki/Web-Archiving-Community"
+    linked = "https://news.ycombinator.com/item?id=18728546"
+    crawl = Crawl.objects.create(urls=root, created_by=admin_user, max_depth=1, config={"ONLY_NEW": True, "PERMISSIONS": "private"})
+    parent = crawl.create_snapshots_from_urls()[0]
+    child = crawl.create_discovered_snapshots(parent, [{"url": linked}], depth=1)[0]
+
+    for source, remaining in ((child, 0), (parent, 1)):
+        job = new_crawl(source, {"tags": "retry"}, {"event": "PERIODIC"})
+        seed = Snapshot.objects.get(pk=job["snapshot_id"])
+        assert seed.url == source.url
+        assert seed.crawl.max_depth == remaining
+        assert seed.crawl.config["ONLY_NEW"] is True
+        assert seed.crawl.create_discovered_snapshots(seed, [{"url": linked}], depth=1) == []
+
+
 def test_initial_rules_survive_reinitialization(initialized_archive):
     def run(*args):
         return run_archivebox_cmd(list(args), cwd=initialized_archive, check=True).stdout

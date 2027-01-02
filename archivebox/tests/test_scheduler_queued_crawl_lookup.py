@@ -162,6 +162,61 @@ def test_idle_runner_prefers_another_host_before_and_after_parsing():
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("named", [False, True])
+def test_paused_edit_preserves_peer_reservation_until_resume(named, client, api_admin_user, api_headers):
+    import os
+    from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids, queue_crawl_on_machine
+    from archivebox.machine.models import Machine, Process
+    from archivebox.tests.test_ui_admin_links import _create_machine
+
+    local = Machine.current()
+    peer = _create_machine()
+    crawl = Crawl.objects.create(urls="https://www.postgresql.org/docs/current/", created_by=api_admin_user)
+    snapshot = Snapshot.objects.create(crawl=crawl, url=crawl.urls)
+    key = crawl.pk.hex
+    previous = os.environ.get("ARCHIVEBOX_MACHINE_ID")
+    try:
+        os.environ["ARCHIVEBOX_MACHINE_ID"] = str(local.guid) if named else ""
+        assert crawl.pause()
+        runner = Process.objects.create(machine=peer, process_type="orchestrator", status="running")
+        queue_crawl_on_machine(key, peer.pk, parent_id=runner.pk)
+        with crawl_lifecycle_lock(key, blocking=False) as edit:
+            assert not edit
+        queue_crawl_on_machine(key, peer.pk)
+        reservation = Process.objects.get(status="queued", env__CRAWL_ID=key)
+        with crawl_lifecycle_lock(key, blocking=False, capture=True) as capture:
+            assert not capture
+        with crawl_lifecycle_lock(key, blocking=False) as edit:
+            assert edit
+            assert owned_crawl_ids(live_only=True).filter(crawl_id=key).exists()
+            assert crawl.resume()
+        # A depth edit must acquire the blocking lock even when retaining
+        # snapshots. Simple config edits can run with a live capture.
+        response = client.patch(
+            f"/api/v1/crawls/crawl/{key}",
+            data={"max_depth": 2, "delete_existing_snapshots": False},
+            content_type="application/json",
+            **api_headers,
+        )
+        assert response.status_code == 200, response.content
+        crawl.refresh_from_db()
+        snapshot.refresh_from_db()
+        assert crawl.max_depth == 2
+        assert crawl.status == snapshot.status == "queued"
+        reservation.refresh_from_db()
+        assert reservation.parent_id is None and reservation.machine_id == peer.pk
+        assert not owned_crawl_ids(live_only=True).filter(crawl_id=key).exists()
+        assert owned_crawl_ids().filter(crawl_id=key).exists()
+        with crawl_lifecycle_lock(key, blocking=False, capture=True) as capture:
+            assert not capture
+    finally:
+        if previous is None:
+            os.environ.pop("ARCHIVEBOX_MACHINE_ID", None)
+        else:
+            os.environ["ARCHIVEBOX_MACHINE_ID"] = previous
+
+
+@pytest.mark.django_db(transaction=True)
 def test_second_crawl_keeps_independent_claim_on_same_runner():
     import os
     from archivebox.crawls.locks import crawl_lifecycle_lock, owned_crawl_ids

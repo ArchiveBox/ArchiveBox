@@ -242,7 +242,9 @@ def queue_crawl_on_machine(key, machine_id, *, parent_id=None):
     deadline = Now() + timedelta(seconds=ACTIVE_STATE_LEASE_SECONDS)
     # A new claim supersedes the previous machine's rate limit.
     request = _queued_crawls().filter(env__CRAWL_ID=key)
-    if not request.update(machine_id=machine_id, retry_at=deadline, parent_id=parent_id, env={"CRAWL_ID": key}):
+    # A temporary operation owns its own row. It can coexist with a paused
+    # crawl's reservation, which the original runner renews independently.
+    if parent_id is not None or not request.update(machine_id=machine_id, retry_at=deadline, parent_id=None, env={"CRAWL_ID": key}):
         Process.objects.create(
             machine_id=machine_id,
             parent_id=parent_id,
@@ -275,11 +277,15 @@ def _claim_crawl(key, process, *, temporary, concurrent=False, affinity=None):
         if owners.select_for_update().exists() and owners.filter(retry_at__gt=Now()).exists():
             return None
         queued = _queued_crawls().filter(env__CRAWL_ID=key)
+        # A peer keeps renewing its reservation during a pause. Waiting for
+        # that idle reservation would deadlock the edit that resumes the crawl.
+        # Still wait for its active owner and all parent-linked operations.
+        paused_edit = status == Crawl.StatusChoices.PAUSED and affinity is None and not concurrent
         # Lock before reading deadlines so a concurrent heartbeat is seen.
         # Sealing cancels a queued run, never another live filesystem operation.
         if queued.select_for_update().exists():
             live = _reserved_crawls().filter(env__CRAWL_ID=key, retry_at__gt=Now())
-            if status == Crawl.StatusChoices.SEALED:
+            if status == Crawl.StatusChoices.SEALED or paused_edit:
                 live = live.filter(parent_id__isnull=False)
             elif not temporary or concurrent:
                 live = live.exclude(machine_id=process.machine_id, parent_id__isnull=True)
@@ -290,6 +296,8 @@ def _claim_crawl(key, process, *, temporary, concurrent=False, affinity=None):
             # Use one existing run request per crawl instead of overwriting
             # the server Process.env. Expired requests get a fresh identity
             # so their former owner cannot renew or release a later claim.
+            if paused_edit:
+                queued = queued.filter(parent_id__isnull=False)
             queued.delete()
             queue_crawl_on_machine(key, process.machine_id, parent_id=process.pk)
             owner = queued.filter(pk=queued.values_list("pk", flat=True).get())
@@ -304,6 +312,7 @@ def _claim_crawl(key, process, *, temporary, concurrent=False, affinity=None):
         if (
             claimed
             and uses_crawl_claims()
+            and not paused_edit
             and status != Crawl.StatusChoices.SEALED
             and process.process_type == Process.TypeChoices.ORCHESTRATOR
         ):

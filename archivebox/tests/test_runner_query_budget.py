@@ -44,6 +44,46 @@ def test_seed_batch_inherits_crawl_defaults_in_one_insert(admin_user):
     assert len([q for q in queries if q["sql"].startswith("INSERT") and 'INTO "core_snapshot" ' in q["sql"]]) == 1
 
 
+def test_discovered_links_share_one_insert_and_keep_their_parent(admin_user):
+    from archivebox.crawls.models import Crawl
+
+    root = "https://github.com/ArchiveBox/ArchiveBox/wiki/Web-Archiving-Community"
+    urls = ["https://news.ycombinator.com/item?id=18728546", "https://news.ycombinator.com/item?id=18876685"]
+    crawl = Crawl.objects.create(
+        urls=root,
+        max_depth=1,
+        created_by=admin_user,
+        tags_str="reading",
+        config={"PERMISSIONS": "private", "CRAWL_MAX_URLS": 3},
+    )
+    parent = crawl.create_snapshots_from_urls()[0]
+    with CaptureQueriesContext(connection) as queries:
+        children = crawl.create_discovered_snapshots(parent, [{"url": url} for url in urls], depth=1)
+
+    assert [child.url for child in children] == urls
+    assert list(
+        crawl.snapshot_set.filter(parent_snapshot=parent).order_by("id").values_list("url", "depth", "permissions", "tags__name"),
+    ) == [(url, 1, "private", "reading") for url in urls]
+    assert len([q for q in queries if q["sql"].startswith("INSERT") and 'INTO "core_snapshot" ' in q["sql"]]) == 1
+
+
+def test_same_page_headings_do_not_consume_crawl_capacity(admin_user):
+    from archivebox.crawls.models import Crawl
+
+    root = "https://github.com/ArchiveBox/ArchiveBox/wiki/Web-Archiving-Community"
+    guide = "https://github.com/ArchiveBox/ArchiveBox#quickstart"
+    crawl = Crawl.objects.create(
+        urls=root,
+        max_depth=1,
+        created_by=admin_user,
+        config={"PERMISSIONS": "private", "CRAWL_MAX_URLS": 2},
+    )
+    parent = crawl.create_snapshots_from_urls()[0]
+    records = [{"url": root + "#reading-list"}, {"url": root + "#contents"}, {"url": guide}]
+    assert [s.url for s in crawl.create_discovered_snapshots(parent, records, depth=1)] == [guide]
+    assert crawl.create_discovered_snapshots(parent, records, depth=1) == []
+
+
 def test_public_seed_batch_resolves_once_per_host_before_writing(initialized_archive):
     from archivebox.tests.conftest import cli_env, run_archivebox_cmd
 

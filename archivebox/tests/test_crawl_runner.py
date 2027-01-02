@@ -1454,6 +1454,49 @@ def test_snapshot_completed_event_bus_defers_finished_crawl_seal():
 
 
 @pytest.mark.django_db(transaction=True)
+def test_crawl_pause_keeps_hook_cleanup_owned_until_resume(crawl):
+    from datetime import timedelta
+
+    from abx_dl.events import SnapshotEvent
+    from django.utils import timezone
+    from django_abx_model_workers.events import TaskStopEvent
+
+    from archivebox.core.models import Snapshot
+    from archivebox.workers.models import RETRY_AT_MAX
+    from archivebox.workers.runner import CrawlRunner
+
+    snapshot = Snapshot.objects.create(crawl=crawl, url="https://thelastshelf.org/", status="started", retry_at=timezone.now())
+    runner = CrawlRunner(crawl)
+    key = str(snapshot.id)
+
+    async def heartbeat():
+        try:
+            await run_event_now(runner.bus.emit(SnapshotEvent(url=snapshot.url, snapshot_id=key, output_dir=str(snapshot.output_dir))))
+            until = timezone.now() + timedelta(minutes=2)
+            assert await runner.renew_task(key, until) is True
+            assert await sync_to_async(crawl.pause)()
+            # Replacing the child's deadline is part of pausing the entire
+            # crawl. Cancelling the task here would detach its live recorders.
+            assert await runner.renew_task(key, until) is None
+            await snapshot.arefresh_from_db()
+            assert snapshot.is_paused and snapshot.retry_at == RETRY_AT_MAX
+            assert await sync_to_async(crawl.resume)()
+            assert await runner.renew_task(key, until) is False
+            stops = await runner.bus.filter(TaskStopEvent, task_id=key, past=True, future=False)
+            assert [stop.reason for stop in stops] == ["pause"]
+            # A new owner may already have claimed the resumed work. That is
+            # a real lease mismatch and must not trigger another pause.
+            await snapshot.arefresh_from_db()
+            assert await sync_to_async(snapshot.start_processing)()
+            assert await runner.renew_task(key, until) is False
+            assert await runner.bus.filter(TaskStopEvent, task_id=key, past=True, future=False) == stops
+        finally:
+            await runner.bus.destroy()
+
+    asyncio.run(heartbeat())
+
+
+@pytest.mark.django_db(transaction=True)
 def test_delayed_snapshot_completion_cannot_seal_new_run():
     from datetime import timedelta
 
