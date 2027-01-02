@@ -2,6 +2,7 @@ sphinx
 sphinx-rtd-theme
 myst-parser
 sphinx-autodoc2
-linkify-it-py
+# markdown-it-py uses LinkifyIt.pretest, which 3.0 removed.
+linkify-it-py<3
 sphinxcontrib-mermaid
 packaging

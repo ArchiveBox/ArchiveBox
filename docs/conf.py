@@ -219,6 +219,9 @@ pygments_style = "sphinx"
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ["_static"]
+# The README is a symlink. Sphinx leaves raw HTML image paths relative to
+# its output page, so ship the setup animation with the offline docs too.
+html_extra_path = ["images/first-time-setup-wizard.gif"]
 
 man_pages = [
     (master_doc, "archivebox", "archivebox Documentation", [author], 1),
@@ -439,6 +442,11 @@ def escape_api_html(app, docname, source):
         source[0] = f"# {Path(docname).name.replace('-', ' ')}\n\n" + source[0]
     elif Path(app.env.doc2path(docname)).suffix == ".md":
         source[0] = render_wiki_links(source[0], lambda target: app.builder.get_relative_uri(docname, target))
+        if docname == "README":
+            from sphinx.util.osutil import relative_uri
+
+            wizard = relative_uri(app.builder.get_target_uri(docname), "first-time-setup-wizard.gif")
+            source[0] = source[0].replace('src="docs/images/first-time-setup-wizard.gif"', f'src="{wizard}"')
         if docname == "Screenshots":
             if "latest published screenshot gallery" not in source[0]:
                 source[0] = re.sub(
