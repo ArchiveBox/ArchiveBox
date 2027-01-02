@@ -84,12 +84,16 @@
                     {{ form.import_profile_name }}{{ form.import_profile_name.errors }}
                 </div>
             </div>
-            <div class="persona-import-actions plugin-config-grid"{% if not form.discovered_profiles %} data-mode="custom cdp"{% endif %}>
-                <label data-mode="discovered custom">{{ form.import_copy_profile }}<span>{{ form.import_copy_profile.label }}<code>chrome_profile/</code></span></label>
-                <label>{{ form.import_extract_cookies }}<span>{{ form.import_extract_cookies.label }}<code>cookies.txt</code></span></label>
-                <label>{{ form.import_capture_storage }}<span>{{ form.import_capture_storage.label }}<code>auth.json</code></span></label>
-            </div>
-            {{ form.import_extract_cookies.errors }}
+            {# Native disclosure keeps the choices in FormData even when collapsed. #}
+            <details{% if not form.discovered_profiles %} data-mode="custom cdp"{% endif %}{% if form.import_extract_cookies.errors or form.non_field_errors %} open{% endif %}>
+                <summary>Advanced options</summary>
+                <div class="persona-import-actions plugin-config-grid">
+                    <label data-mode="discovered custom">{{ form.import_copy_profile }}<span>{{ form.import_copy_profile.label }}<code>chrome_profile/</code></span></label>
+                    <label>{{ form.import_extract_cookies }}<span>{{ form.import_extract_cookies.label }}<code>cookies.txt</code></span></label>
+                    <label>{{ form.import_capture_storage }}<span>{{ form.import_capture_storage.label }}<code>auth.json</code></span></label>
+                </div>
+                {{ form.import_extract_cookies.errors }}
+            </details>
             {% if persona %}<p>Saving replaces the selected browser data in <b>{{ persona.name }}</b>.</p>{% endif %}
         </div>
     </div>

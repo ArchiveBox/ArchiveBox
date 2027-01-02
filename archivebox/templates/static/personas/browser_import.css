@@ -75,11 +75,13 @@
     .persona-source > div:first-child { flex: 3; }
     .persona-source label { padding: 0 0 4px !important; min-height: 32px; }
     .persona-source input { width: 100%; min-width: 0; padding: 8px; font-size: 13px; background: var(--surface); color: var(--body-fg); border: 1px solid var(--border-color); border-radius: 6px; }
-    .persona-import-actions { margin-top: 12px; gap: 0; }
+    details { margin-top: 12px; }
+    summary { cursor: pointer; color: var(--settings-blue); font-size: 13px; font-weight: 600; padding: 4px 0; }
+    .persona-import-actions { margin-top: 8px; gap: 0; }
     .persona-import-actions label { flex: 1; padding: 12px !important; justify-content: space-between; flex-direction: row-reverse; }
     .persona-import-actions label:not([hidden]) ~ label { border-left: 1px solid var(--divider); }
     .persona-import-actions code { display: block; font-size: 11px; }
-    .persona-import-actions + p { margin: 8px 0 0; }
+    details + p { margin: 8px 0 0; }
 }
 /* The same form also appears in the setup dialog and the narrower state editor. */
 @container browser-import (max-width: 960px) {
