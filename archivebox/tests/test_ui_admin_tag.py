@@ -115,6 +115,7 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
     machine.config.update(BASE_URL=live_server.url, SERVER_SECURITY_MODE="safe-onedomain-nojsreplay")
     machine.save(update_fields=["config"])
     Tag.objects.create(name="fixture existing")
+    Tag.objects.create(name="fixture scoped")
     url = live_server.url + reverse("admin:core_tag_changelist")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=str(browser_runtime["chrome_binary"]), args=browser_runtime["chrome_args"])
@@ -129,22 +130,26 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
         left, right = field.bounding_box(), search.bounding_box()
         assert left is not None
         assert right is not None
-        assert left["x"] + left["width"] < right["x"]
+        assert right["x"] + right["width"] < left["x"]
         assert abs(left["y"] + left["height"] / 2 - right["y"] - right["height"] / 2) <= 3
         page.set_viewport_size({"width": 390, "height": 844})
 
-        def check_mobile_layout():
-            # Both toolbar layouts keep the same inset, while the table scrolls edge to edge.
-            assert require(field.bounding_box())["x"] == 4
-            search_box = page.locator(".search-input-wrap").bounding_box()
-            assert search_box is not None
-            assert search_box["x"] == 4
-            filters = page.locator("#changelist-toolbar-filter-toggle").bounding_box()
-            assert filters is not None
-            assert filters["x"] + filters["width"] == 386
-            assert require(field.bounding_box())["height"] == search_box["height"] == filters["height"] == 44
+        def check_mobile_layout(*, selected=False):
+            # Reuse the snapshot list's inset controls and edge-to-edge results.
+            filters = require(page.locator(".action-count-toggle").bounding_box())
+            expect(page.locator("#changelist-toolbar-filter-toggle")).to_be_hidden()
+            search_box = require(page.locator(".search-input-wrap").bounding_box())
+            assert filters["x"] == 6
+            assert filters["x"] + filters["width"] < search_box["x"]
+            assert search_box["height"] == filters["height"] == 32
             assert filters["y"] == search_box["y"]
-            assert search_box["y"] - require(field.bounding_box())["y"] == 52
+            if selected:
+                expect(field).to_be_hidden()
+            else:
+                create = require(field.bounding_box())
+                assert create["x"] > search_box["x"] + search_box["width"]
+                assert create["y"] == search_box["y"] and create["height"] == 32
+                assert create["x"] + create["width"] == 384
             table = page.locator(".results").bounding_box()
             assert table is not None
             assert table["x"] == 0 and table["width"] == 390
@@ -168,7 +173,7 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
             }))""")
         assert max(centers) - min(centers) <= 3
         page.set_viewport_size({"width": 390, "height": 844})
-        check_mobile_layout()
+        check_mobile_layout(selected=True)
         mobile_controls = page.locator(".tag-list-action-group .button").evaluate_all("""buttons =>
             buttons.map(el => {const r = el.getBoundingClientRect();return [r.left, r.right, r.height, innerWidth];})""")
         assert all(0 <= x < end <= width and height >= 44 for x, end, height, width in mobile_controls)
@@ -179,6 +184,29 @@ def test_tag_list_inline_create_and_native_actions_in_browser(live_server, admin
             icons.map(icon => {const r = icon.getBoundingClientRect(); return [r.y + r.height / 2, r.width];})""")
         assert len(icons) == len(mobile_controls) == 6
         assert all(width > 0 and abs(y - icons[0][0]) <= 1 for y, width in icons)
+        rows = page.locator("#result_list tbody input.action-select")
+        rows.nth(1).check()
+        page.get_by_role("button", name="Merge Tags", exact=True).click()
+        merge = page.locator("[data-tag-merge-input]:visible")
+        expect(merge).to_be_focused()
+        for control in page.locator(".tag-list-action-group .button:visible").all():
+            box = require(control.bounding_box())
+            assert box["width"] >= 44 and box["y"] + box["height"] <= require(merge.bounding_box())["y"]
+        merge.press("Escape")
+        expect(merge).to_have_count(0)
+        # Landscape has room for all six icons, but the merge input needs
+        # more space than the button that opened it.
+        page.set_viewport_size({"width": 600, "height": 390})
+        opener = page.locator("[data-tag-merge-open]")
+        search = require(page.locator("#searchbar").bounding_box())
+        assert abs(require(opener.bounding_box())["y"] - search["y"]) < 2
+        opener.click()
+        expect(merge).to_be_focused()
+        assert require(merge.bounding_box())["width"] > 150
+        merge.press("Escape")
+        page.set_viewport_size({"width": 390, "height": 844})
+        rows.nth(1).uncheck()
+        rows.first.uncheck()
         field.fill("fixture")
         expect(page.locator('#tag_list_create_datalist option[value="fixture existing"]')).to_have_count(1)
         field.fill("fixture new tag")

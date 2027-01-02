@@ -739,22 +739,6 @@ ul.messagelist li.success {
     color: light-dark(#991b1b, #ff9996);
 }
 
-/* Breadcrumbs */
-.breadcrumbs {
-    background: transparent;
-    padding: 12px 24px;
-    font-size: 13px;
-    color: light-dark(#64748b, var(--muted));
-}
-
-.breadcrumbs a {
-    color: light-dark(#64748b, var(--muted));
-}
-
-.breadcrumbs a:hover {
-    color: light-dark(#1e293b, var(--ink));
-}
-
 /* Action buttons in cards */
 .card .btn,
 .card button {
@@ -880,61 +864,6 @@ ul.messagelist li.success {
 
 .paginator a:hover {
     background: light-dark(#e2e8f0, var(--hint));
-}
-
-/* Toolbar / search bar */
-#changelist #toolbar {
-    padding: 12px 16px;
-    background: var(--paper);
-    border-bottom: 1px solid light-dark(#e2e8f0, var(--line));
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-
-#toolbar form,
-#changelist-search {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex: 1 1 auto;
-    max-width: none;
-    min-width: 0;
-}
-body.change-list #toolbar form > div {
-    display: flex !important;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: nowrap !important;
-    white-space: nowrap;
-    width: auto;
-    flex: 0 1 auto;
-    min-width: 0;
-}
-body.change-list #toolbar label {
-    margin: 0;
-    display: inline-flex;
-    align-items: center;
-}
-body.change-list #toolbar input[type="submit"] {
-    margin: 0;
-}
-
-#searchbar {
-    flex: 0 1 420px;
-    width: 100%;
-    min-width: 180px;
-    max-width: none;
-    padding: 10px 14px;
-    border: 1px solid light-dark(#d1d5db, var(--line));
-    border-radius: 8px;
-    font-size: 14px;
-}
-
-#searchbar:focus {
-    border-color: light-dark(#3b82f6, var(--blue));
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
 }
 
 body.change-list #content-main {

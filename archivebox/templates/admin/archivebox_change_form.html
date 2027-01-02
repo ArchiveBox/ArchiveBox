@@ -1,6 +1,8 @@
 {% extends "django_admin_change_form/change_form.html" %}
 {% load i18n admin_urls static %}
 
+{# The existing toolbar already supplies the page heading and navigation. #}
+{% block nav-breadcrumbs %}{% endblock %}
 {% block admin_form_assets %}
   {{ block.super }}
   <link rel="stylesheet" href="{% static 'django_machine_process/change_form.css' %}">
@@ -40,17 +42,9 @@
 {% endblock %}
 
 {# Plugin settings enable Save after their inputs have loaded. #}
-{% partialdef settings_save %}
-  {% if original and has_change_permission or not original and has_add_permission %}
-    <button type="submit" form="{{ opts.model_name }}_form" name="{% if original %}_continue{% else %}_save{% endif %}"
-            class="admin-btn admin-btn-primary{% if opts.model_name == 'machine' or opts.model_name == 'persona' %} ab-settings-save-top{% endif %}"
-            title="{% if original %}{% translate 'Save changes' %}{% else %}{% translate 'Save' %}{% endif %}"{% if adminform.form.plugin_groups %} data-settings-submit disabled{% endif %}>{% include "django_admin_change_form/action_icon.html" with action="save" %}{% translate 'Save' %}</button>
-  {% endif %}
-{% endpartialdef %}
-
 {% block toolbar_save %}
   {% if opts.model_name != 'machine' and opts.model_name != 'persona' %}
-    {% if adminform.form.plugin_groups %}{% partial settings_save %}{% else %}{{ block.super }}{% endif %}
+    {% with defer_save=adminform.form.plugin_groups %}{{ block.super }}{% endwith %}
   {% endif %}
   {% if not result_detail %}{% include "admin/share_button.html" %}{% endif %}
 {% endblock %}
@@ -62,7 +56,7 @@
 {% endblock %}
 
 {% block toolbar_end %}
-  {% if opts.model_name == 'machine' or opts.model_name == 'persona' %}{% partial settings_save %}{% endif %}
+  {% if opts.model_name == 'machine' or opts.model_name == 'persona' %}{% include "django_admin_change_form/change_form.html#save" with save_class="ab-settings-save-top" defer_save=adminform.form.plugin_groups %}{% endif %}
 {% endblock %}
 
 {% block change_diagram %}

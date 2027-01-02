@@ -83,6 +83,8 @@ def test_admin_model_export_links_work_without_javascript(live_server, admin_use
             response = page.goto(origin + path)
             assert response is not None
             assert response.status == 200
+            if route == "admin:core_folder_export":
+                page.get_by_role("button", name="Add or export folders").click()
             for format in ("csv", "jsonl"):
                 direct_url = reverse(route, args=[*args, format]) + query
                 link = page.get_by_role("link", name=format.upper() if not args else f"History {format.upper()}", exact=True)

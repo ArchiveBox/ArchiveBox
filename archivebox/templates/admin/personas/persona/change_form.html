@@ -16,14 +16,6 @@
     #container #content .admin-toolbar, #container #content .admin-settings-save-footer, #content .object-tools,
     #content .admin-section:not(:has(.persona-card-browser)), #content .crawl-diagram { display:none !important; }
     {% endif %}
-    .admin-toolbar.is-dirty {
-        position: sticky;
-        top: 0;
-        z-index: 20;
-        box-shadow: 0 4px 12px rgb(15 23 42 / 12%);
-    }
-    /* Keep focused fields and the independently scrolling plugin list below Save. */
-    html:has(.admin-toolbar.is-dirty) { scroll-padding-top: var(--toolbar-height); }
     @media (min-width: 701px) {
         .admin-toolbar.is-dirty ~ #content-main .plugin-settings-sidebar {
             top: calc(16px + var(--toolbar-height));

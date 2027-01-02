@@ -2,6 +2,10 @@
 {% load i18n snapshot_search_field %}
 {% block toolbar_attrs %}{% if public %} class="public-snapshot-toolbar"{% endif %}{% endblock %}
 
+{% block changelist_tools %}
+  {% if cl.opts.model_name != 'snapshot' and cl.opts.model_name != 'crawl' and cl.opts.model_name != 'tag' %}{{ block.super }}{% endif %}
+{% endblock %}
+
 {% block toolbar_tools %}
 {% if cl.opts.model_name == 'snapshot' and not cl.embedded_changelist %}
     {% if not public %}
@@ -21,7 +25,7 @@
 {% if cl.params.search_mode %}<input type="hidden" name="search_mode" value="{{ cl.search_mode }}">{% endif %}
 {% else %}{{ block.super }}{% endif %}
 {% endblock %}
-{% block search_placeholder %}{% if cl.opts.model_name == 'tag' %} placeholder="{% translate 'Search tags' %}"{% elif not cl.embedded_changelist %} placeholder="{% translate 'Search' %}"{% endif %}{% endblock %}
+{% block search_placeholder %}{% if cl.opts.model_name == 'tag' %} placeholder="{% translate 'Search tags' %}"{% else %}{{ block.super }}{% endif %}{% endblock %}
 
 {% block search_count %}{% if cl.display_result_count == None %}{{ block.super }}{% endif %}{% endblock %}
 {% block search_filters %}

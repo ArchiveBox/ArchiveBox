@@ -1,0 +1,10 @@
+{% extends "admin/change_list_object_tools.html" %}
+{% load i18n %}
+{% block object-tools-items %}
+<li class="folder-export">
+  <button type="button" popovertarget="folder-exports" aria-label="{% translate 'Add or export folders' %}" title="{% translate 'Add or export folders' %}">
+    <span aria-hidden="true">•••</span>
+  </button>
+  <ul id="folder-exports" popover>{{ block.super }}{% include "exports/model_export_links.html#folders" %}</ul>
+</li>
+{% endblock %}

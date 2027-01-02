@@ -24,29 +24,16 @@
     {% endif %}
   </div>
 {% else %}
-  {% search_form cl %}
-  {% if not embedded_changelist and cl.search_fields %}
-    <script>
-      // Django renders model-specific tools outside the search form. Move the
-      // original controls before the table paints so permissions and links survive.
-      {
-        const tools = document.querySelector('#content-main > .object-tools');
-        const row = document.querySelector('#toolbar .changelist-toolbar-row');
-        if (row && tools?.childElementCount && tools.getClientRects().length) row.append(tools);
-      }
-    </script>
-  {% endif %}
+  {% load search_form from admin_change_list %}
+  {% search_form cl "admin/search_form.html" %}
 {% endif %}
 {% endblock %}
 {% block results %}
 {% partialdef changelist_results %}
-{% if cl.external_provider %}
-  <div class="actions actions-top"><div class="actions-left">{% include "admin/action_summary.html" with action_form=None %}</div></div>
-{% elif action_form and actions_on_top and cl.show_admin_actions %}
+{% if not cl.external_provider and action_form and actions_on_top and cl.show_admin_actions %}
   {% admin_actions %}
-{% elif not action_form and cl.opts.model_name == "snapshot" and not embedded_changelist %}
-  {# Django omits the action form for view-only staff. The mobile filter menu still needs the count. #}
-  <div class="actions actions-top"><div class="actions-left">{% include "admin/action_summary.html" %}</div></div>
+{% elif not embedded_changelist %}
+  {% include "django_abx_search/change_list/counts.html" with summary_template="admin/action_summary.html" %}
 {% endif %}
 {% if cl.opts.model_name == "snapshot" and not embedded_changelist and not cl.defer_viewer %}<span id="snapshot-library-toolbar-ready" class="snapshot-library-toolbar-ready" hidden></span>{% endif %}
 {% if public_search_stream_pending and not cl.result_count %}

@@ -1,4 +1,6 @@
 {% extends "admin/change_list.html" %}{% load static %}
+{# The existing toolbar already supplies the page heading and navigation. #}
+{% block nav-breadcrumbs %}{% endblock %}
 {% block bodyclass %}{{ block.super }}{% if not embedded_changelist %} snapshot-library-page{% endif %}{% endblock %}
 {% block search_stream_head %}
 {% if not embedded_changelist %}
@@ -123,7 +125,7 @@
 <script src="{% static 'library/folders.js' %}" defer></script>
 {% endblock %}
 {% block content %}
-{% if not embedded_changelist and not search_fragment %}<div class="snapshot-library">
+{% if not embedded_changelist and not search_fragment %}<div class="snapshot-library" data-changelist-layout>
 {% include "core/folder_sidebar.html" %}
 <template data-sidebar-share-menu>{% include "admin/share.html" with sidebar_share=True choices=cl.model_admin.snapshot_permissions_choices %}</template>
 <script>

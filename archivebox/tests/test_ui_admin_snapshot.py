@@ -2782,7 +2782,7 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
             summary_top = require(summary.bounding_box())["y"]
             today_row.locator(".action-select").check()
             assert today_row.locator(".action-select").is_checked()
-            # Selection must expose controls below search without moving its counts.
+            # Revealing actions must not move the counts vertically.
             assert require(summary.bounding_box())["y"] == pytest.approx(summary_top, abs=1)
             toolbar = page.locator("#toolbar").bounding_box()
             if width <= 767:
@@ -2799,12 +2799,19 @@ def test_snapshot_rows_on_mobile_tablet_and_desktop(configured_snapshot_admin, b
                 assert len(buttons) == 5
                 tops = [require(button.bounding_box())["y"] for button in buttons]
                 assert max(tops) - min(tops) < 1
+                # Five controls need a separate row on the phones in this
+                # matrix. At 700–744px the same icons fit beside search.
+                inline = width >= 700
+                assert tops[0] == pytest.approx(toolbar["y"] + (6 if inline else 45), abs=1)
+                assert toolbar["width"] >= 148
                 for button in page.locator(".actions-top .action-buttons .button").all():
-                    assert require(button.bounding_box())["height"] == pytest.approx(44, abs=1)
+                    assert require(button.bounding_box())["height"] == pytest.approx(32 if inline else 44, abs=1)
                 tag_toggle.click()
                 assert page.locator(".actions-top .actions-tags-with-buttons").is_visible()
             else:
-                assert not tag_toggle.is_visible()
+                assert tag_toggle.is_visible()
+                assert not page.locator(".actions-top .actions-tags-with-buttons").is_visible()
+                assert abs(require(tag_toggle.bounding_box())["y"] - toolbar["y"]) < 8
             tag_input = today_row.locator(".tag-inline-input-sm")
             tag_input.focus()
             assert today_row.locator(".tag-remove-btn").first.is_visible()

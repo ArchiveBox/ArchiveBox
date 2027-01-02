@@ -101,14 +101,6 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
   grid-template-areas: "toolbar counts" "status status" "results results" "footer footer" !important;
   grid-template-rows: auto auto minmax(min-content, 1fr) auto;
 }
-@media (min-width: 768px) {
-  /* Selecting rows adds bulk controls above results; reserve the stream row
-     independently so a new search cannot overlap those controls. */
-  body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-container > div:has(.action-buttons:not([hidden])) {
-    grid-template-areas: "toolbar toolbar counts" "status status status" "tags actions actions" "results results results" "footer footer footer" !important;
-    grid-template-rows: auto auto auto minmax(min-content, 1fr) auto;
-  }
-}
 .snapshot-library #changelist .archivebox-search-stream-status { grid-area: status; }
 .snapshot-library #changelist-form > :is(.results, .cards) { grid-area: results; }
 .snapshot-library #changelist-form > .changelist-footer { grid-area: footer; }
@@ -153,18 +145,6 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
 #changelist .queryset-pagination a.queryset-pagination-control:hover { background: var(--darkened-bg); }
 .snapshot-library #changelist #toolbar .search-input-addon{width:44px;min-width:44px;max-width:44px;border-radius:0;background:var(--darkened-bg,#f7f8fa)}
 .snapshot-library #changelist #toolbar .search-mode-select{width:44px!important;min-width:44px!important;max-width:44px!important;padding:0!important}
-.snapshot-library #changelist #toolbar .search-input-wrap-with-mode .search-input-addon::before{left:8px;top:50%;width:16px;height:16px;border:0;border-radius:0;background:url('../admin/img/search.svg') center/16px no-repeat;transform:translateY(-50%)}
-.snapshot-library #changelist #toolbar .search-input-wrap-with-mode .search-input-addon::after{display:none}
-.snapshot-library #changelist #toolbar .search-mode-caret{right:7px;top:50%;border-left-width:3px;border-right-width:3px;border-top-width:4px;transform:translateY(-50%)}
-body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.actions-top{height:var(--library-toolbar-height)!important;min-height:var(--library-toolbar-height)!important;border-bottom:1px solid var(--hairline-color,#e4e7ec)!important}
-@media (max-width: 1180px) {
-  /* The actions wrapper uses display: contents here, so its visible counts cell
-     must draw the rest of the search toolbar divider. */
-  body.model-snapshot.change-list .snapshot-library #changelist #changelist-form > .actions-top:not(:has(.action-buttons:not([hidden]))) .action-summary {
-    align-self: stretch !important;
-    border-bottom: 1px solid var(--hairline-color, #e4e7ec);
-  }
-}
 .folder-row-actions:has(+ .snapshot-permissions-menu:popover-open)>.folder-menu-toggle{color:var(--archivebox-accent,#a51c50);background:color-mix(in srgb,var(--archivebox-accent,#a51c50) 8%,var(--body-bg,#fff))}
 .folder-sidebar :is(.library-tag-rename-field,.folder-inline-editor){display:flex;align-items:center;gap:8px;box-sizing:border-box;min-height:var(--library-row-height);min-width:0;margin:0;padding:6px 8px;border-radius:4px;color:var(--body-quiet-color,#667085);font-size:12px;font-weight:400;line-height:20px;text-decoration:none!important}
 .library-transfer-actions{display:flex;align-items:center;gap:12px}
@@ -519,7 +499,7 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 /* Mobile reuses the real forms, sidebar and Django action summary. Flattening
    their layout boxes lets one grid place them without moving/recreating DOM,
    losing listeners, or waiting for JavaScript before the first paint. */
-.snapshot-mobile-mode, .snapshot-mobile-views, .snapshot-count-toggle { display: none !important; }
+.snapshot-mobile-mode, .snapshot-mobile-views { display: none !important; }
 /* On tablets the view picker normally occupies the first slot. Without it,
    keep the sidebar menu accessible from the same button used on phones. */
 @media (min-width: 768px) and (max-width: 1024px) {
@@ -547,111 +527,13 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
       height: 32px;
       box-sizing: border-box;
     }
-    .snapshot-mobile-mode, #changelist .snapshot-count-toggle {
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
-      border: 1px solid light-dark(#d0d5dd, var(--line));
-      border-radius: 4px;
-      background: light-dark(#f7f8fa, var(--base));
-      color: light-dark(#667085, var(--muted));
-      margin: 0;
-      font: 12px/1.2 var(--font-family-primary);
-    }
-    /* Extend vertical hit areas inside the 44px row; the visible border stays
-       on the 32px control, including on hover and tap. */
-    .snapshot-mobile-mode::after, .snapshot-count-toggle::after { content: ''; position: absolute; inset: -6px 0; }
-    .snapshot-mobile-mode svg, .snapshot-count-icon svg {
-      width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
-    }
   }
 }
 @media (max-width: 767px) {
   body.model-snapshot.change-list:not(.embedded-change-list) #content .snapshot-library {
     .snapshot-mobile-mode { display: flex !important; }
-    .snapshot-mobile-mode, #changelist .snapshot-count-toggle { position: relative; }
-    --library-control-size: 32px;
-    --library-toolbar-height: 44px;
-    grid-template-columns: max-content minmax(0, 1fr) 44px !important;
-    grid-template-areas: "counts toolbar mode" "status status status" "sidebar sidebar sidebar" "filters filters filters" "actions actions actions" "tags tags tags" "results results results" "footer footer footer" !important;
-    /* The sidebar arrives before the toolbar in streamed HTML. Reserve the
-       toolbar row immediately so the sidebar does not move when it arrives. */
-    grid-template-rows: minmax(var(--library-toolbar-height), auto) auto auto auto auto auto minmax(min-content, 1fr) auto;
-    gap: 0;
-    background: var(--paper);
-
-    > #content-main, #changelist, .changelist-form-container,
-    #changelist .changelist-form-container > div, #changelist-form {
-      display: contents !important;
-    }
-    #changelist #toolbar {
-      grid-area: toolbar;
-      width: auto !important;
-      min-width: 0;
-      padding: 6px 0 !important;
-      height: 44px !important;
-      background: var(--paper);
-    }
-    /* Named rows keep the full-width status above results on the mobile grid. */
     #changelist .archivebox-search-stream-status { grid-area: status; }
-    #toolbar :is(.snapshot-view-icon-toggle, .folder-sidebar-reopen, .filter-pane-toggle) { display: none !important; }
-    #toolbar .changelist-toolbar-row, #changelist-search { min-width: 0; width: 100%; }
-    #changelist-search .django-query-control { height: 32px; min-height: 32px; }
-    #changelist-search .django-query-icon { flex: 0 0 30px !important; padding: 0; }
-    /* The phone toolbar has one fixed row. Scroll the editable text as a
-       single line so even a viewer's full domain filter stays reachable. */
-    #changelist #changelist-search .query {
-      min-width: 0;
-      white-space: pre;
-      overflow: auto hidden;
-      scrollbar-width: none;
-      padding-block: 0;
-    }
-    #changelist #changelist-search .query:not(:focus) {
-      overflow: clip;
-      overflow-clip-margin: content-box;
-    }
-    #changelist-search .query:not(:focus) .filter-badge {
-      vertical-align: middle;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    #changelist-search .query:focus .filter-badge { max-inline-size: none; }
-    #changelist-search .django-query-clear { height: 100%; }
-    #changelist #changelist-form > .actions-top .action-summary {
-      grid-area: counts !important;
-      padding: 6px !important;
-      height: 44px !important;
-      min-height: 44px !important;
-      display: flex !important;
-      align-items: center;
-      background: var(--paper);
-    }
-    #changelist #changelist-form > .actions-top .action-summary > :not(.snapshot-count-toggle, #snapshot-count-menu) { display: none !important; }
-    #changelist .snapshot-count-toggle {
-      display: inline-flex !important;
-      box-sizing: border-box;
-      height: 32px !important;
-      min-height: 32px !important;
-      padding: 0 6px !important;
-      background: light-dark(#f7f8fa, var(--base)) !important;
-      white-space: nowrap;
-    }
-    #changelist .snapshot-count-toggle [data-mobile-count] { font-size: 12px; color: inherit; }
-    .snapshot-count-icon { position: relative; width: 18px; height: 18px; flex: none; }
-    .snapshot-count-check { display: none; }
-    .has-selection .snapshot-count-check {
-      display: block; position: absolute; width: 11px; height: 11px; bottom: -2px; right: -2px; background: light-dark(#f7f8fa, var(--base));
-    }
-    .all-selected .snapshot-count-funnel { display: none; }
-    .all-selected .snapshot-count-check { inset: 0; width: 18px; height: 18px; }
-    #changelist .snapshot-count-toggle.has-selection { color: light-dark(#862447, #ef91a6); }
-    #changelist-filter { grid-area: filters; width: auto; margin: 0; }
-    #changelist-form > .results { grid-area: results; min-width: 0; }
-    /* The action wrappers use display:contents, so the results own the divider
-       below both the selected-row buttons and the optional tag editor. */
-    &:has(.action-buttons:not([hidden])) #changelist-form > .results { border-top: 1px solid light-dark(#e4e7ec, var(--line)); }
-    #changelist-form > .changelist-footer { grid-area: footer; min-width: 0; }
+    #toolbar :is(.snapshot-view-icon-toggle, .folder-sidebar-reopen) { display: none !important; }
     #folder-sidebar {
       grid-area: sidebar;
       max-height: max(25dvh, 124px);
