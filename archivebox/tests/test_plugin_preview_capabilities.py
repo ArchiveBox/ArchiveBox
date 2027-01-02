@@ -141,7 +141,13 @@ def test_wget_mirror_resources_use_native_snapshot(admin_client, crawl, httpserv
     binary = install_required_binary_from_config(plugin.path, "wget")
     snapshot = Snapshot.objects.create(url=httpserver.url_for("/"), crawl=crawl, permissions="public", output_size=1)
     snapshot.output_dir.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "SNAP_DIR": str(snapshot.output_dir), "WGET_BINARY": str(binary.loaded_abspath), "WGET_WARC_ENABLED": "False"}
+    env = {
+        **os.environ,
+        "SNAP_DIR": str(snapshot.output_dir),
+        "WGET_ENABLED": "True",
+        "WGET_BINARY": str(binary.loaded_abspath),
+        "WGET_WARC_ENABLED": "False",
+    }
     code, record, stderr = run_hook_and_parse(next(plugin.path.glob("on_Snapshot__*_wget.*")), snapshot.url, None, cwd=tmp_path, env=env)
     assert record is not None
     assert code == 0 and record["status"] == "succeeded", stderr
