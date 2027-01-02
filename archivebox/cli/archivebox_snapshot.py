@@ -222,6 +222,12 @@ def snapshot_filter_options(func):
     def validate_patterns(ctx, param, patterns):
         from click.core import ParameterSource
 
+        # Click passes ignored options through as positional arguments.
+        # Remove them before empty-query validation so a stray option can
+        # neither narrow a scan nor turn an explicit query into "everything".
+        if ctx.ignore_unknown_options:
+            patterns = tuple(arg for arg in patterns if not arg.startswith("--") and not (len(arg) == 2 and arg.startswith("-")))
+
         # An explicit query that expands to an empty shell variable must never
         # become an unfiltered update or removal. Bare list still lists all.
         explicit = ctx.get_parameter_source("filter_type") == ParameterSource.COMMANDLINE

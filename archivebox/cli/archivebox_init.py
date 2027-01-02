@@ -157,7 +157,7 @@ def init(force: bool = False, quick: bool = False, install: bool = False) -> Non
         if notice["command"]:
             click.echo(notice["command"])
     else:
-        click.echo("To discover unregistered folders, run archivebox update --rescan --migrate-only.")
+        click.echo("To discover unregistered folders, run archivebox update --rescan.")
 
     print("\n[green]----------------------------------------------------------------------[/green]")
 

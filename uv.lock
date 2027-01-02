@@ -149,7 +149,7 @@ wheels = [
 
 [[package]]
 name = "archivebox"
-version = "1.0.0rc346"
+version = "1.0.0rc349"
 source = { editable = "." }
 dependencies = [
     { name = "abx-dl" },
@@ -343,7 +343,7 @@ requires-dist = [
     { name = "django-abx-config", url = "https://github.com/ArchiveBox/django-abx-config/archive/ad2407aec98119501a8a487aefa08d6fa47862f7.tar.gz" },
     { name = "django-abx-model-workers", url = "https://github.com/ArchiveBox/django-abx-model-workers/archive/76d2d299a07d2158a32f016ff8185ce136d51f11.tar.gz" },
     { name = "django-abx-plugins", url = "https://github.com/ArchiveBox/django-abx-plugins/archive/6d42db99ab8d2de8b74730f60a2e55a8c4b6a516.tar.gz" },
-    { name = "django-abx-search", url = "https://github.com/ArchiveBox/django-abx-search/archive/1c5d45316934b61c41bce60f2fbb971c548f286e.tar.gz" },
+    { name = "django-abx-search", url = "https://github.com/ArchiveBox/django-abx-search/archive/8de38fc482bb629078e00a9546d5763d159e1af4.tar.gz" },
     { name = "django-abxbus", url = "https://github.com/ArchiveBox/django-abxbus/archive/df8898d3974d1deb212b0d48a21b8c2480d6f272.tar.gz" },
     { name = "django-admin-change-form", url = "https://github.com/ArchiveBox/django-admin-change-form/archive/d61f21ee91d33fcc5aafe23de8de47c249d5cb5d.tar.gz" },
     { name = "django-admin-data-views", specifier = ">=0.4.1" },
@@ -1236,11 +1236,11 @@ provides-extras = ["admin", "config"]
 [[package]]
 name = "django-abx-search"
 version = "0.1.0"
-source = { url = "https://github.com/ArchiveBox/django-abx-search/archive/1c5d45316934b61c41bce60f2fbb971c548f286e.tar.gz" }
+source = { url = "https://github.com/ArchiveBox/django-abx-search/archive/8de38fc482bb629078e00a9546d5763d159e1af4.tar.gz" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { hash = "sha256:511f565d80490d440ce34f73fc3c8ceea1e077fddc1cc43156fa12f4e15f0221" }
+sdist = { hash = "sha256:cb9a03ba257de31509f5724ff10b52728463483dcea280148cba6b6b94a574bf" }
 
 [package.metadata]
 requires-dist = [{ name = "django", specifier = ">=5.2" }]

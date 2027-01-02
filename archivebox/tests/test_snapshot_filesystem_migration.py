@@ -179,7 +179,7 @@ def test_rescan_moves_hyphenated_previous_layout_dirs_into_db_paths(snapshot):
 
     # The two phases `update --rescan --migrate-only` runs.
     stats = rescan_snapshots()
-    process_all_db_snapshots(migrate=True)
+    process_all_db_snapshots()
 
     snapshot.refresh_from_db()
     assert stats["Errors"] == 0

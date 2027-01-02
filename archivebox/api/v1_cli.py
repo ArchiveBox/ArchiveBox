@@ -217,7 +217,7 @@ def cli_add(request: HttpRequest, args: AddCommandSchema):
 
 @router.post("/update", response=CLICommandResponseSchema, summary="archivebox update [args] [filter_patterns]")
 def cli_update(request: HttpRequest, args: UpdateCommandSchema):
-    """Apply an ArchiveBox query to snapshots the authenticated user can update. Set migrate_only to avoid recapturing."""
+    """Upgrade stored snapshots matching the query and the authenticated user’s permissions."""
     from archivebox.cli.archivebox_update import _build_filtered_snapshots_queryset, update
     from archivebox.core.snapshot_status import normalize_snapshot_status
 

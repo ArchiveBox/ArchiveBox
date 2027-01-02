@@ -1043,11 +1043,13 @@ def run_due_snapshot(
         if any(proc.is_running for proc in cast(PagedQuerySet, running).paged_iterator(chunk_size=100)):
             return snapshot.update_and_requeue(retry_at=timezone.now() + timedelta(seconds=lock_seconds))
         if snapshot.fs_migration_needed:
+            from archivebox.core.filesystem import migrate_snapshot
+
             if run_as_crawl and not claim():
                 return False
             lease = {"status": snapshot.status, "retry_at": snapshot.retry_at}
-            if snapshot.fs_migration_needed:
-                snapshot.migrate_filesystem_to_current_version()
+            if not migrate_snapshot(snapshot) or snapshot.fs_migration_needed:
+                return False
             if run_as_crawl:
                 # Let the crawl select this child immediately, unless another
                 # worker changed the lease while the files were being copied.
@@ -1187,13 +1189,12 @@ def _deletions(deletion, operation, interval):
 
 
 def _filesystem_maintenance(deletion):
+    from archivebox.core.filesystem import run_snapshot_update
     from archivebox.core.models import Snapshot
     from archivebox.services.snapshot_service import run_snapshot_maintenance
 
     if not deletion.active.is_set() and (snapshot := Snapshot.pending_maintenance().first()):
-        with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) as claimed:
-            if claimed and Snapshot.claim_for_worker(snapshot, lock_seconds=60):
-                return run_snapshot_maintenance(str(snapshot.id))
+        return run_snapshot_update(snapshot, maintenance=run_snapshot_maintenance)
     return False
 
 

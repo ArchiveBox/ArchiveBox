@@ -104,12 +104,13 @@ body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-c
 @media (min-width: 768px) {
   /* Selecting rows adds bulk controls above results; reserve the stream row
      independently so a new search cannot overlap those controls. */
-  body.model-snapshot.change-list .snapshot-library #changelist .changelist-form-container > div:has(.action-buttons:not([hidden])) {
+  body.model-snapshot.change-list #content .snapshot-library > #content-main #changelist .changelist-form-container > div:has(#changelist-form .action-buttons:not([hidden])) {
     grid-template-areas: "toolbar toolbar counts" "status status status" "tags actions actions" "results results results" "footer footer footer" !important;
     grid-template-rows: auto auto auto minmax(min-content, 1fr) auto;
   }
 }
 .snapshot-library #changelist .archivebox-search-stream-status { grid-area: status; }
+.snapshot-library #changelist-form > .search-empty-state ~ .changelist-footer { justify-content: center; }
 .snapshot-library #changelist-form > :is(.results, .cards) { grid-area: results; }
 .snapshot-library #changelist-form > .changelist-footer { grid-area: footer; }
 /* Keep the footer as a scroll target while the plugin appends pages. */
@@ -503,9 +504,10 @@ body.model-snapshot.change-list .snapshot-library #changelist #changelist-form>.
 .folder-advanced>summary{cursor:pointer;font-weight:600}
 .folder-query[hidden]{display:none}
 
-.archivebox-search-stream-status svg{width:1em;height:1em;vertical-align:-.12em;margin:0 .3em}
+/* Keep the track in place as the database and index take turns. */
+.archivebox-search-stream-status>span:first-child{display:inline-block;min-width:min(11.5em,42vw)}
 .search-phase-time{margin-inline-start:.5em;color:var(--body-quiet-color,#667085);font-variant-numeric:tabular-nums;white-space:nowrap}
-.archivebox-search-stream-status progress{width:4rem;max-width:20vw;height:.875rem;vertical-align:middle;accent-color:var(--archivebox-accent);margin-inline-end:.25em}
+.archivebox-search-stream-status progress{width:4rem;max-width:20vw;height:.875rem;vertical-align:middle;accent-color:var(--archivebox-accent)}
 
 /* Keep width-fitted desktop controls on the existing local font fallback. */
 @media (min-width: 768px) {

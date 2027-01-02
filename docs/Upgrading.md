@@ -15,7 +15,7 @@ uv tool install --python 3.13 --prerelease explicit --upgrade 'archivebox>=0.9.0
 cd data
 archivebox init
 archivebox install
-archivebox update --migrate-only   # optional: start fs migration of snapshot dirs
+archivebox update   # optional: start fs migration of snapshot dirs
 archivebox status
 archivebox version
 
@@ -24,7 +24,7 @@ cd ~/archivebox
 docker compose down
 docker compose pull
 docker compose run --rm archivebox init
-docker compose run --rm archivebox update --migrate-only
+docker compose run --rm archivebox update
 docker compose up -d
 ```
 
@@ -35,7 +35,7 @@ docker compose up -d
 2. **Read the release notes carefully** for any instructions or extra steps around upgrading for each release you're skipping or installing
 3. **Stop any running ArchiveBox server, scheduler, and worker processes**, then back up the entire collection data directory before upgrading. `archivebox config --get ...` and a database-only backup do not include archived outputs.
    `cd ~/archivebox && tar -czf "archivebox-data-$(date +%s).tar.gz" data/`
-4. Follow the steps below for your installation method. Bare-metal installs run `archivebox init`, `archivebox install`, and `archivebox update --migrate-only` inside the collection; Docker images already include runtime dependencies.
+4. Follow the steps below for your installation method. Bare-metal installs run `archivebox init`, `archivebox install`, and `archivebox update` inside the collection; Docker images already include runtime dependencies.
 5. Confirm the upgrade succeeded and check for any orphan/corrupted snapshots with `archivebox status`
 
 💬 [Open an issue](https://github.com/ArchiveBox/ArchiveBox/issues/new/choose) in our bug tracker if you experience any problems with upgrading/merging/modifying collections.
@@ -49,7 +49,7 @@ docker compose up -d
 
 **ℹ️ How it works internally:**
 
-The same command is used for initializing a new archive and upgrading an existing database. `archivebox init` is idempotent and can safely be run multiple times; it applies database migrations and prepares collection-level state. For bare-metal installs, `archivebox install` resolves runtime dependencies for the new version; Docker images include those dependencies at build time. `archivebox update --migrate-only` performs filesystem migrations and reconciles Snapshot metadata with the current layout without scheduling normal archive maintenance jobs. `archivebox status` checks collection health afterward. Ordinary updates stay lazy and do not discover current-layout directories copied from another collection. After copying directories, use `archivebox update --rescan --migrate-only --index-only`; see [Merging Collections](https://github.com/ArchiveBox/ArchiveBox/wiki/Merging-Collections).
+The same command is used for initializing a new archive and upgrading an existing database. `archivebox init` is idempotent and can safely be run multiple times; it applies database migrations and prepares collection-level state. For bare-metal installs, `archivebox install` resolves runtime dependencies for the new version; Docker images include those dependencies at build time. `archivebox update` upgrades known snapshot directories and saved process environments. The server can run during this step. Rerun the command to pick up snapshots deferred during captures or uploads. Check collection health with `archivebox status`. To import copied directories, stop the server and runners and run `archivebox update --rescan --index-only`. For details, see [Merging Collections](https://github.com/ArchiveBox/ArchiveBox/wiki/Merging-Collections).
 
 In a terminal, `archivebox init` shows progress within the current migration. For large data copies, it estimates the time remaining from the rate of the first few hundred rows and updates the estimate as it goes.
 
@@ -59,15 +59,15 @@ PostgreSQL can report blocks scanned while building an index. A `~` marks an est
 
 ![PostgreSQL scanning blocks and sorting rows during an index build](screenshots/upgrading/init-postgresql.gif)
 
-For [the ConfigSet upgrade](https://github.com/ArchiveBox/ArchiveBox/pull/2030), run `archivebox update --migrate-only` without snapshot filters. The `Process.env` bar counts all process rows scanned, including rows that already use a ConfigSet. The summary reports how many environments changed.
+For [the ConfigSet upgrade](https://github.com/ArchiveBox/ArchiveBox/pull/2030), run `archivebox update` without snapshot filters. The `Process.env` bar counts all process rows scanned, including rows that already use a ConfigSet. The summary reports how many environments changed.
 
-![ArchiveBox scanning 2,930,092 Process rows during archivebox update --migrate-only](screenshots/upgrading/update-process.gif)
+![ArchiveBox scanning 2,930,092 Process rows during archivebox update](screenshots/upgrading/update-process.gif)
 
 SQLite reuses the space freed by the backfill. To shrink `index.sqlite3` on disk, stop the server and workers, back up the collection, and run `archivebox manage vacuum` from the data directory. With Docker Compose, run `docker compose run --rm archivebox manage vacuum` before restarting the services. Allow extra disk space for the temporary database and journal.
 
 There are three main areas on disk that ArchiveBox modifies during upgrades:
 - `index.sqlite3` contains the SQLite3 DB index that gets upgraded automatically by Django based on the changes in [`archivebox/core/models.py`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/core/models.py). The internal SQLite schema is not a stable public API and may change between versions without notice. For example, the 0.9.x migration removes `core_snapshot.added`: it derives `bookmarked_at` from the legacy `timestamp` (falling back to `added` when needed) and maps `added` to `created_at`. For legacy 0.7.x schemas, it derives `modified_at` and `downloaded_at` from `updated`. Prefer the REST API or Python API over querying `index.sqlite3` directly, or inspect [`archivebox/core/models.py`](https://github.com/ArchiveBox/ArchiveBox/blob/dev/archivebox/core/models.py) if you maintain direct SQLite queries.
-- `archive/users/<user>/snapshots/<date>/<domain>/<uuid>/index.jsonl` stores per-Snapshot metadata alongside plugin-namespaced output. `archivebox update --migrate-only` may rewrite metadata, migrate older layouts, and remove obsolete timestamp projections after verified migration.
+- `archive/users/<user>/snapshots/<date>/<domain>/<uuid>/index.jsonl` stores per-Snapshot metadata alongside plugin-namespaced output. `archivebox update` may rewrite metadata, migrate older layouts, and remove obsolete timestamp projections after verified migration.
 - Snapshot output directories and plugin paths can move as filesystem schemas evolve, so the entire `archive/` tree must be backed up with the database.
 
 `ArchiveBox.conf` is migrated through the normal config loader/writer when options are renamed or normalized. Back it up with the rest of the collection and review release notes for config changes.
@@ -90,7 +90,7 @@ cd ~/archivebox        # or wherever your folder containing docker-compose.yml i
 docker compose down    # stop the currently running ArchiveBox containers
 docker compose pull    # pull the latest image version from Docker Hub
 docker compose run --rm archivebox init
-docker compose run --rm archivebox update --migrate-only
+docker compose run --rm archivebox update
 docker compose up -d
 ```
 
@@ -110,7 +110,7 @@ docker stop CONTAINER_ID
 cd ~/archivebox/data  # or wherever your existing collection is stored
 docker pull archivebox/archivebox:dev
 docker run --rm -v $PWD:/data -it archivebox/archivebox:dev init
-docker run --rm -v $PWD:/data -it archivebox/archivebox:dev update --migrate-only
+docker run --rm -v $PWD:/data -it archivebox/archivebox:dev update
 
 # restart the archivebox server container if needed
 docker run -v $PWD:/data -it -p 5797:5797 archivebox/archivebox:dev server 0.0.0.0:5797
@@ -154,7 +154,7 @@ Then finish the collection upgrade:
 archivebox init        # run init to upgrade the collection to the latest version
 archivebox install     # refresh runtime dependencies if needed
 
-archivebox update --migrate-only  # migrate/reconcile Snapshot files and metadata
+archivebox update  # migrate/reconcile Snapshot files and metadata
 
 archivebox status      # check that everything succeeded
 ```

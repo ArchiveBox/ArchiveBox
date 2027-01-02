@@ -11,7 +11,7 @@ import tempfile
 import time
 import uuid
 from collections import Counter
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from itertools import groupby
 from pathlib import Path
 
@@ -199,7 +199,7 @@ def _reconcile_directory(directory: Path, parents=None, *, automatic=False, mani
     snapshot = Snapshot.objects.select_related("crawl__created_by").filter(pk=snapshot_id).first()
     if not automatic and _marked_deleted(directory, snapshot, collect=snapshot is None and not loose, leftovers=False if loose else None):
         return "Skipped"
-    # Filesystem migrations belong to the explicit offline rescan.
+    # Directory discovery leaves version changes to the layout migration worker.
     if automatic and snapshot is not None and snapshot.fs_migration_needed:
         return "Skipped"
     if snapshot is not None and snapshot.fs_migration_needed and directory == snapshot.get_storage_path_for_version():
@@ -295,29 +295,32 @@ def _reconcile_directory(directory: Path, parents=None, *, automatic=False, mani
     # write_index_jsonl retains historical hook records before appending the
     # canonical DB rows. The final record for each hook is authoritative.
     results = {(item.get("plugin"), item.get("hook_name", "")): item for item in records if item.get("type") == "ArchiveResult"}.values()
+    # A capture may have hundreds of hooks. Check both foreign IDs and
+    # local hook collisions in one read without loading any output metadata.
+    from django.db.models import Q
+
+    ids = [uuid.UUID(result["id"]) for result in results if result.get("id")]
+    identities = {
+        pk: (owner_id, plugin, hook)
+        for pk, owner_id, plugin, hook in ArchiveResult.objects.filter(Q(snapshot_id=snapshot_id) | Q(pk__in=ids))
+        .order_by()
+        .values_list("pk", "snapshot_id", "plugin", "hook_name")
+    }
+    hooks = set(identities.values())
     pending = []
     for result in results:
         if uuid.UUID(result["snapshot_id"]) != snapshot_id:
             raise ValueError("ArchiveResult belongs to another snapshot")
-        # Legacy JSON conversion produced records without IDs. Recover these
-        # by hook identity while preserving strict collision checks for IDs.
-        if not result.get("id"):
-            if not ArchiveResult.objects.filter(
-                snapshot_id=snapshot_id,
-                plugin=result["plugin"],
-                hook_name=result.get("hook_name", ""),
-            ).exists():
-                pending.append(result)
-            continue
-        result_id = uuid.UUID(result["id"])
-        existing = ArchiveResult.objects.filter(pk=result_id).first()
         identity = (snapshot_id, result["plugin"], result.get("hook_name", ""))
-        if existing:
-            if (existing.snapshot_id, existing.plugin, existing.hook_name) != identity:
-                raise ValueError("existing ArchiveResult ID has conflicting identity")
-        elif ArchiveResult.objects.filter(snapshot_id=snapshot_id, plugin=identity[1], hook_name=identity[2]).exists():
-            raise ValueError("existing hook has a different ArchiveResult ID")
-        else:
+        if result.get("id"):
+            if existing := identities.get(uuid.UUID(result["id"])):
+                if existing != identity:
+                    raise ValueError("existing ArchiveResult ID has conflicting identity")
+                continue
+            if identity in hooks:
+                raise ValueError("existing hook has a different ArchiveResult ID")
+        # Legacy records without an ID can still match by hook.
+        if identity not in hooks:
             pending.append(result)
 
     if automatic:
@@ -465,36 +468,111 @@ def _reconcile_directory(directory: Path, parents=None, *, automatic=False, mani
     )
 
 
-def reconcile_known_snapshots(snapshots, wait_for_turn=None):
-    """Explicit metadata / asset repair; normal updates never call this scan."""
-    import click
+def reconcile_local_snapshot(snapshot, directory, *, parents=None, automatic=True):
+    """Repair a settled local tree under the same claims as a layout move."""
+    from archivebox.storage.inventory import register_local_snapshot
+    from archivebox.storage.models import File
+    from archivebox.storage.workers import upload_claim
 
-    from archivebox.crawls.locks import crawl_lifecycle_lock
-
-    for snapshot in track(snapshots.filter(status="sealed").paged_iterator(), "Reconciling"):
-        if wait_for_turn:
-            wait_for_turn()
-        with crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False) as claimed:
-            if not claimed:
-                raise click.ClickException(f"Crawl {snapshot.crawl_id} is busy. Retry after its current operation finishes.")
-            snapshot = (
-                Snapshot.objects.select_related("crawl__created_by")
-                .filter(pk=snapshot.pk, status="sealed", crawl_id=snapshot.crawl_id)
-                .first()
-            )
-            if snapshot is None:
-                continue
-            if snapshot.fs_migration_needed:
-                snapshot.migrate_filesystem_to_current_version()
-            directory = Path(snapshot.output_dir)
-            if not directory.is_dir():
-                # Canceling queued metadata can seal a row before the runner ever
-                # creates storage. There is nothing on disk to reconcile for it.
-                if snapshot.downloaded_at is None and not snapshot.archiveresult_set.exists():
-                    continue
-                raise ValueError(f"Missing snapshot directory: {directory}")
-            _reconcile_directory(directory)
+    with upload_claim(snapshot, all_machines=True):
+        outcome = _reconcile_directory(directory, parents, automatic=automatic)
+        if outcome != "Skipped":
+            directory = snapshot.get_storage_path_for_version()
+            index = directory / CONSTANTS.JSONL_INDEX_FILENAME
+            if not File.objects.filter(snapshot_id=snapshot.pk, path=index.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()).exists():
+                register_local_snapshot(snapshot)
             _rescan_outputs(directory)
+        return outcome
+
+
+def reconcile_remote_snapshot(path, storage, snapshot, parents=None, *, refresh=False):
+    from archivebox.storage.maintenance import rescan_snapshot
+    from archivebox.storage.models import File
+    from archivebox.storage.workers import upload_claim
+
+    # Never infer missing files from a partial cache. Discovery has already
+    # seen a change in the bucket, whereas a DB sweep only needs a listing
+    # when the catalog lacks the publication marker.
+    name = (path / CONSTANTS.JSONL_INDEX_FILENAME).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
+    with upload_claim(snapshot, all_machines=True) if snapshot else nullcontext(), tempfile.TemporaryDirectory() as tmp:
+        manifest = Path(tmp) / CONSTANTS.JSONL_INDEX_FILENAME
+        with storage.remote.open(name, "rb") as source, manifest.open("wb") as dest:
+            for chunk in source.chunks():
+                dest.write(chunk)
+        outcome = _reconcile_directory(path, parents, automatic=True, manifest=manifest)
+    # rescan_snapshot acquires its own upload claim and checks the latest
+    # revision. Do not nest two claims on the same Process.
+    if outcome != "Skipped" and (refresh or not File.objects.filter(snapshot=snapshot, path=name).exists()):
+        rescan_snapshot(Snapshot.objects.get(pk=path.name), storage)
+    return outcome
+
+
+def update_crawl(crawl_id, ids, *, reconcile=False, rescan=False):
+    """The scanner supplies directories. An explicit update starts from known IDs."""
+    from django.db import DatabaseError
+    from archivebox.core.filesystem import run_snapshot_update
+    from archivebox.storage.backends import archive_storage
+    from archivebox.storage.workers import UploadBusy
+
+    def repair(row):
+        nonlocal outcome
+        # A sealed child may still belong to a running crawl. Check before
+        # rebuilding a missing index, where there is no export to validate.
+        if not rescan and not Crawl.objects.filter(pk=row.crawl_id, status="sealed").exists():
+            outcome = "Deferred"
+            return
+        path = row.get_storage_path_for_version()
+        storage = archive_storage()
+        if storage.remote is not None and not rescan:
+            try:
+                repaired = reconcile_remote_snapshot(path, storage, row)
+            except FileNotFoundError:
+                # Publication can lag the DB seal. Never manufacture a local
+                # index for a capture stored on another machine.
+                repaired = "Deferred"
+        else:
+            if not path.is_dir():
+                if rescan and (row.downloaded_at or row.archiveresult_set.exists()):
+                    raise ValueError(f"Missing snapshot directory: {path}")
+                return
+            if path.is_symlink() or any(p.is_symlink() for p in path.parents if p.is_relative_to(CONSTANTS.USERS_DIR)):
+                raise ValueError("Snapshot directory traverses a symlink")
+            if _marked_deleted(path, row):
+                return
+            repaired = reconcile_local_snapshot(row, path, automatic=not rescan)
+        if outcome != "Migrated":
+            outcome = repaired
+
+    results = []
+    # A deletion or transfer may have happened since selection. Recheck
+    # ownership before acquiring the claim, then dispatch reloads inside it.
+    rows = Snapshot.objects.filter(crawl_id=crawl_id, pk__in=ids).only("id", "crawl_id", "fs_version", "status", "retry_at").in_bulk()
+    for pk in ids:
+        snapshot = rows.get(pk)
+        try:
+            outcome = "Unchanged"
+            if snapshot is None:
+                outcome = "Skipped"
+            elif snapshot.fs_migration_needed or (reconcile and snapshot.status == "sealed" and snapshot.retry_at is None):
+                if snapshot.fs_migration_needed:
+                    outcome = "Migrated"
+                if not run_snapshot_update(snapshot, reconcile=repair if reconcile else None):
+                    outcome = "Deferred"
+            results.append((pk, outcome, ""))
+        except UploadBusy:
+            results.append((pk, "Deferred", ""))
+        except (IntegrityError, Snapshot.DoesNotExist) as error:
+            # A concurrent deletion only invalidates this item. Surface real
+            # identity conflicts, and stop on database availability errors.
+            if Snapshot.objects.filter(pk=pk).exists():
+                results.append((pk, "Errors", str(error)))
+            else:
+                results.append((pk, "Skipped", ""))
+        except DatabaseError:
+            raise
+        except Exception as error:
+            results.append((pk, "Errors", str(error)))
+    return results
 
 
 def _restore_parents(parents):
@@ -1053,10 +1131,9 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
     """Consume a page outside the scanner and outside database transactions."""
     from archivebox.crawls.locks import crawl_lifecycle_lock
     from archivebox.misc.db import require_writable
-    from archivebox.storage.inventory import register_local_snapshot
-    from archivebox.storage.models import File
+    from archivebox.storage.workers import UploadBusy
     from archivebox.storage.backends import archive_storage
-    from archivebox.storage.maintenance import pending_deletions, rescan_snapshot
+    from archivebox.storage.maintenance import pending_deletions
     from archivebox.workers.filesystem_background_jobs import job_queue
 
     storage = archive_storage()
@@ -1099,16 +1176,8 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
             if remote is not None:
                 if snapshot and not Snapshot.settled().filter(pk=pk, crawl__status="sealed").exists():
                     continue
-                name = (path / CONSTANTS.JSONL_INDEX_FILENAME).relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()
                 report()
-                with tempfile.TemporaryDirectory() as tmp:
-                    manifest = Path(tmp) / CONSTANTS.JSONL_INDEX_FILENAME
-                    with remote.open(name, "rb") as source, manifest.open("wb") as dest:
-                        for chunk in source.chunks():
-                            dest.write(chunk)
-                    outcome = _reconcile_directory(path, parents, automatic=True, manifest=manifest)
-                if outcome != "Skipped":
-                    rescan_snapshot(Snapshot.objects.get(pk=pk), storage)
+                outcome = reconcile_remote_snapshot(path, storage, snapshot, parents, refresh=True)
             elif snapshot is None:
                 report()
                 outcome = _reconcile_directory(path, parents, automatic=True)
@@ -1129,13 +1198,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
                     if not claimed or not ready.filter(modified_at=snapshot.modified_at).exists():
                         continue
                     report()
-                    outcome = _reconcile_directory(path, parents, automatic=True)
-                    if outcome != "Skipped":
-                        path = snapshot.get_storage_path_for_version()
-                        index = path / CONSTANTS.JSONL_INDEX_FILENAME
-                        if not File.objects.filter(snapshot_id=pk, path=index.relative_to(CONSTANTS.ARCHIVE_DIR).as_posix()).exists():
-                            register_local_snapshot(snapshot)
-                        _rescan_outputs(path)
+                    outcome = reconcile_local_snapshot(snapshot, path, parents=parents)
             counts["done"] += 1
             if outcome != "Skipped":
                 logger.info("%s snapshot %s", outcome, path.name)
@@ -1145,6 +1208,8 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
                 if waiting:
                     _restore_parents(waiting)
                     cache.delete(f"rescan-parents:{pk.hex}")
+        except UploadBusy:
+            continue
         except Exception as err:
             # Storage SDKs expose different exceptions. One unavailable
             # object must not prevent ingestion of the rest of this page.
@@ -1164,7 +1229,7 @@ def reconcile_rescan(directories: list[Path], process_id=None) -> None:
         raise ValueError(f"{errors} snapshot(s) could not be reconciled")
 
 
-def _scan_candidates():
+def scan_candidates():
     from django.db.models import Exists, OuterRef, Q
     from archivebox.storage.models import File
 
@@ -1231,7 +1296,7 @@ def scan_plugins(config, scanner, history=None):
                 used += (len(page) + batch - 1) // batch
             if not fresh and not page:
                 continue
-            ready = set(_scan_candidates().filter(pk__in=fresh + page).values_list("pk", flat=True))
+            ready = set(scan_candidates().filter(pk__in=fresh + page).values_list("pk", flat=True))
             ids = [pk.hex for pk in dict.fromkeys(fresh + page) if pk in ready]
             if ids:
                 if "env" not in scanner:
@@ -1253,8 +1318,7 @@ def reconcile_plugin(task, ids, process_id=None):
     """A queued repair may have been overtaken by publication or a manual update."""
     from archivebox.config.common import get_config
     from archivebox.plugins.host import plugin_command_env
-    from archivebox.plugins.updates import process_snapshot, scan_jobs
-    from archivebox.storage.backends import UploadPending
+    from archivebox.plugins.updates import process_snapshots, scan_jobs
     from archivebox.workers.filesystem_background_jobs import job_queue
 
     config = get_config()
@@ -1262,23 +1326,9 @@ def reconcile_plugin(task, ids, process_id=None):
     if not job or not 0 < len(ids) <= SCAN_BUDGET:
         raise ValueError("Invalid plugin update job")
     env = {**plugin_command_env(config), "DATA_DIR": str(CONSTANTS.DATA_DIR)}
-    eligible = _scan_candidates()
-    missing = set(job["scan"](env, ids))
-    errors = 0
-    # A peer may have finished some or all of this page since discovery.
-    counts = dict(done=0, total=len(missing))
-    for pk in (pk for pk in ids if pk in missing):
-        job_queue.report(process_id, counts)
-        try:
-            process_snapshot(eligible, pk, job["plugin"], task[0], env)
-            counts["done"] += 1
-        except UploadPending:
-            # Peer publication is independent of the DB seal. Retry on
-            # the next pass without blocking the rest of the page.
-            continue
-        except Exception as error:
-            errors += 1
-            logger.warning("%s failed for %s: %s", task[0], pk, error)
+    _, errors = process_snapshots(
+        scan_candidates(), ids, job["plugin"], task[0], env, report=lambda counts: job_queue.report(process_id, counts)
+    )
     if errors:
         raise ValueError(f"{errors} snapshot(s) could not be updated")
 

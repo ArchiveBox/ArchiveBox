@@ -1990,31 +1990,6 @@ class Snapshot(
             self.pause()
         return True
 
-    def finalize_completed_upload_results(self) -> int:
-        now = timezone.now()
-        result_ids = []
-        upload_results = (
-            self.archiveresult_set.filter(
-                status=ArchiveResult.StatusChoices.QUEUED,
-                hook_name=self.BROWSER_EXTENSION_UPLOAD_HOOK_NAME,
-                output_size__gt=0,
-            )
-            .exclude(output_files={})
-            .only("id", "output_files")
-        )
-        for result in upload_results:
-            if ArchiveResult.output_files_upload_complete(result.output_files or {}):
-                result_ids.append(result.id)
-        if not result_ids:
-            return 0
-        # Browser-extension uploads are already-finished external writes. If the
-        # PATCH request saved files but omitted status, finalize only this
-        # Snapshot's complete uploads without scanning ArchiveResult globally.
-        return ArchiveResult.objects.filter(id__in=result_ids, status=ArchiveResult.StatusChoices.QUEUED).update(
-            status=ArchiveResult.StatusChoices.SUCCEEDED,
-            modified_at=now,
-        )
-
     def start_processing(self) -> bool:
         """Atomically move a claimed queued Snapshot into its active lease."""
         owned_retry_at = self.retry_at
@@ -4973,6 +4948,31 @@ class Snapshot(
 
 
 class ArchiveResultQuerySet(PagedQuerySet):
+    def finalize_completed_upload_results(self) -> int:
+        now = timezone.now()
+        result_ids = []
+        upload_results = (
+            self.filter(
+                status=ArchiveResult.StatusChoices.QUEUED,
+                hook_name=Snapshot.BROWSER_EXTENSION_UPLOAD_HOOK_NAME,
+                output_size__gt=0,
+            )
+            .exclude(output_files={})
+            .only("id", "output_files")
+        )
+        for result in upload_results:
+            if ArchiveResult.output_files_upload_complete(result.output_files or {}):
+                result_ids.append(result.id)
+        if not result_ids:
+            return 0
+        # Browser-extension uploads are already-finished external writes. If the
+        # PATCH request saved files but omitted status, finalize only this
+        # Snapshot's complete uploads without scanning ArchiveResult globally.
+        return self.filter(id__in=result_ids, status=ArchiveResult.StatusChoices.QUEUED).update(
+            status=ArchiveResult.StatusChoices.SUCCEEDED,
+            modified_at=now,
+        )
+
     def update(self, **kwargs):
         from archivebox.api.webhook_events import track_lifecycle_update
         from archivebox.api.webhook_membership import track_membership

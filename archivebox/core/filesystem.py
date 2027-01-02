@@ -25,6 +25,49 @@ def normalize(version: str) -> str:
     return "0.7.0" if re.fullmatch(TIMESTAMP_VERSION, version) else version
 
 
+def run_snapshot_update(snapshot: Snapshot, *, maintenance=None, reconcile=None) -> bool:
+    from archivebox.core.models import Snapshot
+    from archivebox.crawls.locks import crawl_lifecycle_lock
+    from django_abx_model_workers.scheduler import dispatch
+
+    def process(row):
+        # Selection can precede the claim by an entire CLI page. Never move
+        # a different crawl's files, a pending deletion or a live capture.
+        if row.crawl_id != snapshot.crawl_id or row.status == Snapshot.DELETING_STATE:
+            return False
+        if maintenance:
+            return Snapshot.claim_for_worker(row, lock_seconds=60) and maintenance(str(row.id))
+        # Explicit scans include paused and settled rows. Claiming their
+        # retry_at would wake captures or erase an existing deadline.
+        if row.status == Snapshot.StatusChoices.STARTED:
+            return False
+        if not migrate_snapshot(row) or row.fs_migration_needed:
+            return False
+        if reconcile and row.status == Snapshot.StatusChoices.SEALED and row.retry_at is None:
+            reconcile(row)
+        return True
+
+    return dispatch(snapshot, lock=crawl_lifecycle_lock(str(snapshot.crawl_id), blocking=False), reload=True, process=process)
+
+
+def migrate_snapshot(snapshot: Snapshot) -> bool:
+    """Return False on contention. A peer without local files can still have an old fs_version."""
+    from archivebox.storage.workers import UploadBusy, upload_claim
+
+    if not snapshot.fs_migration_needed:
+        return True
+    try:
+        with upload_claim(snapshot, all_machines=True, migrating=True):
+            # A legacy bookmark's updated time can look like a download once the
+            # layout is current. Preserve the ability to resume it before that change.
+            if snapshot.crawl.status == snapshot.crawl.StatusChoices.SEALED:
+                snapshot.pause_if_unattempted()
+            snapshot.migrate_filesystem_to_current_version()
+    except UploadBusy:
+        return False
+    return True
+
+
 def snapshot_path(snapshot: Snapshot, version: str) -> Path:
     if normalize(version) in ("0.7.0", "0.8.0", "0.8.5"):
         return CONSTANTS.ARCHIVE_DIR / snapshot.timestamp
@@ -78,13 +121,16 @@ def cleanup(snapshot: Snapshot, moved: list[tuple[Path, Path]]) -> None:
 
 def finish(snapshot: Snapshot, original: str, source_dir: Path | None, moved: list[tuple[Path, Path]]) -> None:
     directory = snapshot_path(snapshot, snapshot.fs_version)
-    if original == "0.9.4" and snapshot.fs_version == "0.9.5" and source_dir is None:
-        cleanup(snapshot, moved)
+    compact_only = original == "0.9.4" and snapshot.fs_version == "0.9.5" and source_dir is None
+    if compact_only:
         snapshot.hydrate_archiveresult_output_metadata(snapshot_dir=directory)
-        return
-    if directory.exists():
+    elif directory.exists():
         snapshot.reconcile_with_index(output_dir=directory, update_existing_archive_results=False)
         snapshot.hydrate_archiveresult_output_metadata(snapshot_dir=directory)
+    # A moved folder may contain files without a manifest. Finish it before
+    # cleanup and checkpointing, without probing untouched remote directories.
+    if moved and not (directory / CONSTANTS.JSONL_INDEX_FILENAME).is_file():
+        snapshot.write_index_jsonl(output_dir=directory)
     cleanup(snapshot, moved)
 
 

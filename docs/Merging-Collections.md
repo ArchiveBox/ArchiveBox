@@ -9,7 +9,7 @@ Copy snapshot directories into the destination collection, then explicitly resca
 
 ```bash
 archivebox init
-archivebox update --rescan --migrate-only --index-only
+archivebox update --rescan --index-only
 archivebox status
 ```
 
@@ -18,7 +18,7 @@ With Docker Compose:
 ```bash
 docker compose stop archivebox
 docker compose run --rm archivebox init
-docker compose run --rm archivebox update --rescan --migrate-only --index-only
+docker compose run --rm archivebox update --rescan --index-only
 docker compose run --rm archivebox status
 docker compose up -d
 ```
@@ -27,9 +27,9 @@ docker compose up -d
 
 The scan preserves Snapshot, Crawl, and ArchiveResult IDs and the timestamps present in their metadata. ID/URL/timestamp conflicts are reported rather than assigned replacement IDs. Existing destination records take precedence over imported metadata. Missing owners are created as inactive accounts, without importing passwords or granting administrator privileges. Older metadata without permissions imports privately; exports without Crawl records or creation timestamps cannot reproduce those missing fields exactly. Machine-local processes, credentials, schedules, and full user accounts are not synchronized.
 
-Stop with Ctrl+C and rerun the same command to resume. There is no checkpoint file or new database state: each successful record is durable, and the scan compares existing IDs/results/tags/links before doing repair work. It discovers orphans before repairing known snapshots, with newest date/UUID names first in each group. Completed imports move to the known group on restart. Add `--reverse` to process oldest first instead. Known snapshot asset checks reuse the existing output manifest scanner. A restart still enumerates directories and reads metadata to find incomplete work; timestamps alone cannot prove completeness because copied files may retain old dates. Filters, `--resume`, and `--continuous` cannot be combined with `--rescan`.
+Stop with Ctrl+C and rerun the same command to resume. There is no checkpoint file or new database state: each successful record is durable, and the scan compares existing IDs/results/tags/links before doing repair work. It discovers orphans before repairing known snapshots, with newest date/UUID names first in each group. Completed imports move to the known group on restart. Add `--reverse` to process oldest first instead. Known snapshot asset checks reuse the existing output manifest scanner. A restart still enumerates directories and reads metadata to find incomplete work; timestamps alone cannot prove completeness because copied files may retain old dates. With filters, `--rescan` repairs only matching database records. Run it without `--resume` or `--continuous`.
 
-`--rescan` discovers filesystem-only snapshots and implies filesystem maintenance without new captures. `--migrate-only` eagerly finishes pending migrations for known database snapshots; ordinary updates leave them lazy. `--index-only` adds selected sealed snapshots missing from local search indexes. All three explicit modes default to newest first; `--reverse` flips the order. `archivebox update --rescan` is enough when the local indexes are up to date.
+`archivebox update` upgrades known snapshot directories. Add `--rescan` to discover copied snapshots and `--index-only` to index saved content for search. Use `--reverse` to process the oldest snapshots first. `archivebox update --rescan` is enough when the local indexes are up to date.
 
 For shared remote mounts, first make sure newly written objects have uploaded and the destination's directory cache can see them. Sharing `archive/` does not synchronize independent databases automatically. Confirm imported entries and representative archived files before removing any source or backup copies.
 

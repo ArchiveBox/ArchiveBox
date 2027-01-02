@@ -7,10 +7,9 @@ import os
 import asyncio
 import shlex
 import time
-from itertools import islice
 from contextlib import suppress
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 from collections.abc import Iterable
 from pathlib import Path
 from uuid import UUID
@@ -72,7 +71,7 @@ def run_scheduled_maintenance(*, batch_size: int = 500):
     from archivebox.core.models import Snapshot
     from archivebox.plugins.updates import run_jobs
 
-    process_all_db_snapshots(batch_size=batch_size)
+    process_all_db_snapshots(batch_size=batch_size, reconcile=True)
     run_jobs(Snapshot.objects.filter(fs_version=Snapshot.filesystem.current), batch_size=batch_size)
 
 
@@ -103,10 +102,11 @@ def update(
     **options,
 ) -> None:
     """
-    Update the database without forcing a filesystem scan by default.
+    Upgrade snapshot directories and reconcile index.jsonl with the database.
+    Independent crawls run in parallel. Filters select which snapshots to process.
 
-    Use a UI query to select snapshots, or -f exact to match literal URLs.
-    Use --migrate-only to migrate known snapshot directories.
+    Use a UI query or -f exact to match literal URLs.
+    For a fresh capture use archivebox add --overwrite URL.
 
     Use --rescan to discover orphan directories and repair known snapshots.
     With filters, --rescan repairs only the selected snapshots.
@@ -117,11 +117,11 @@ def update(
     local files, or --storage dedupe to restore and deduplicate local files.
     Use --storage migrate offline to restore legacy directories and publish
     the current layout, removing old keys after verification.
-    Combine --migrate-only with --storage backfill to register local files
-    or --storage migrate to include remote files after layout migration.
+    Combine --migrate-only with --storage backfill or --storage migrate
+    to upgrade local directories first.
 
-    Without snapshot filters, --migrate-only and --rescan also migrate saved
-    process environments. Snapshot scans run newest first by default.
+    An unfiltered upgrade also migrates saved process environments.
+    Snapshot scans run newest first by default.
     Use --reverse to start with the oldest snapshots.
     """
 
@@ -129,8 +129,6 @@ def update(
     from archivebox.config.django import setup_django
 
     jobs = tuple(flag for flag, key in job_flags.items() if options.pop(key, False))
-    if options:
-        raise click.UsageError(f"Unknown update options: {', '.join(options)}")
 
     setup_django()
     from archivebox.misc.checks import check_migrations
@@ -139,8 +137,7 @@ def update(
     # Old 0.7.x/0.8.x collections may not have current machine/process/crawl
     # tables yet, and even "harmless" runtime-stack bookkeeping uses current
     # ORM models. Apply Django migrations before creating Process rows, checking
-    # runtime ownership, queuing retry_at maintenance ticks, or touching any
-    # lazy Snapshot.save() filesystem migration path.
+    # runtime ownership or selecting snapshots for filesystem migration.
     print("[*] Checking the database schema...")
     check_migrations(auto_apply=True)
     from archivebox.cli import get_cli_user
@@ -156,7 +153,7 @@ def update(
         raise_if_shutdown_requested,
     )
     from archivebox.core.takeover_util import foreground_runner, runtime_stack_starting
-    from archivebox.workers.supervisord_util import run_runner_worker, supervisord
+    from archivebox.workers.supervisord_util import supervisord
 
     def selected_snapshots():
         return _build_filtered_snapshots_queryset(
@@ -188,70 +185,44 @@ def update(
             if archive_storage().remote is None:
                 raise click.ClickException("Configure remote storage in /admin/storage/setup/ before running --storage migrate.")
 
-    if rescan or migrate_only or storage == "migrate":
+    # An online pass competes for individual crawls. Discovery and
+    # remote moves can also touch directories outside that selection.
+    online = not (rescan or storage == "migrate" or jobs)
+    if rescan or storage == "migrate":
         from archivebox.core.takeover_util import runtime_stack, runner_gate
         from archivebox.crawls.base_algorithm import live_runner_machines
 
-        owner = runtime_stack().owner()
-        runners = runner_gate().live_runner_processes()
-        if owner is not None or runners or live_runner_machines().exclude(pk=Machine.current().pk).exists():
-            from archivebox.core.models import Snapshot
-
-            # A filtered --migrate-only request against current rows performs
-            # no filesystem work (the API uses it to inspect matches without
-            # recapturing). Guard the actual migration, not that flag alone.
-            # Rescan always needs an offline collection: even current DB rows
-            # cannot tell us whether discovery will find legacy directories.
-            needs_migration = (
-                rescan or storage == "migrate" or selected_snapshots().exclude(fs_version=Snapshot.filesystem.current).exists()
+        if (
+            runtime_stack().owner()
+            or runner_gate().live_runner_processes()
+            or live_runner_machines().exclude(pk=Machine.current().pk).exists()
+        ):
+            raise click.ClickException(
+                "Stop the local ArchiveBox server and all other servers and runners sharing this collection before running this command.",
             )
-            if needs_migration:
-                raise click.ClickException(
-                    "Stop the local ArchiveBox server and all other servers and runners sharing this collection "
-                    "before filesystem migration/rescan. Run archivebox update --rescan --migrate-only in a stopped collection.",
-                )
 
     if storage and not migrate_only:
         update_storage(selected_snapshots(), storage, batch_size=batch_size)
         return
 
-    command = foreground_runner().current_command(Process.TypeChoices.UPDATE)
-
-    def still_owns_foreground_runner() -> bool:
-        from django.db import connections
-
-        try:
-            return foreground_runner().owns(command)
-        finally:
-            connections.close_all()
+    # Taking foreground leadership makes a running server yield its runner.
+    command = Process.current() if online else foreground_runner().current_command(Process.TypeChoices.UPDATE)
 
     def wait_for_turn(*, services: bool = False) -> None:
         raise_if_shutdown_requested()
+        if online:
+            return
         foreground_runner().standby(
             command,
             ready=(lambda: not runtime_stack_starting()) if services else None,
         )
         raise_if_shutdown_requested()
 
-    def run_scoped_runner(*args: str) -> None:
-        while True:
-            wait_for_turn()
-            exit_code = run_runner_worker(
-                list(args),
-                name=f"worker_runner_update_{os.getpid()}",
-                keep_running=still_owns_foreground_runner,
-            )
-            if exit_code == 0:
-                return
-            if not foreground_runner().owns(command):
-                continue
-            raise SystemExit(exit_code)
-
     is_filtered_update = any(
         (
             # A scoped scan must not discover unrelated directories or migrate
             # collection-wide process environments, even without URL filters.
-            user is not None and not user.is_superuser and (migrate_only or rescan),
+            user is not None and not user.is_superuser,
             filter_patterns,
             status,
             url__icontains,
@@ -266,7 +237,6 @@ def update(
             after,
         ),
     )
-    touched_snapshot_ids: set[str] = set()
     # A database error can escape mid-batch. Record success only after the
     # command finishes, so a failed migration isn't reported as successful.
     exit_code = 1
@@ -274,14 +244,15 @@ def update(
     try:
         if rescan and (resume or continuous):
             raise click.UsageError("--rescan cannot be combined with --resume or --continuous; rerun it to resume automatically.")
-        if rescan:
-            migrate_only = True  # Discovery must not schedule new captures.
+        # Filters only scope an upgrade. Index and storage jobs can run
+        # independently, including when the selected snapshots are current.
+        migrate = online or rescan or migrate_only
         wait_for_turn()
 
         with foreground_shutdown_signals(), foreground_parent_watchdog():
             # A Process can be unrelated to any Snapshot. Only a collection-wide
             # migration may touch those rows. Do this once, even in continuous mode.
-            if migrate_only and not is_filtered_update:
+            if migrate and not is_filtered_update:
                 from archivebox.machine.env_util import migrate_process_env
 
                 print("[*] Phase 1: Migrating saved process environments in the database...")
@@ -289,87 +260,48 @@ def update(
                     migrated = migrate_process_env(batch_size=batch_size, wait_for_turn=wait_for_turn)
                 print(f"[*] Migrated {migrated} process environments.")
             while True:
-                if rescan:
-                    from archivebox.core.rescan import reconcile_known_snapshots, rescan_snapshots
+                if rescan and not is_filtered_update:
+                    from archivebox.core.rescan import rescan_snapshots
 
-                    if is_filtered_update:
-                        snapshots = selected_snapshots()
-                        reconcile_known_snapshots(snapshots, wait_for_turn=wait_for_turn)
-                    else:
-                        rescan_snapshots(
-                            wait_for_turn=wait_for_turn,
-                            reverse=reverse,
-                            scan_legacy=lambda: drain_old_archive_dirs(batch_size=batch_size, reverse=reverse),
-                        )
-                # Filtered reconciliation already migrates these directories
-                # synchronously; a runner pass would touch sealed rows again.
-                do_migrate = not (rescan and is_filtered_update) and (migrate_only or is_filtered_update and not jobs)
-                if not do_migrate and not jobs and not rescan:
-                    print(
-                        "[*] Collection ready. Filesystem migrations remain lazy; use --migrate-only or --rescan for explicit scans.",
+                    rescan_snapshots(
+                        wait_for_turn=wait_for_turn,
+                        reverse=reverse,
+                        scan_legacy=lambda: drain_old_archive_dirs(batch_size=batch_size, reverse=reverse),
                     )
-
-                if do_migrate:
-                    if is_filtered_update:
-                        print("[*] Processing filtered snapshots from database...")
-                        stats = process_filtered_snapshots(
-                            user=user,
-                            filter_patterns=filter_patterns,
-                            filter_type=filter_type,
-                            status=status,
-                            url__icontains=url__icontains,
-                            url__istartswith=url__istartswith,
-                            tag=tag,
-                            crawl_id=crawl_id,
-                            folder_id=folder_id,
-                            limit=limit,
-                            sort=sort,
-                            search=search,
-                            before=before,
-                            after=after,
-                            resume=resume,
-                            batch_size=batch_size,
-                            queue_for_archiving=not migrate_only,
-                            reverse=reverse,
-                            wait_for_turn=wait_for_turn,
-                        )
-                        print_stats(stats)
-                        if stats.get("errors"):
-                            raise SystemExit(1)
-                        touched_snapshot_ids.update(stats.get("snapshot_ids", []))
-                    else:
-                        print("[*] Phase 2: Selecting database snapshots with stale filesystem versions...")
-                        stats = process_all_db_snapshots(
-                            batch_size=batch_size,
-                            resume=resume,
-                            wait_for_turn=wait_for_turn,
-                            reverse=reverse,
-                            migrate=True,
-                        )
-                        print_stats(stats)
-                    # migrate-only already processed its selected rows above.
-                    # Starting a runner also performs recovery, waking unrelated
-                    # queued captures; a scoped runner can even execute them.
-                    if not migrate_only:
-                        print("[*] Phase 3: Running selected captures...")
-                        if is_filtered_update:
-                            for snapshot_id in sorted(touched_snapshot_ids, reverse=not reverse):
-                                run_scoped_runner("--snapshot-id", snapshot_id)
-                        else:
-                            run_scoped_runner()
+                selection = selected_snapshots() if is_filtered_update or resume else None
+                if migrate:
+                    stats = process_all_db_snapshots(
+                        snapshots=selection,
+                        reconcile=is_filtered_update if rescan else not migrate_only,
+                        rescan=rescan,
+                        batch_size=batch_size,
+                        resume=resume,
+                        wait_for_turn=wait_for_turn,
+                        reverse=reverse,
+                    )
+                    print_stats(stats)
+                    if stats["errors"]:
+                        raise SystemExit(1)
 
                 if storage:
                     # Reuse the normal catalog and upload paths. Discovery can
                     # add snapshots, so only select the storage rows afterwards.
                     print("[*] Phase 3: Registering verified snapshot files...")
                     update_storage(selected_snapshots(), storage, batch_size=batch_size)
-                if jobs:
+                if jobs or (online and not migrate_only):
                     from archivebox.plugins.updates import run_jobs
 
-                    if (
-                        run_jobs(selected_snapshots(), jobs, batch_size=batch_size, command=command, wait_for_turn=wait_for_turn)
-                        and not continuous
-                    ):
+                    # Keep the original limit and permission scope across both
+                    # passes. Only explicitly selected jobs can start services.
+                    failed = run_jobs(
+                        selection if selection is not None else selected_snapshots(),
+                        jobs or None,
+                        batch_size=batch_size,
+                        command=command if jobs else None,
+                        wait_for_turn=wait_for_turn,
+                        automatic=not jobs,
+                    )
+                    if failed and not continuous:
                         raise SystemExit(1)
 
                 if not continuous:
@@ -439,8 +371,9 @@ def update(
     else:
         exit_code = 0
     finally:
-        command.mark_exited(exit_code=exit_code)
-        if stop_daemon_stack:
+        if not online or stop_daemon_stack:
+            command.mark_exited(exit_code=exit_code)
+        if stop_daemon_stack and not online:
             supervisord().stop_own_supervisord_process()
 
 
@@ -467,7 +400,7 @@ def drain_old_archive_dirs(
     from archivebox.crawls.models import Crawl
     from django.utils import timezone
 
-    stats = {"processed": 0, "migrated": 0, "queued": 0, "skipped": 0, "invalid": 0, "errors": 0, "removed_symlinks": 0}
+    stats = {"processed": 0, "migrated": 0, "skipped": 0, "invalid": 0, "errors": 0, "removed_symlinks": 0}
     crawl_url_lines: dict[str, list[str]] = {}
     crawl_url_sets: dict[str, set[str]] = {}
     dirty_crawl_ids: set[str] = set()
@@ -642,20 +575,13 @@ def drain_old_archive_dirs(
                 continue
             snapshot.crawl = crawl
 
-        # Check if needs migration (0.8.x → 0.9.x)
         try:
             if snapshot.fs_migration_needed:
-                if snapshot.safe_update(
-                    {"retry_at": timezone.now(), "modified_at": timezone.now()},
-                    refresh=False,
-                    extra_filter={"modified_at": snapshot.modified_at},
-                ):
-                    stats["queued"] += 1
-                    if not current_progress.get():
-                        print(f"    [{stats['processed']}] Queued filesystem migration: {entry_path.name}")
-                else:
-                    stats["skipped"] += 1
-                    print(f"    [{stats['processed']}] Skipped stale filesystem migration row: {entry_path.name}")
+                from archivebox.core.filesystem import run_snapshot_update
+
+                # Discovery may find an existing bookmark in a paused crawl.
+                # Moving its files must not make it due for capture.
+                stats["migrated" if run_snapshot_update(snapshot) else "skipped"] += 1
             elif snapshot.status == Snapshot.StatusChoices.SEALED:
                 # Restoring a timestamp directory can happen after the indexed
                 # row was upgraded. Keep the same copy and verification rules.
@@ -680,201 +606,58 @@ def drain_old_archive_dirs(
 
 
 def process_all_db_snapshots(
-    batch_size: int = 500,
-    resume: str | None = None,
-    wait_for_turn=None,
-    reverse: bool = False,
-    migrate: bool = False,
-) -> dict[str, int]:
-    """Queue only snapshots whose indexed filesystem version is stale."""
+    *, snapshots=None, batch_size=500, resume=None, wait_for_turn=None, reverse=False, reconcile=False, rescan=False
+):
+    """Stream DB selections without waking captures or enumerating unknown directories."""
+    from functools import partial
     from archivebox.core.filesystem import TIMESTAMP_VERSION
     from archivebox.core.models import Snapshot
+    from archivebox.core.rescan import update_crawl
+    from archivebox.workers.resource_admission import update_snapshots
     from django.db.models import Q
-    from django.utils import timezone
 
-    stats = {"processed": 0, "queued": 0, "migrated": 0, "deferred": 0}
-    # Bound the legacy pattern by the version index so patch releases like
-    # 0.7.2 are included without testing every current row against a regex.
-    queryset = Snapshot.objects.get_queryset().filter(
-        Q(fs_version__in=Snapshot.filesystem.paths) | Q(fs_version__lt="0.8.", fs_version__regex=TIMESTAMP_VERSION),
-    )
-    if resume:
-        queryset = queryset.filter(**{"timestamp__gte" if reverse else "timestamp__lte": resume})
-    initial_now = timezone.now()
-    rows_to_wake = queryset if migrate else queryset.filter(Q(retry_at__isnull=True) | Q(retry_at__gt=initial_now))
-    ordered = rows_to_wake.order_by("created_at", "id") if reverse else rows_to_wake.order_by("-created_at", "-id")
-    # A legacy collection can share one Crawl containing tens of thousands of
-    # URLs. Joining that text once per snapshot inflates a 500-row page to GBs.
-    # The maintenance worker loads one full snapshot at a time; queue-only
-    # updates need only the CAS version and ordering keys.
-    remaining = ordered.only("id", "created_at", "fs_version").paged_iterator(chunk_size=batch_size)
-    label = "Migrating" if migrate else "Queueing"
-    with migration_progress(label, unit="snapshots") as progress:
-        # The unfiltered migration can count stale rows from the fs_version
-        # index alone. Never count again as batches change the result set.
-        if migrate and not resume:
-            with suppress(Exception):
-                progress.total = rows_to_wake.count()
-        while True:
-            if wait_for_turn:
-                wait_for_turn()
-            batch = list(islice(remaining, batch_size))
-            if not batch:
-                break
-            now = timezone.now()
-            updated = 0
-            for offset, snapshot in enumerate(batch):
-                progress.done = stats["processed"] + offset
-                if migrate:
-                    from archivebox.services.snapshot_service import run_snapshot_maintenance
-
-                    if wait_for_turn:
-                        wait_for_turn()
-                    stats["migrated" if run_snapshot_maintenance(str(snapshot.id)) else "deferred"] += 1
-                    continue
-                updated += int(
-                    snapshot.safe_update(
-                        {"retry_at": now, "modified_at": now},
-                        refresh=False,
-                        extra_filter={"fs_version": snapshot.fs_version},
-                    ),
-                )
-            stats["processed"] += len(batch)
-            stats["queued"] += updated
+    stats = {"processed": 0, "migrated": 0, "deferred": 0, "repaired": 0, "errors": 0}
+    if snapshots is None:
+        print(
+            "[*] Phase 2: Checking stored snapshots..."
+            if reconcile
+            else "[*] Phase 2: Selecting database snapshots with stale filesystem versions..."
+        )
+        eligible = Q(fs_version__in=Snapshot.filesystem.paths) | Q(fs_version__lt="0.8.", fs_version__regex=TIMESTAMP_VERSION)
+        if reconcile:
+            eligible |= Q(status="sealed", retry_at__isnull=True)
+        snapshots = Snapshot.objects.filter(eligible)
+        if resume:
+            snapshots = snapshots.filter(**{"timestamp__gte" if reverse else "timestamp__lte": resume})
+        snapshots = snapshots.order_by("created_at", "id") if reverse else snapshots.order_by("-created_at", "-id")
+    # Never serialize a full Crawl or its URL list to each worker.
+    rows = snapshots.prefetch_related(None).only("id", "crawl_id", "created_at").paged_iterator(chunk_size=batch_size)
+    operation = partial(update_crawl, reconcile=reconcile, rescan=rescan)
+    with migration_progress("Updating" if reconcile else "Migrating", snapshots.count(), unit="snapshots") as progress:
+        for pk, outcome, error in update_snapshots(rows, operation, batch_size=batch_size, wait_for_turn=wait_for_turn):
+            stats["processed"] += 1
+            key = outcome.lower()
+            stats[key] = stats.get(key, 0) + 1
+            if error:
+                click.echo(f"Skipping snapshot {pk}: {error}", err=True)
             progress.done = stats["processed"]
-            if not migrate and not progress.live:
-                print(f"    Queued {stats['queued']} stale filesystem snapshots so far...")
-    stats["snapshots"] = stats["processed"]
-    return stats
-
-
-def process_filtered_snapshots(
-    filter_patterns: Iterable[str],
-    filter_type: str,
-    status: str | None,
-    url__icontains: str | None,
-    url__istartswith: str | None,
-    tag: str | None,
-    crawl_id: str | None,
-    limit: int | None,
-    sort: str | None,
-    search: str | None,
-    before: float | None,
-    after: float | None,
-    resume: str | None,
-    batch_size: int,
-    folder_id: str | UUID | None = None,
-    queue_for_archiving: bool = True,
-    reverse: bool = False,
-    wait_for_turn=None,
-    user=None,
-) -> dict[str, Any]:
-    """Process snapshots matching filters (DB query only)."""
-    from archivebox.core.models import Snapshot
-    from django.utils import timezone
-
-    from django.db import DatabaseError
-
-    stats: dict[str, Any] = {"processed": 0, "queued": 0, "errors": 0, "snapshot_ids": []}
-    if not queue_for_archiving:
-        stats.update(migrated=0, deferred=0)
-
-    snapshots = _build_filtered_snapshots_queryset(
-        user=user,
-        filter_patterns=filter_patterns,
-        filter_type=filter_type,
-        status=status,
-        url__icontains=url__icontains,
-        url__istartswith=url__istartswith,
-        tag=tag,
-        crawl_id=crawl_id,
-        folder_id=folder_id,
-        limit=limit,
-        sort=sort,
-        search=search,
-        before=before,
-        after=after,
-        resume=resume,
-        reverse=reverse,
-    )
-
-    total = snapshots.count()
-    print(f"[*] Found {total} matching snapshots")
-
-    label = "Queueing" if queue_for_archiving else "Migrating"
-    for snapshot in track(snapshots.paged_iterator(chunk_size=batch_size), label, total):
-        if wait_for_turn and stats["processed"] % batch_size == 0:
-            wait_for_turn()
-        stats["processed"] += 1
-
-        # Skip snapshots with missing crawl references
-        if _get_snapshot_crawl(snapshot) is None:
-            stats["errors"] += 1
-            print(f"    [!] Snapshot {snapshot.id} has a missing crawl reference")
-            continue
-
-        try:
-            stats["snapshot_ids"].append(str(snapshot.id))
-            update_values = {}
-            updated = 0
-            if not queue_for_archiving and snapshot.fs_migration_needed:
-                from archivebox.services.snapshot_service import run_snapshot_maintenance
-
-                stats["migrated" if run_snapshot_maintenance(str(snapshot.id)) else "deferred"] += 1
-            if queue_for_archiving:
-                update_values.update(
-                    {
-                        "status": Snapshot.StatusChoices.QUEUED,
-                        "retry_at": timezone.now(),
-                        "modified_at": timezone.now(),
-                    },
-                )
-            if update_values:
-                # update() is intentionally used instead of save(); save()
-                # runs output-dir hooks, which must not happen while SQLite
-                # is holding the write lock for this state change. Since this loop reads
-                # with paged_iterator() and writes later, modified_at is the CAS
-                # guard that prevents stale CLI scans from overwriting a newer
-                # runner/admin update to the same snapshot.
-                updated = int(
-                    snapshot.safe_update(
-                        update_values,
-                        refresh=False,
-                        extra_filter={"modified_at": snapshot.modified_at},
-                    ),
-                )
-
-            stats["queued"] += updated if queue_for_archiving else 0
-        except KeyboardInterrupt as err:
-            err.__dict__["archivebox_resume"] = snapshot.timestamp
-            raise
-        except DatabaseError:
-            # A damaged database is not a per-snapshot repair failure.
-            raise
-        except Exception as e:
-            stats["errors"] += 1
-            print(f"    [!] Skipping snapshot {snapshot.id}: {e}")
-            continue
-
-        if stats["processed"] % batch_size == 0 and not current_progress.get():
-            print(f"    [{stats['processed']}/{total}] Processed...")
-
     return stats
 
 
 def print_stats(stats: dict):
-    click.echo(f"Checked {stats['processed']:,} snapshots.")
-    if "migrated" in stats:
-        click.echo(f"Filesystem migrations completed: {stats['migrated']:,} · Deferred: {stats['deferred']:,}")
-        if stats["deferred"]:
-            click.echo("Run archivebox update --migrate-only where the original files are available.")
-    else:
-        click.echo(f"Queued snapshots: {stats['queued']:,}")
+    count = stats["processed"]
+    click.echo(f"Checked {count:,} snapshot{'' if count == 1 else 's'}.")
+    click.echo(f"Filesystem migrations completed: {stats['migrated']:,} · Deferred: {stats['deferred']:,}")
+    if stats["repaired"]:
+        repaired = stats["repaired"]
+        click.echo(f"Repaired {repaired:,} snapshot{'' if repaired == 1 else 's'}.")
+    if stats["deferred"]:
+        click.echo("Rerun archivebox update when the files are available and the crawl and uploads have finished.")
     if stats.get("errors"):
         click.echo(f"Errors: {stats['errors']:,}", err=True)
 
 
-@click.command()
+@click.command(context_settings={"ignore_unknown_options": True})
 @click.option("--resume", type=str, help="Resume from timestamp")
 @click.option("--batch-size", type=click.IntRange(min=1), default=500, help="Read at most N database rows per maintenance page")
 @click.option("--continuous", is_flag=True, help="Run continuously as background worker")
@@ -883,7 +666,7 @@ def print_stats(stats: dict):
     type=click.Choice(["backfill", "rescan", "restore", "upload", "dedupe", "migrate"]),
     help="Maintain the file catalog and remote storage for selected sealed snapshots",
 )
-@click.option("--migrate-only", is_flag=True, help="Migrate snapshot directories and, when unfiltered, saved process environments")
+@click.option("--migrate-only", is_flag=True, help="Upgrade snapshot directories before selected storage or indexing jobs")
 @click.option("--reverse", is_flag=True, help="Process oldest first instead of newest first for explicit scans")
 @click.option(
     "--rescan",

@@ -88,17 +88,26 @@ def test_failed_file_copy_never_publishes_partial_output(initialized_archive):
     assert not old.exists()
 
 
-def test_filesystem_migration_refuses_a_live_server(archivebox_daemon_server):
+def test_filesystem_migration_with_a_live_server(archivebox_daemon_server):
+    from archivebox.crawls.locks import crawl_lifecycle_lock
     from archivebox.crawls.models import Crawl
+    from archivebox.storage.workers import upload_claim
 
-    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite", PLUGINS="")
-    server.wait_for_workers(("worker_uvicorn", "worker_runner"))
+    server = archivebox_daemon_server(SEARCH_BACKEND_ENGINE="sqlite")
+    workers = ("worker_uvicorn", "worker_runner")
+    before = server.wait_for_workers(workers)
     with use_archivebox_db(server.data_dir):
-        crawl = Crawl.objects.create(urls="https://example.com/legacy", status="sealed", retry_at=None)
+        crawl = Crawl.objects.create(urls="https://archivebox.io/", status="sealed", retry_at=None)
         stale = Snapshot.objects.create(crawl=crawl, url=crawl.urls, status="sealed", retry_at=None)
-        current = Snapshot.objects.create(crawl=crawl, url="https://example.com/current", status="sealed", retry_at=None)
+        current = Snapshot.objects.create(crawl=crawl, url="https://github.com/ArchiveBox/ArchiveBox", status="sealed", retry_at=None)
         Snapshot.objects.filter(pk=stale.pk).update(fs_version="0.8.0")
-    for args in (["update", "--migrate-only"], ["update", "--rescan"]):
+        stale.refresh_from_db()
+        old = stale.get_storage_path_for_version("0.8.0")
+        new = stale.get_storage_path_for_version()
+        old.mkdir(parents=True, exist_ok=True)
+        payload = Path(__file__).read_bytes()
+        (old / Path(__file__).name).write_bytes(payload)
+    for args in (["update", "--rescan"], ["update", "--rescan", "--migrate-only"]):
         result = run_archivebox_cmd(args, cwd=server.data_dir, env=server.env)
         assert result.returncode != 0, result.stdout + result.stderr
         assert "Stop the local ArchiveBox server" in result.stdout + result.stderr
@@ -115,7 +124,22 @@ def test_filesystem_migration_refuses_a_live_server(archivebox_daemon_server):
         assert current.fs_version == Snapshot.filesystem.current
         assert stale.status == current.status == "sealed"
         assert stale.retry_at is current.retry_at is None
-    server.wait_for_workers(("worker_uvicorn", "worker_runner"))
+        for claim in (crawl_lifecycle_lock(str(crawl.pk)), upload_claim(stale)):
+            with claim:
+                result = run_archivebox_cmd(["update", "--migrate-only"], cwd=server.data_dir, env=server.env, check=True)
+                assert "Deferred: 1" in result.stdout
+                stale.refresh_from_db()
+                assert stale.fs_version == "0.8.0" and stale.retry_at is None
+                assert (old / Path(__file__).name).read_bytes() == payload
+
+        result = run_archivebox_cmd(["update"], cwd=server.data_dir, env=server.env, check=True)
+        assert "Filesystem migrations completed: 1" in result.stdout
+        stale.refresh_from_db()
+        assert stale.fs_version == Snapshot.filesystem.current
+        assert stale.status == "sealed" and stale.retry_at is None
+        assert (new / Path(__file__).name).read_bytes() == payload and not old.exists()
+    after = server.wait_for_workers(workers)
+    assert all(after[name]["pid"] == before[name]["pid"] for name in workers)
 
 
 def test_maintenance_batch_does_not_duplicate_large_crawl_url_list(initialized_archive):
@@ -146,8 +170,11 @@ def test_maintenance_batch_does_not_duplicate_large_crawl_url_list(initialized_a
         # list into every snapshot in a page. This is an allocation bound,
         # independent of the machine's speed or Python's baseline RSS.
         assert peak < 4 * len(urls), f"maintenance allocated {peak:,} bytes for {len(urls):,} bytes of shared crawl URLs"
-        assert stats["queued"] == 32
-        assert Snapshot.objects.filter(pk__in=ids, fs_version="0.8.0", status="sealed", retry_at__isnull=False).count() == 32
+        assert stats["migrated"] == 32
+        assert (
+            Snapshot.objects.filter(pk__in=ids, fs_version=Snapshot.filesystem.current, status="sealed", retry_at__isnull=True).count()
+            == 32
+        )
         assert Crawl.objects.get(pk=crawl.pk).urls == urls
 
 
@@ -282,3 +309,43 @@ def test_rescan_counts_resultless_payload_without_recapture(initialized_archive,
         records = [json.loads(line) for line in (selected_dir / "index.jsonl").read_text().splitlines()]
         assert next(record for record in records if record["type"] == "Snapshot")["output_size"] == expected_size
         assert not any(record["type"] == "ArchiveResult" for record in records)
+
+
+def test_update_reconciles_known_manifests_without_capturing(initialized_archive):
+    from archivebox.crawls.models import Crawl
+
+    urls = ("https://archivebox.io/", "https://github.com/ArchiveBox/ArchiveBox", "https://docs.archivebox.io/")
+    indexes = []
+    with use_archivebox_db(initialized_archive):
+        for url in urls:
+            crawl = Crawl.objects.create(urls=url, status="sealed", retry_at=None)
+            row = Snapshot.objects.create(crawl=crawl, url=url, status="sealed", retry_at=None)
+            row.output_dir.mkdir(parents=True, exist_ok=True)
+            (row.output_dir / Path(__file__).name).write_bytes(Path(__file__).read_bytes())
+            article = row.output_dir / "readability" / "article.txt"
+            article.parent.mkdir()
+            article.write_text(Path(__file__).read_text())
+            indexes.append(row.output_dir / "index.jsonl")
+            indexes[-1].unlink(missing_ok=True)
+
+    empty = run_archivebox_cmd(["update", "--unused", "-f", "query"], cwd=initialized_archive)
+    assert empty.returncode == 2 and "Provide a nonempty query" in empty.stderr
+    assert not any(path.exists() for path in indexes)
+    run_archivebox_cmd(["update", "--overwrite", "--methods=all", "-f", "exact", *urls[:2]], cwd=initialized_archive, check=True)
+    assert [path.exists() for path in indexes] == [True, True, False]
+    # The same pass can now index the registered files. A second pass must
+    # see the existing search entries and leave the capture history alone.
+    import sqlite3
+
+    env = cli_env(PLUGINS="search_backend_sqlite", SEARCH_BACKEND_ENGINE="sqlite", SEARCH_BACKEND_SQLITE_ENABLED="True")
+    for count in (3, 0):
+        result = run_archivebox_cmd(["update", "--unused"], cwd=initialized_archive, env=env, check=True)
+        assert f"Completed update jobs: {count}" in result.stdout, result.stdout + result.stderr
+    with sqlite3.connect(initialized_archive / "search.sqlite3") as db:
+        assert {url for (url,) in db.execute("SELECT url FROM search_index")} == set(urls)
+    for url, path in zip(urls, indexes, strict=True):
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        assert [r["url"] for r in records if r["type"] == "Snapshot"] == [url]
+    with use_archivebox_db(initialized_archive):
+        assert Snapshot.objects.filter(status="sealed", retry_at=None, url__in=urls).count() == len(urls)
+        assert not ArchiveResult.objects.exists()
